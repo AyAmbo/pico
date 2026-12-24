@@ -1,0 +1,335 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ChevronDown, ChevronRight, FileText, Info, Puzzle, RefreshCw, RotateCcw, Sparkles, Terminal, Wrench } from "lucide-react";
+import type { PermissionTree } from "@shared/ipc";
+import type { Decision, InventoryExtension, PolicyOverride } from "@shared/types";
+import { toolDecision } from "@shared/policy";
+import { call, invoke } from "../../lib/api";
+import { useApp } from "../../stores/app";
+import { Segmented, Spinner, Toggle } from "../../components/primitives";
+import "./permissions.css";
+
+const DECISIONS = [
+  { value: "allow" as Decision, label: "Allow", className: "allow", title: "Run without asking" },
+  { value: "ask" as Decision, label: "Ask", className: "ask", title: "Ask for approval every time" },
+  { value: "deny" as Decision, label: "Off", className: "deny", title: "Tool is disabled / blocked" },
+];
+
+type MapKey = "tools" | "extensions" | "skills" | "prompts";
+
+export function PermissionTreeEditor({ sessionId }: { sessionId: string | null }) {
+  const session = useApp((s) => (sessionId ? s.sessions.find((x) => x.id === sessionId) : undefined));
+  const [tree, setTree] = useState<PermissionTree | null>(null);
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [needsRestart, setNeedsRestart] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const anyRunning = useApp((st) => st.sessions.some((x) => x.status !== "stopped" && x.status !== "error"));
+
+  const load = useCallback(() => {
+    void invoke("policy:get", { sessionId }).then(setTree);
+  }, [sessionId]);
+  useEffect(load, [load]);
+
+  const toolsByExt = useMemo(() => {
+    const m = new Map<string, PermissionTree["inventory"]["tools"]>();
+    for (const t of tree?.inventory.tools ?? []) m.set(t.extensionId, [...(m.get(t.extensionId) ?? []), t]);
+    return m;
+  }, [tree]);
+  const commandsByExt = useMemo(() => {
+    const m = new Map<string, PermissionTree["inventory"]["commands"]>();
+    for (const c of tree?.inventory.commands ?? []) m.set(c.extensionId, [...(m.get(c.extensionId) ?? []), c]);
+    return m;
+  }, [tree]);
+
+  if (!tree) return <Spinner />;
+  const eff = tree.effective;
+  const o = tree.override ?? {};
+  // Launch-time settings need a restart of running pi processes (this session, or all for defaults).
+  const live = sessionId ? !!session && session.status !== "stopped" : anyRunning;
+
+  const set = async (key: MapKey, k: string, v: Decision | boolean | null, launchTime: boolean) => {
+    let next: PermissionTree | undefined;
+    if (sessionId) {
+      const cur = { ...((o[key] as Record<string, unknown>) ?? {}) };
+      if (v === null) delete cur[k];
+      else cur[k] = v;
+      const override: PolicyOverride = { ...o, [key]: cur };
+      next = await call("policy:setOverride", { sessionId, override }, "Could not update permissions");
+    } else {
+      const cur = { ...(tree.defaults[key] as Record<string, unknown>) };
+      if (v === null) delete cur[k];
+      else cur[k] = v;
+      next = await call("policy:setDefault", { patch: { [key]: cur } }, "Could not update permissions");
+    }
+    if (next) setTree(next);
+    else load();
+    if (launchTime && live) setNeedsRestart(true);
+  };
+
+  const overridden = (key: MapKey, k: string) => !!sessionId && o[key] != null && k in (o[key] as object);
+  const resetBtn = (key: MapKey, k: string, launchTime: boolean) =>
+    overridden(key, k) ? (
+      <button className="icon-btn sm" title="Reset to profile default" aria-label="Reset to profile default" onClick={() => void set(key, k, null, launchTime)}>
+        <RotateCcw size={13} />
+      </button>
+    ) : (
+      <span className="reset-spacer" />
+    );
+
+  const toolRow = (name: string, description: string | undefined, indent = false) => {
+    const d = toolDecision(eff, name);
+    const builtinLaunch = ["grep", "find", "ls", "codemode", "tool_search", "read", "bash", "edit", "write"].includes(name);
+    return (
+      <div key={name} className={`perm-row${indent ? " indent" : ""}${overridden("tools", name) ? " over" : ""}`}>
+        <Wrench size={14} className="perm-icon" />
+        <div className="perm-label">
+          <span className="mono">{name}</span>
+          {description && <span className="perm-desc ellipsis">{description}</span>}
+        </div>
+        {resetBtn("tools", name, builtinLaunch)}
+        <Segmented
+          size="sm"
+          className="tri"
+          label={`Permission for ${name}`}
+          value={d}
+          options={DECISIONS}
+          onChange={(v) => void set("tools", name, v, builtinLaunch || v === "deny" || d === "deny")}
+        />
+      </div>
+    );
+  };
+
+  const skillRow = (sk: PermissionTree["inventory"]["skills"][number], indent = false) => (
+    <div key={sk.id} className={`perm-row${indent ? " indent" : ""}${overridden("skills", sk.id) ? " over" : ""}`}>
+      <Sparkles size={14} className="perm-icon" />
+      <div className="perm-label">
+        <span className="mono">/skill:{sk.name}</span>
+        <span className="perm-desc ellipsis">{sk.description || sk.source}</span>
+      </div>
+      {resetBtn("skills", sk.id, true)}
+      <Toggle label={`Enable skill ${sk.name}`} on={eff.skills[sk.id] ?? sk.enabledInPi} onChange={(v) => void set("skills", sk.id, v, true)} />
+    </div>
+  );
+  const promptRow = (pr: PermissionTree["inventory"]["prompts"][number], indent = false) => (
+    <div key={pr.id} className={`perm-row${indent ? " indent" : ""}${overridden("prompts", pr.id) ? " over" : ""}`}>
+      <FileText size={14} className="perm-icon" />
+      <div className="perm-label">
+        <span className="mono">/{pr.name}</span>
+        <span className="perm-desc ellipsis">{pr.source}</span>
+      </div>
+      {resetBtn("prompts", pr.id, true)}
+      <Toggle label={`Enable template ${pr.name}`} on={eff.prompts[pr.id] ?? pr.enabledInPi} onChange={(v) => void set("prompts", pr.id, v, true)} />
+    </div>
+  );
+
+  // Skills and templates shipped by an extension package are shown inside that extension.
+  const ownerOf = new Map<string, string>();
+  for (const e of tree.inventory.extensions) if (e.origin === "package" && !ownerOf.has(e.source)) ownerOf.set(e.source, e.id);
+  const ownedSkills = (extId: string) => tree.inventory.skills.filter((x) => ownerOf.get(x.source) === extId);
+  const ownedPrompts = (extId: string) => tree.inventory.prompts.filter((x) => ownerOf.get(x.source) === extId);
+  const looseSkills = tree.inventory.skills.filter((x) => !ownerOf.has(x.source));
+  const loosePrompts = tree.inventory.prompts.filter((x) => !ownerOf.has(x.source));
+
+  const extEnabled = (e: InventoryExtension) => eff.extensions[e.id] ?? e.enabledInPi;
+  const core = toolsByExt.get("core") ?? [];
+  const exts = tree.inventory.extensions;
+
+  return (
+    <div className="perm">
+      {needsRestart && (
+        <div className="banner warn">
+          <Info size={16} />
+          <span className="grow">
+            Some changes (extensions, skills, templates, disabled tools) take effect after restarting pi
+            {sessionId ? " for this session" : " in running sessions (busy ones restart after their run)"}.
+          </span>
+          <button
+            className="btn sm primary"
+            onClick={async () => {
+              if (sessionId) await call("session:restartRuntime", { sessionId }, "Restart failed");
+              else await call("sessions:restartRunning", undefined, "Restart failed");
+              setNeedsRestart(false);
+            }}
+          >
+            Restart now
+          </button>
+        </div>
+      )}
+
+      <section className="perm-section">
+        <div className="perm-head">
+          <Terminal size={15} />
+          <h3>Built-in tools</h3>
+        </div>
+        {core.map((t) => toolRow(t.name, t.description))}
+        <div className={`perm-row${overridden("tools", "*") ? " over" : ""}`}>
+          <Wrench size={14} className="perm-icon" />
+          <div className="perm-label">
+            <span>Any other tool</span>
+            <span className="perm-desc">Fallback for tools pico has not seen yet (new or MCP tools)</span>
+          </div>
+          {resetBtn("tools", "*", false)}
+          <Segmented
+            size="sm"
+            className="tri"
+            label="Fallback permission"
+            value={toolDecision(eff, "*")}
+            options={DECISIONS}
+            onChange={(v) => void set("tools", "*", v, false)}
+          />
+        </div>
+      </section>
+
+      <section className="perm-section">
+        <div className="perm-head">
+          <Puzzle size={15} />
+          <h3>Extensions</h3>
+          <span className="grow" />
+          <button
+            className="btn xs"
+            disabled={scanning}
+            onClick={async () => {
+              setScanning(true);
+              await call("policy:rescan", undefined, "Rescan failed");
+              setScanning(false);
+              load();
+            }}
+          >
+            <RefreshCw size={12} /> {scanning ? "Scanning…" : "Rescan"}
+          </button>
+        </div>
+        {!exts.length && <div className="perm-empty">No extensions installed. Install some on the Extensions page.</div>}
+        {exts.map((e) => {
+          const tools = toolsByExt.get(e.id) ?? [];
+          const cmds = commandsByExt.get(e.id) ?? [];
+          const skills = ownedSkills(e.id);
+          const prompts = ownedPrompts(e.id);
+          const on = extEnabled(e);
+          const isOpen = open[e.id] ?? false;
+          return (
+            <div key={e.id} className="perm-ext">
+              <div className={`perm-row${overridden("extensions", e.id) ? " over" : ""}`}>
+                <button
+                  className="icon-btn sm"
+                  aria-label={isOpen ? "Collapse" : "Expand"}
+                  aria-expanded={isOpen}
+                  onClick={() => setOpen({ ...open, [e.id]: !isOpen })}
+                >
+                  {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                </button>
+                <div className="perm-label">
+                  <span className="perm-ext-name">{e.label}</span>
+                  <span className="perm-desc ellipsis">
+                    {e.origin === "builtin" ? "built into pi" : e.source} · {tools.length} tool{tools.length === 1 ? "" : "s"} · {cmds.length} command
+                    {cmds.length === 1 ? "" : "s"}
+                    {skills.length ? ` · ${skills.length} skill${skills.length === 1 ? "" : "s"}` : ""}
+                    {prompts.length ? ` · ${prompts.length} template${prompts.length === 1 ? "" : "s"}` : ""}
+                  </span>
+                </div>
+                {resetBtn("extensions", e.id, true)}
+                <Toggle label={`Enable ${e.label}`} on={on} onChange={(v) => void set("extensions", e.id, v, true)} />
+              </div>
+              {isOpen && (
+                <div className="perm-sub">
+                  {!tools.length && !cmds.length && !skills.length && !prompts.length && (
+                    <div className="perm-empty">Nothing reported yet — run a session with this extension enabled (or press Rescan after it ran).</div>
+                  )}
+                  {tools.map((t) => toolRow(t.name, t.description, true))}
+                  {skills.map((x) => skillRow(x, true))}
+                  {prompts.map((x) => promptRow(x, true))}
+                  {cmds.map((c) => (
+                    <div key={c.name} className="perm-row indent cmd">
+                      <Terminal size={14} className="perm-icon" />
+                      <div className="perm-label">
+                        <span className="mono">/{c.name}</span>
+                        {c.description && <span className="perm-desc ellipsis">{c.description}</span>}
+                      </div>
+                      <span className="pill" title="pi dispatches extension commands before any hook, so they follow the extension's on/off switch">
+                        follows extension
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </section>
+
+      <section className="perm-section">
+        <div className="perm-head">
+          <Sparkles size={15} />
+          <h3>Skills</h3>
+        </div>
+        {!looseSkills.length && (
+          <div className="perm-empty">{tree.inventory.skills.length ? "All skills belong to extensions (see above)." : "No skills found in this profile."}</div>
+        )}
+        {looseSkills.map((x) => skillRow(x))}
+      </section>
+
+      <section className="perm-section">
+        <div className="perm-head">
+          <FileText size={15} />
+          <h3>Prompt templates</h3>
+        </div>
+        {!loosePrompts.length && (
+          <div className="perm-empty">
+            {tree.inventory.prompts.length ? "All templates belong to extensions (see above)." : "No prompt templates found in this profile."}
+          </div>
+        )}
+        {loosePrompts.map((x) => promptRow(x))}
+        <div className="perm-row">
+          <FileText size={14} className="perm-icon" />
+          <div className="perm-label">
+            <span>Context files</span>
+            <span className="perm-desc">Load AGENTS.md / CLAUDE.md from the workspace</span>
+          </div>
+          {sessionId && o.contextFiles !== undefined ? (
+            <button
+              className="icon-btn sm"
+              aria-label="Reset to profile default"
+              onClick={async () => {
+                const { contextFiles: _c, ...rest } = o;
+                const t = await call("policy:setOverride", { sessionId, override: rest });
+                if (t) setTree(t);
+                else load();
+              }}
+            >
+              <RotateCcw size={13} />
+            </button>
+          ) : (
+            <span className="reset-spacer" />
+          )}
+          <Toggle
+            label="Load context files"
+            on={eff.contextFiles}
+            onChange={async (v) => {
+              const t = sessionId
+                ? await call("policy:setOverride", { sessionId, override: { ...o, contextFiles: v } })
+                : await call("policy:setDefault", { patch: { contextFiles: v } });
+              if (t) setTree(t);
+              else load();
+              if (live) setNeedsRestart(true);
+            }}
+          />
+        </div>
+      </section>
+    </div>
+  );
+}
+
+export function PermissionsView({ sessionId }: { sessionId: string }) {
+  return (
+    <div className="view-scroll">
+      <div className="view-inner">
+        <div>
+          <h2 className="view-title">Permissions for this session</h2>
+          <p className="muted view-desc">
+            Values come from the profile defaults (Settings → Permissions). Changes here override them for this session only — highlighted rows are overridden.
+            Tool decisions apply instantly, even mid-run.
+          </p>
+        </div>
+        <PermissionTreeEditor sessionId={sessionId} />
+      </div>
+    </div>
+  );
+}

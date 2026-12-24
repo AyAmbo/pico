@@ -1,0 +1,93 @@
+#!/bin/sh
+# pico container init: applies the network policy, then idles. pi processes are
+# started with `podman exec … pico-run …` so they can be replaced at any time
+# (chat <-> terminal handoff) without restarting the container.
+#
+# Environment:
+#   PICO_NET_MODE      full | lan | lan-allowlist | wireguard
+#   PICO_LAN_SUBNETS   comma separated IPv4/IPv6 CIDRs reachable in lan modes
+#   PICO_ALLOW_HOSTS   allowlisted host names (informational)
+#   PICO_ALLOW_IPS     comma separated IPv4 addresses of those hosts (resolved by pico)
+#   PICO_LAN_DNS       1 = allow DNS to the configured resolvers in lan modes
+#
+# Fails closed: if the rules cannot be applied the container exits non-zero.
+set -eu
+
+mode="${PICO_NET_MODE:-full}"
+# Readiness is bound to this start of the container: the marker holds PID 1's start time,
+# so a marker left over from a previous start never counts.
+rm -f /tmp/pico-ready
+
+die() {
+  echo "pico-init: $*" >&2
+  exit 70
+}
+
+if [ "$mode" = "wireguard" ]; then
+  iptables -P OUTPUT DROP || die "cannot restrict WireGuard IPv4 egress"
+  iptables -A OUTPUT -o lo -j ACCEPT
+  if [ -e /proc/net/if_inet6 ]; then
+    ip6tables -P OUTPUT DROP || die "cannot restrict WireGuard IPv6 egress"
+    ip6tables -A OUTPUT -o lo -j ACCEPT
+  fi
+  awk '{print $22}' /proc/1/stat > /run/pico-vpn-init
+  exec sleep infinity
+fi
+
+if [ "$mode" != "full" ]; then
+  command -v iptables >/dev/null 2>&1 || die "iptables missing"
+  iptables -P OUTPUT DROP || die "cannot set OUTPUT policy (missing NET_ADMIN?)"
+  iptables -A OUTPUT -o lo -j ACCEPT
+  iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+  # DNS only when the user enabled it: a resolver can forward lookups (and data) to the internet.
+  # Otherwise pico resolved the needed names on the host and added them to /etc/hosts.
+  if [ "${PICO_LAN_DNS:-}" = "1" ] && [ -r /etc/resolv.conf ]; then
+    for ns in $(awk '/^nameserver/ {print $2}' /etc/resolv.conf | grep -v ':' || true); do
+      iptables -A OUTPUT -d "$ns" -p udp --dport 53 -j ACCEPT
+      iptables -A OUTPUT -d "$ns" -p tcp --dport 53 -j ACCEPT
+    done
+  elif [ "${PICO_LAN_DNS:-}" != "1" ]; then
+    # No DNS to anyone, including resolvers inside the LAN (a home router forwards lookups to the
+    # internet). These rules come before the LAN subnet rules below.
+    for proto in udp tcp; do
+      iptables -A OUTPUT -p "$proto" -m multiport --dports 53,853,5353 -j DROP || die "cannot block DNS"
+    done
+  fi
+  # IPv6: if the stack is present it must be locked down too (fail closed).
+  if [ -e /proc/net/if_inet6 ] && grep -qv ' lo$' /proc/net/if_inet6 2>/dev/null; then
+    command -v ip6tables >/dev/null 2>&1 || die "IPv6 is enabled but ip6tables is missing"
+    ip6tables -P OUTPUT DROP || die "cannot restrict IPv6 output"
+    ip6tables -A OUTPUT -o lo -j ACCEPT
+    ip6tables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+    if [ "${PICO_LAN_DNS:-}" != "1" ]; then
+      for proto in udp tcp; do
+        ip6tables -A OUTPUT -p "$proto" -m multiport --dports 53,853,5353 -j DROP || die "cannot block IPv6 DNS"
+      done
+    fi
+  elif command -v ip6tables >/dev/null 2>&1; then
+    ip6tables -P OUTPUT DROP 2>/dev/null || true
+  fi
+  old_ifs="$IFS"
+  IFS=','
+  for net in ${PICO_LAN_SUBNETS:-}; do
+    [ -n "$net" ] || continue
+    case "$net" in
+      *:*) ip6tables -A OUTPUT -d "$net" -j ACCEPT 2>/dev/null || echo "pico-init: IPv6 subnet $net ignored" >&2 ;;
+      *) iptables -A OUTPUT -d "$net" -j ACCEPT || die "bad subnet $net" ;;
+    esac
+  done
+  if [ "$mode" = "lan-allowlist" ]; then
+    # Addresses of the allowed hosts, resolved by pico on the host.
+    for ip in ${PICO_ALLOW_IPS:-}; do
+      [ -n "$ip" ] || continue
+      iptables -A OUTPUT -d "$ip" -p tcp -m multiport --dports 80,443 -j ACCEPT || die "bad address $ip"
+    done
+  fi
+  IFS="$old_ifs"
+  echo "pico-init: network mode $mode applied"
+else
+  echo "pico-init: network mode full"
+fi
+
+awk '{print $22}' /proc/1/stat > /tmp/pico-ready.tmp && mv /tmp/pico-ready.tmp /tmp/pico-ready
+exec sleep infinity

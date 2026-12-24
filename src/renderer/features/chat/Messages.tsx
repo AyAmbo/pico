@@ -1,0 +1,593 @@
+import { memo, useState } from "react";
+import {
+  ScanText,
+  AlertCircle,
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  Clock,
+  Gauge,
+  Timer,
+  Brain,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Code2,
+  FileText,
+  FolderSearch,
+  GitFork,
+  Layers,
+  ListTree,
+  Pencil,
+  Search,
+  SquarePen,
+  Terminal,
+  Trash2,
+  Wrench,
+  X,
+} from "lucide-react";
+import type { StreamState } from "@shared/ipc";
+import type { AssistantMetric, ChatImageContent, ContentBlock, PiMessage, SessionEntry } from "@shared/types";
+import { rawMessageText, textOf, type Siblings } from "@shared/chat-model";
+import { deriveMetric } from "@shared/metrics";
+import { formatCost, formatDuration, formatRate, formatTokens } from "@shared/format";
+import { Spinner } from "../../components/primitives";
+import { CopyButton, Markdown } from "./Markdown";
+import { MessageImage } from "./ChatImage";
+
+// ---------------------------------------------------------------- helpers
+
+function toolIcon(name: string) {
+  switch (name) {
+    case "bash":
+    case "powershell":
+      return <Terminal size={14} />;
+    case "read":
+      return <FileText size={14} />;
+    case "edit":
+      return <SquarePen size={14} />;
+    case "write":
+      return <Pencil size={14} />;
+    case "grep":
+      return <Search size={14} />;
+    case "find":
+    case "ls":
+      return <FolderSearch size={14} />;
+    case "codemode":
+      return <Code2 size={14} />;
+    default:
+      return <Wrench size={14} />;
+  }
+}
+
+function toolSummary(name: string, args: Record<string, unknown>): string {
+  if (typeof args.command === "string") return args.command.slice(0, 300).split("\n", 1)[0] ?? "";
+  if (typeof args.path === "string") {
+    const extra =
+      name === "grep" && typeof args.pattern === "string"
+        ? ` /${args.pattern}/`
+        : name === "find" && typeof args.pattern === "string"
+          ? ` ${args.pattern}`
+          : "";
+    return `${args.path}${extra}`;
+  }
+  if (typeof args.pattern === "string") return args.pattern;
+  const s = JSON.stringify(args);
+  return s.length > 120 ? `${s.slice(0, 120)}…` : s;
+}
+
+function langOf(path: string): string {
+  const ext = /\.([a-z0-9]+)$/i.exec(path)?.[1]?.toLowerCase() ?? "";
+  const map: Record<string, string> = {
+    ts: "typescript",
+    tsx: "tsx",
+    js: "javascript",
+    mjs: "javascript",
+    jsx: "jsx",
+    py: "python",
+    rs: "rust",
+    go: "go",
+    md: "markdown",
+    json: "json",
+    sh: "bash",
+    yml: "yaml",
+    yaml: "yaml",
+    css: "css",
+    html: "xml",
+    toml: "ini",
+  };
+  return map[ext] ?? "";
+}
+
+function CodeText({ text, max = 4000 }: { text: string; max?: number }) {
+  const [all, setAll] = useState(false);
+  const long = text.length > max;
+  return (
+    <div className="tool-out">
+      <pre>{all || !long ? text : `${text.slice(0, max)}\n…`}</pre>
+      {long && (
+        <button className="btn xs ghost" onClick={() => setAll(!all)}>
+          {all ? "Show less" : `Show all (${formatTokens(text.length)} chars)`}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function DiffView({ edits }: { edits: { oldText: string; newText: string }[] }) {
+  return (
+    <div className="diff">
+      {edits.map((e, i) => (
+        <div key={i} className="diff-hunk">
+          {e.oldText.split("\n").map((l, j) => (
+            <div key={`o${j}`} className="diff-del">
+              <span>-</span>
+              {l}
+            </div>
+          ))}
+          {e.newText.split("\n").map((l, j) => (
+            <div key={`n${j}`} className="diff-add">
+              <span>+</span>
+              {l}
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- tool card
+
+export function ToolCard({
+  name,
+  args: rawArgs,
+  result,
+  running,
+  partial,
+}: {
+  name: string;
+  args: Record<string, unknown> | null | undefined;
+  result?: PiMessage;
+  running?: boolean;
+  partial?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const isError = !!result?.isError;
+  const showBody = open || !!(running && partial);
+  const out = showBody && result ? textOf(result.content) : partial;
+  // Tool arguments come from the model / transcript: render only well-formed shapes.
+  const a: Record<string, unknown> = rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs) ? rawArgs : {};
+  const editList =
+    showBody && name === "edit" && Array.isArray(a.edits) ? a.edits.filter((e) => e && typeof e.oldText === "string" && typeof e.newText === "string") : [];
+  const edits = editList.length ? (editList as { oldText: string; newText: string }[]) : null;
+  return (
+    <div className={`tool-card${isError ? " error" : ""}${running ? " running" : ""}`}>
+      <button className="tool-head" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <span className="tool-icon">{toolIcon(name)}</span>
+        <span className="tool-name">{name}</span>
+        <span className="tool-sum ellipsis mono">{toolSummary(name, a)}</span>
+        {running ? <Spinner /> : isError ? <X size={14} className="tool-err" /> : result ? <Check size={14} className="tool-ok" /> : null}
+        {result?.durationMs != null && <span className="tool-dur">{formatDuration(result.durationMs)}</span>}
+        <ChevronDown size={14} className={`chev${open ? " open" : ""}`} />
+      </button>
+      {showBody && (
+        <div className="tool-body">
+          {edits ? (
+            <DiffView edits={edits} />
+          ) : name === "write" && typeof a.content === "string" ? (
+            <CodeText text={a.content} />
+          ) : name === "bash" && typeof a.command === "string" ? (
+            <pre className="tool-cmd">$ {a.command}</pre>
+          ) : (
+            <pre className="tool-args">{JSON.stringify(a, null, 2)}</pre>
+          )}
+          {out != null && out !== "" && (
+            <>
+              <div className="tool-label">{running ? "Output (live)" : isError ? "Error" : "Result"}</div>
+              <CodeText text={out} />
+            </>
+          )}
+          {result?.content && Array.isArray(result.content) && result.content.some((c) => c.type === "image") && (
+            <div className="msg-images">
+              {result.content
+                .filter((c) => c.type === "image")
+                .map((img, i) => (
+                  <MessageImage key={i} image={img} alt="Tool output" />
+                ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- thinking
+
+export function ThinkingBlock({ text, live }: { text: string; live?: boolean }) {
+  const [open, setOpen] = useState(false);
+  if (!text.trim() && !live) return null;
+  return (
+    <div className={`thinking${open ? " open" : ""}`}>
+      <button className="thinking-head" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <Brain size={14} />
+        <span>{live ? "Thinking…" : "Thought process"}</span>
+        <ChevronDown size={14} className={`chev${open ? " open" : ""}`} />
+      </button>
+      {open && <div className="thinking-body">{text}</div>}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- metrics line
+
+export function MetricsLine({ m, estTtft }: { m: AssistantMetric; estTtft?: number | null }) {
+  const d = deriveMetric(m);
+  const cached = d.cacheRead > 0 ? ` (${formatTokens(d.cacheRead)} cached)` : "";
+  return (
+    <div
+      className="metrics-line"
+      title="TTFT = time from request to first streamed token · read = input read speed · in = input tokens · out = output tokens · tok/s = output speed"
+    >
+      <span title={estTtft != null ? "Measured time to first token · estimate from this model's TTFT-vs-input-tokens fit" : "Time to first token"}>
+        <Timer size={12} /> {formatDuration(d.ttftMs)} TTFT{estTtft != null && <span className="est"> (est. {formatDuration(estTtft)})</span>}
+      </span>
+      <span title="Input tokens">
+        <ArrowDownToLine size={12} /> {formatTokens(d.inputTokens + d.cacheRead + d.cacheWrite)} in{cached}
+      </span>
+      <span
+        title={`Read speed: ${formatTokens(d.readTokens)} tokens read (uncached input) ÷ time to first token. Includes network latency, so the model's real prompt processing is at least this fast.`}
+      >
+        <ScanText size={12} /> {formatRate(d.readTps)} read
+      </span>
+      <span title="Output tokens">
+        <ArrowUpFromLine size={12} /> {formatTokens(d.outputTokens)} out
+      </span>
+      <span title="Output speed: generated tokens per second while streaming">
+        <Gauge size={12} /> {formatRate(d.outputTps)}
+      </span>
+      <span title="Total duration">
+        <Clock size={12} /> {formatDuration(d.durationMs)}
+      </span>
+      {d.cost > 0 && <span title="Cost">{formatCost(d.cost)}</span>}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- branch switcher
+
+export function BranchSwitcher({ siblings, onSwitch, disabled }: { siblings: Siblings; onSwitch: (id: string) => void; disabled?: boolean }) {
+  const prev = siblings.ids[siblings.index - 1];
+  const next = siblings.ids[siblings.index + 1];
+  return (
+    <span className="branch-sw" title="Branches created by editing this message">
+      <button className="icon-btn sm" disabled={disabled || !prev} onClick={() => prev && onSwitch(prev)} aria-label="Previous branch">
+        <ChevronLeft size={14} />
+      </button>
+      <span className="mono">
+        {siblings.index + 1}/{siblings.total}
+      </span>
+      <button className="icon-btn sm" disabled={disabled || !next} onClick={() => next && onSwitch(next)} aria-label="Next branch">
+        <ChevronRight size={14} />
+      </button>
+    </span>
+  );
+}
+
+// ---------------------------------------------------------------- user message
+
+export const UserMessage = memo(function UserMessage({
+  entry,
+  text,
+  images,
+  siblings,
+  busy,
+  pending,
+  onEdit,
+  onFork,
+  onTrim,
+  onSwitchBranch,
+}: {
+  entry?: SessionEntry;
+  text: string;
+  images: ChatImageContent[];
+  siblings?: Siblings | null;
+  busy: boolean;
+  pending?: boolean;
+  onEdit?: (entry: SessionEntry, text: string) => Promise<void>;
+  onFork?: (entry: SessionEntry) => void;
+  onTrim?: (entry: SessionEntry) => void;
+  onSwitchBranch?: (id: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(text);
+  const [raw, setRaw] = useState(false);
+  return (
+    <div className={`msg user${pending ? " pending" : ""}`}>
+      {editing && entry ? (
+        <div className="user-edit">
+          <textarea
+            className="textarea"
+            value={draft}
+            autoFocus
+            rows={Math.min(14, Math.max(3, draft.split("\n").length + 1))}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setEditing(false);
+              if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && draft.trim()) {
+                setEditing(false);
+                void onEdit?.(entry, draft);
+              }
+            }}
+          />
+          <div className="row" style={{ justifyContent: "flex-end" }}>
+            <span className="muted grow" style={{ fontSize: 12 }}>
+              Sends as a new branch — the original stays available.
+            </span>
+            <button className="btn sm" onClick={() => setEditing(false)}>
+              Cancel
+            </button>
+            <button
+              className="btn sm primary"
+              disabled={!draft.trim()}
+              onClick={() => {
+                setEditing(false);
+                void onEdit?.(entry, draft);
+              }}
+            >
+              Save & send
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="bubble">
+          {images.length > 0 && (
+            <div className="msg-images">
+              {images.map((img, i) => (
+                <MessageImage key={i} image={img} alt="Attachment" />
+              ))}
+            </div>
+          )}
+          {raw ? <pre className="raw">{text}</pre> : <div className="user-text">{text}</div>}
+        </div>
+      )}
+      {!editing && entry && (
+        <div className="msg-actions">
+          {siblings && onSwitchBranch && <BranchSwitcher siblings={siblings} onSwitch={onSwitchBranch} disabled={busy} />}
+          <button
+            className="icon-btn sm"
+            title="Edit & resend (new branch)"
+            aria-label="Edit message"
+            disabled={busy}
+            onClick={() => (setDraft(text), setEditing(true))}
+          >
+            <Pencil size={14} />
+          </button>
+          {onTrim && (
+            <button className="icon-btn sm" title="Delete from here" aria-label="Delete from here" disabled={busy} onClick={() => onTrim(entry)}>
+              <Trash2 size={14} />
+            </button>
+          )}
+          <button className="icon-btn sm" title="Fork into a new session from here" aria-label="Fork from here" onClick={() => onFork?.(entry)}>
+            <GitFork size={14} />
+          </button>
+          <button className={`icon-btn sm${raw ? " active" : ""}`} title="Show exact stored text" aria-label="Toggle raw text" onClick={() => setRaw(!raw)}>
+            <Code2 size={14} />
+          </button>
+          <CopyButton text={text} />
+        </div>
+      )}
+    </div>
+  );
+});
+
+// ---------------------------------------------------------------- assistant message
+
+function AssistantBody({
+  content,
+  toolResults,
+  live,
+  runningTools,
+}: {
+  content: ContentBlock[] | StreamState["content"];
+  toolResults?: Record<string, PiMessage>;
+  live?: boolean;
+  runningTools?: StreamState["runningTools"];
+}) {
+  return (
+    <>
+      {content.map((c, i) => {
+        if (c.type === "text") return c.text ? <Markdown key={i} text={c.text} /> : null;
+        if (c.type === "thinking") return <ThinkingBlock key={i} text={c.thinking} live={live && i === content.length - 1} />;
+        if (c.type === "toolCall") {
+          const id = c.id;
+          const args = "arguments" in c ? c.arguments : safeParse((c as { argsText: string }).argsText);
+          const running = runningTools?.find((t) => t.id === id);
+          return (
+            <ToolCard
+              key={id || i}
+              name={c.name}
+              args={args}
+              result={toolResults?.[id]}
+              running={!!running || (live && !toolResults?.[id])}
+              partial={running?.partial}
+            />
+          );
+        }
+        if (c.type === "image") return <MessageImage key={i} image={c} alt="Assistant image" />;
+        return null;
+      })}
+    </>
+  );
+}
+
+function safeParse(s: string): Record<string, unknown> {
+  try {
+    return JSON.parse(s) as Record<string, unknown>;
+  } catch {
+    return s ? { arguments: s } : {};
+  }
+}
+
+export const AssistantMessage = memo(function AssistantMessage({
+  entry,
+  message,
+  toolResults,
+  metric,
+  estTtft,
+  onFork,
+  onTrim,
+  siblings,
+  onSwitchBranch,
+  busy,
+}: {
+  entry?: SessionEntry;
+  message: PiMessage;
+  toolResults: Record<string, PiMessage>;
+  metric?: AssistantMetric;
+  /** Estimated TTFT for this answer's input size (per-model fit) */
+  estTtft?: number | null;
+  onFork?: (entry: SessionEntry) => void;
+  onTrim?: (entry: SessionEntry) => void;
+  siblings?: Siblings | null;
+  onSwitchBranch?: (id: string) => void;
+  busy: boolean;
+}) {
+  const [raw, setRaw] = useState(false);
+  const content = Array.isArray(message.content) ? message.content : [{ type: "text" as const, text: String(message.content ?? "") }];
+  const text = textOf(message.content);
+  const errored = message.stopReason === "error" || message.stopReason === "aborted";
+  return (
+    <div className="msg assistant">
+      {raw ? <pre className="raw">{rawMessageText(message)}</pre> : <AssistantBody content={content} toolResults={toolResults} />}
+      {errored && (
+        <div className={`msg-error${message.stopReason === "aborted" ? " aborted" : ""}`}>
+          <AlertCircle size={14} /> {message.stopReason === "aborted" ? "Interrupted" : message.errorMessage || "The model returned an error"}
+        </div>
+      )}
+      <div className="msg-foot">
+        {metric && <MetricsLine m={metric} estTtft={estTtft} />}
+        {entry && (
+          <div className="msg-actions">
+            {siblings && onSwitchBranch && <BranchSwitcher siblings={siblings} onSwitch={onSwitchBranch} disabled={busy} />}
+            {text && <CopyButton text={text} label="Copy answer" />}
+            <button
+              className={`icon-btn sm${raw ? " active" : ""}`}
+              title="Show exact stored content"
+              aria-label="Toggle raw content"
+              onClick={() => setRaw(!raw)}
+            >
+              <Code2 size={14} />
+            </button>
+            {onTrim && (
+              <button className="icon-btn sm" title="Delete from here" aria-label="Delete from here" disabled={busy} onClick={() => onTrim(entry)}>
+                <Trash2 size={14} />
+              </button>
+            )}
+            <button className="icon-btn sm" title="Fork into a new session at this answer" aria-label="Fork at this answer" onClick={() => onFork?.(entry)}>
+              <GitFork size={14} />
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+});
+
+export function StreamingMessage({ stream }: { stream: StreamState }) {
+  const hasContent = stream.content.some((c) => (c.type === "text" ? c.text : c.type === "thinking" ? c.thinking : true));
+  return (
+    <div className="msg assistant streaming">
+      {hasContent ? (
+        <AssistantBody content={stream.content} live runningTools={stream.runningTools} />
+      ) : (
+        stream.runningTools.map((t) => <ToolCard key={t.id} name={t.name} args={(t.args as Record<string, unknown>) ?? {}} running partial={t.partial} />)
+      )}
+      {!hasContent && !stream.runningTools.length && (
+        <div className="typing" aria-label="Waiting for the model">
+          <span />
+          <span />
+          <span />
+        </div>
+      )}
+      {hasContent && <span className="caret" />}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- misc items
+
+export function BashItem({ message }: { message: PiMessage }) {
+  const [open, setOpen] = useState(true);
+  return (
+    <div className="msg user-bash">
+      <div className="tool-card">
+        <button className="tool-head" onClick={() => setOpen(!open)}>
+          <span className="tool-icon">
+            <Terminal size={14} />
+          </span>
+          <span className="tool-name">{message.excludeFromContext ? "!!" : "!"}</span>
+          <span className="tool-sum ellipsis mono">{String(message.command ?? "")}</span>
+          {message.exitCode != null && <span className={`pill ${message.exitCode === 0 ? "ok" : "danger"}`}>exit {message.exitCode}</span>}
+          <ChevronDown size={14} className={`chev${open ? " open" : ""}`} />
+        </button>
+        {open && (
+          <div className="tool-body">
+            <CodeText text={String(message.output ?? "")} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function CompactionItem({ summary, tokensBefore }: { summary: string; tokensBefore?: number }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="marker-block">
+      <button className="marker" onClick={() => setOpen(!open)}>
+        <Layers size={13} /> Context compacted{tokensBefore ? ` (from ${formatTokens(tokensBefore)} tokens)` : ""}{" "}
+        <ChevronDown size={12} className={`chev${open ? " open" : ""}`} />
+      </button>
+      {open && (
+        <div className="marker-body">
+          <Markdown text={summary} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function BranchSummaryItem({ summary }: { summary: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="marker-block">
+      <button className="marker" onClick={() => setOpen(!open)}>
+        <ListTree size={13} /> Summary of an abandoned branch <ChevronDown size={12} className={`chev${open ? " open" : ""}`} />
+      </button>
+      {open && (
+        <div className="marker-body">
+          <Markdown text={summary} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function CustomItem({ text, customType }: { text: string; customType: string }) {
+  return (
+    <div className="msg custom">
+      <div className="custom-tag">{customType}</div>
+      <Markdown text={text} />
+    </div>
+  );
+}
+
+export function Marker({ label }: { label: string }) {
+  return (
+    <div className="marker-block">
+      <span className="marker static">{label}</span>
+    </div>
+  );
+}

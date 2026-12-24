@@ -1,0 +1,148 @@
+#!/usr/bin/env node
+// Mock OpenAI-compatible chat-completions server used for pico's integration
+// tests, E2E runs and README screenshots. It streams deterministic answers with
+// realistic latency so TTFT / tokens-per-second metrics have meaningful values.
+//
+//   node tools/mock-llm/server.mjs [port]
+//
+// Behaviour (based on the latest user message):
+//   contains "list files"  -> calls `bash` with `ls -la` then summarises
+//   contains "run"         -> calls the `bash` tool with `echo hello from pico && uname -s`
+//   contains "write"       -> calls `write` to create notes.md
+//   contains "slow"        -> slow stream (for interrupt tests)
+//   otherwise              -> a markdown answer (heading, list, table, code block)
+import http from "node:http";
+
+const port = Number(process.argv[2] ?? process.env.MOCK_LLM_PORT ?? 18080);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function lastUserText(messages) {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role === "user") {
+      if (typeof m.content === "string") return m.content;
+      if (Array.isArray(m.content)) return m.content.map((c) => c.text ?? "").join(" ");
+    }
+  }
+  return "";
+}
+
+function approxTokens(text) {
+  return Math.max(1, Math.ceil(text.length / 4));
+}
+
+const MARKDOWN_ANSWER = `## Plan
+
+Here is how I would approach this:
+
+1. **Inspect** the workspace layout
+2. **Implement** the change in small steps
+3. **Verify** with the test suite
+
+| Step | Tool | Est. time |
+|------|------|-----------|
+| Inspect | \`ls\`, \`read\` | 1 min |
+| Implement | \`edit\` | 5 min |
+| Verify | \`bash\` | 2 min |
+
+\`\`\`ts
+export function greet(name: string): string {
+  return \`Hello, \${name}!\`;
+}
+\`\`\`
+
+> Tip: you can interrupt me at any time with **Esc**.`;
+
+function plan(messages) {
+  const last = messages[messages.length - 1];
+  const text = lastUserText(messages).toLowerCase();
+  if (last?.role === "tool") {
+    const out = typeof last.content === "string" ? last.content : JSON.stringify(last.content);
+    return { kind: "text", text: `Done. The tool returned:\n\n\`\`\`\n${out.slice(0, 400)}\n\`\`\`\n\nEverything looks good.` };
+  }
+  if (text.includes("list files")) return { kind: "tool", name: "bash", args: { command: "ls -la" } };
+  if (text.includes("write")) return { kind: "tool", name: "write", args: { path: "notes.md", content: "# Notes\n\nCreated by pico.\n" } };
+  if (text.includes("run")) return { kind: "tool", name: "bash", args: { command: "echo hello from pico && uname -s" } };
+  if (text.includes("slow")) return { kind: "text", text: "Counting slowly: " + Array.from({ length: 200 }, (_, i) => i + 1).join(", "), slow: true };
+  return { kind: "text", text: MARKDOWN_ANSWER, thinking: "The user wants a structured answer. I will outline a plan, a table and a code sample." };
+}
+
+const server = http.createServer(async (req, res) => {
+  if (req.method === "GET" && req.url?.endsWith("/models")) {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ object: "list", data: [{ id: "mock-coder", object: "model" }] }));
+    return;
+  }
+  if (req.method !== "POST" || !req.url?.endsWith("/chat/completions")) {
+    res.writeHead(404).end();
+    return;
+  }
+  let body = "";
+  for await (const chunk of req) body += chunk;
+  const payload = JSON.parse(body);
+  const messages = payload.messages ?? [];
+  const promptTokens = approxTokens(JSON.stringify(messages));
+  const p = plan(messages);
+  const id = `chatcmpl-${Date.now()}`;
+  const model = payload.model ?? "mock-coder";
+  const send = (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
+  const chunk = (delta, finish = null) => ({
+    id,
+    object: "chat.completion.chunk",
+    created: Math.floor(Date.now() / 1000),
+    model,
+    choices: [{ index: 0, delta, finish_reason: finish }],
+  });
+
+  res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+  let aborted = false;
+  req.on("close", () => {
+    aborted = true;
+  });
+
+  // Prefill latency proportional to prompt size (~8k tok/s) + base latency.
+  await sleep(250 + promptTokens / 8);
+  let completionTokens = 0;
+  if (p.kind === "tool") {
+    send(chunk({ role: "assistant", tool_calls: [{ index: 0, id: `call_${Date.now()}`, type: "function", function: { name: p.name, arguments: "" } }] }));
+    const args = JSON.stringify(p.args);
+    for (let i = 0; i < args.length; i += 8) {
+      if (aborted) return;
+      send(chunk({ tool_calls: [{ index: 0, function: { arguments: args.slice(i, i + 8) } }] }));
+      await sleep(15);
+    }
+    completionTokens = approxTokens(args) + 10;
+    send(chunk({}, "tool_calls"));
+  } else {
+    if (p.thinking) {
+      for (const word of p.thinking.split(/(?<= )/)) {
+        if (aborted) return;
+        send(chunk({ reasoning_content: word }));
+        await sleep(12);
+      }
+      completionTokens += approxTokens(p.thinking);
+    }
+    const parts = p.text.match(/.{1,6}/gs) ?? [];
+    for (const part of parts) {
+      if (aborted) return;
+      send(chunk({ content: part }));
+      await sleep(p.slow ? 60 : 14);
+    }
+    completionTokens += approxTokens(p.text);
+    send(chunk({}, "stop"));
+  }
+  send({
+    id,
+    object: "chat.completion.chunk",
+    created: Math.floor(Date.now() / 1000),
+    model,
+    choices: [],
+    usage: { prompt_tokens: promptTokens, completion_tokens: completionTokens, total_tokens: promptTokens + completionTokens },
+  });
+  res.write("data: [DONE]\n\n");
+  res.end();
+});
+
+server.listen(port, process.env.MOCK_BIND || "127.0.0.1", () => {
+  process.stdout.write(`mock-llm listening on :${port}\n`);
+});

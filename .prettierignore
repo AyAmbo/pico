@@ -1,0 +1,8 @@
+out
+dist
+build
+node_modules
+resources/bridge/pico-bridge.js
+pico-data
+*.md
+**/package-lock.json

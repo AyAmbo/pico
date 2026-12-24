@@ -1,0 +1,103 @@
+import { existsSync, lstatSync, mkdirSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import type { RuntimeKind, SessionMeta } from "@shared/types";
+import { sanitizePortForwards } from "@shared/ports";
+import { sanitizeOverride } from "@shared/policy";
+import { readJsonRaw, writeJson } from "../core/json-store";
+import { assertContainedDir } from "../core/safe-fs";
+import { ensureSessionDirs, sessionPaths } from "./layout";
+
+export function newSessionMeta(id: string, runtime: RuntimeKind, title?: string): SessionMeta {
+  const now = new Date().toISOString();
+  return {
+    id,
+    title: title?.trim() || "New session",
+    titleIsAuto: !title?.trim(),
+    createdAt: now,
+    updatedAt: now,
+    archived: false,
+    pinned: false,
+    runtime,
+    unread: false,
+    policyOverride: {},
+    containerOverride: {},
+    portForwards: [],
+  };
+}
+
+/** session.json comes from the profile folder (possibly imported): accept only well-typed fields. */
+function sanitize(raw: unknown, id: string): SessionMeta | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const m = raw as Record<string, unknown>;
+  const str = (v: unknown, max = 2000) => (typeof v === "string" ? v.slice(0, max) : undefined);
+  const date = (v: unknown) => (typeof v === "string" && !Number.isNaN(Date.parse(v)) ? v : undefined);
+  const obj = <T>(v: unknown): T => (v && typeof v === "object" && !Array.isArray(v) ? (v as T) : ({} as T));
+  const base = newSessionMeta(id, m.runtime === "host" ? "host" : "container");
+  const created = date(m.createdAt) ?? new Date(0).toISOString();
+  return {
+    ...base,
+    title: str(m.title, 500)?.trim() || base.title,
+    titleIsAuto: m.titleIsAuto === true,
+    createdAt: created,
+    updatedAt: date(m.updatedAt) ?? created,
+    archived: m.archived === true,
+    pinned: m.pinned === true,
+    unread: m.unread === true,
+    parentId: str(m.parentId, 200),
+    activeTranscript: str(m.activeTranscript, 300),
+    policyOverride: sanitizeOverride(m.policyOverride),
+    containerOverride: obj<SessionMeta["containerOverride"]>(m.containerOverride),
+    portForwards: sanitizePortForwards(m.portForwards),
+    leafId: m.leafId === null ? null : str(m.leafId, 200),
+    restoreExactLeaf: m.restoreExactLeaf === true || undefined,
+    pendingMountChange: m.pendingMountChange === true,
+    hostApproval: str(m.hostApproval, 64),
+    lastPreview: str(m.lastPreview, 2000),
+    model: str(m.model, 300),
+  };
+}
+
+/** Session metadata on disk: <profile>/sessions/<id>/session.json */
+export class SessionStore {
+  constructor(private readonly profileDir: string) {}
+
+  list(): SessionMeta[] {
+    const dir = join(this.profileDir, "sessions");
+    if (!existsSync(dir)) return [];
+    const out: SessionMeta[] = [];
+    for (const id of readdirSync(dir)) {
+      const p = sessionPaths(this.profileDir, id);
+      try {
+        // Symlinked session folders (e.g. from an imported profile) are ignored.
+        if (!lstatSync(p.dir).isDirectory()) continue;
+      } catch {
+        continue;
+      }
+      const m = sanitize(readJsonRaw<unknown>(p.meta), id);
+      if (m) out.push(m);
+    }
+    return out;
+  }
+
+  get(id: string): SessionMeta | null {
+    const p = sessionPaths(this.profileDir, id);
+    if (!lstatSync(p.dir, { throwIfNoEntry: false })?.isDirectory()) return null;
+    return sanitize(readJsonRaw<unknown>(p.meta), id);
+  }
+
+  /** Writes are confined to real folders inside the profile (imported profiles may contain symlinks). */
+  save(meta: SessionMeta): SessionMeta {
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(meta.id)) throw new Error("Invalid session id");
+    const sessions = join(this.profileDir, "sessions");
+    if (!existsSync(sessions)) mkdirSync(sessions);
+    assertContainedDir(sessions, this.profileDir);
+    const p = sessionPaths(this.profileDir, meta.id);
+    if (!existsSync(p.dir)) mkdirSync(p.dir);
+    assertContainedDir(p.dir, this.profileDir);
+    for (const d of [p.pi, p.workspace, p.state, p.policyDir]) if (existsSync(d)) assertContainedDir(d, this.profileDir);
+    ensureSessionDirs(p);
+    if (lstatSync(p.meta, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error("session.json must not be a symlink");
+    writeJson(p.meta, meta);
+    return meta;
+  }
+}

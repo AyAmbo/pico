@@ -1,0 +1,218 @@
+import type { PortForward } from "@shared/types";
+import { PortForwards } from "./port-forwards";
+import { logger } from "../core/log";
+import { networkName, type LaunchPlan } from "../sessions/launch";
+import type { Podman, PodmanState } from "./podman";
+
+const log = logger("container");
+type Owned = PodmanState & { id: string };
+
+export class ContainerRuntime {
+  private forwards = new Map<string, PortForwards>();
+
+  /** @param ownerTag `pico.root` label of the containers this installation created */
+  constructor(
+    private readonly podman: Podman,
+    private readonly ownerTag: string,
+  ) {}
+
+  /** Inspect by name, then act on the checked ID. A helper must belong to this particular session. */
+  private async owned(name: string, opts: { expectedId?: string; networkFor?: string; forLaunch?: boolean } = {}): Promise<Owned | null> {
+    const st = await this.podman.state(name);
+    if (opts.expectedId && (st.id !== opts.expectedId || st.owner !== this.ownerTag))
+      throw new Error("This container has changed. Refresh the list and try again.");
+    if (st.state === "missing") return null;
+    if (st.owner !== this.ownerTag || (opts.networkFor && st.networkFor !== opts.networkFor)) {
+      if (opts.forLaunch) throw new Error(`Container ${name} does not belong to this pico session. Check its ownership in Podman.`);
+      return null;
+    }
+    if (!st.id) throw new Error(`Podman did not return an ID for ${name}.`);
+    return { ...st, id: st.id };
+  }
+
+  async checkOwned(name: string, id: string) {
+    const current = await this.podman.state(name);
+    if (current.owner !== this.ownerTag || current.id !== id) {
+      throw new Error("This container has changed. Refresh the list and try again.");
+    }
+    return current.state;
+  }
+
+  async syncPorts(name: string, ports: PortForward[], strictPort?: number): Promise<void> {
+    if (!ports.length) {
+      this.closePorts(name);
+      return;
+    }
+    const st = await this.podman.state(name);
+    if (st.owner !== this.ownerTag || !st.id || (st.state !== "running" && st.state !== "paused")) {
+      this.closePorts(name);
+      return;
+    }
+    const bin = await this.podman.locate();
+    if (!bin) throw new Error("Podman is unavailable.");
+    const group = this.forwards.get(name) ?? new PortForwards();
+    this.forwards.set(name, group);
+    await group.sync(bin, st.id, ports, strictPort);
+  }
+
+  portStatuses(name: string, ports: PortForward[]) {
+    return this.forwards.get(name)?.statuses(ports) ?? ports.map((port) => ({ ...port, boundPort: null }));
+  }
+
+  private closePorts(name: string): void {
+    this.forwards.get(name)?.clear();
+    this.forwards.delete(name);
+  }
+
+  private async start(st: Owned | null, args: string[], onLog?: (s: string) => void): Promise<string> {
+    if (st?.state === "running") return st.id;
+    const command = st ? [st.state === "paused" ? "unpause" : "start", st.id] : args;
+    const r = await this.podman.exec(command, { timeoutMs: 120_000, onLog });
+    if (r.code !== 0) throw new Error(`Cannot start container: ${r.stderr.trim().split("\n").slice(-3).join(" ")}`);
+    if (st) return st.id;
+    const id = r.stdout.trim().split("\n").at(-1);
+    if (!id || !/^[0-9a-f]{64}$/.test(id)) throw new Error("Podman did not return a container ID.");
+    return id;
+  }
+
+  private async ready(id: string): Promise<void> {
+    if (await this.podman.waitReady(id)) return;
+    const logs = await this.podman.logs(id, 20);
+    throw new Error(`Container did not become ready.\n${logs.trim()}`);
+  }
+
+  /** Bring up the firewall first, including on restart. Only the read-only helper receives VPN keys. */
+  private async prepareNetwork(
+    network: NonNullable<LaunchPlan["network"]>,
+    helper: Owned | null,
+    session: Owned | null,
+    onLog?: (s: string) => void,
+  ): Promise<string> {
+    if (helper?.state === "running" && (await this.podman.waitReady(helper.id, 1000))) return helper.id;
+
+    // A stopped or partially initialized helper needs a fresh network namespace. A running
+    // session would still be attached to the old one, so restart it after setup completes.
+    if (session) await this.stopOne(session);
+    if (helper) await this.stopOne(helper);
+    const id = await this.start(helper, network.runArgs, onLog);
+    const vpn = network.wireGuard;
+    if (vpn) {
+      const r = await this.podman.exec(["exec", "-i", "--user", "0", id, "/usr/local/bin/pico-wireguard", ...vpn.args], {
+        input: vpn.config,
+        timeoutMs: 20_000,
+      });
+      if (r.code !== 0) throw new Error(`Could not start WireGuard. Check the configuration and Podman support for kernel WireGuard. ${r.stderr.trim()}`);
+    }
+    await this.ready(id);
+    return id;
+  }
+
+  /** A restricted session never starts on a fallback network, even when setup fails. */
+  async ensure(plan: LaunchPlan, onLog?: (s: string) => void): Promise<void> {
+    const { containerName: name, network, configHash } = plan;
+    let session = await this.owned(name, { forLaunch: true });
+    if (session?.networkFor) throw new Error("A network helper cannot be used as a session.");
+    if (session && session.hash !== configHash) {
+      log.info(`recreating ${name} (config changed)`);
+      await this.remove(name, session.id);
+      session = null;
+    }
+    if (!network) {
+      await this.ready(await this.start(session, plan.runArgs, onLog));
+      return;
+    }
+
+    let helper = await this.owned(network.name, { networkFor: name, forLaunch: true });
+    if (session && (!helper || helper.hash !== configHash || session.networkMode !== `container:${helper.id}`)) {
+      await this.stop(name, session.id);
+      throw new Error("The session is no longer linked to its network helper. Delete the container in Containers to recreate it.");
+    }
+    if (helper && helper.hash !== configHash) {
+      await this.removeOne(helper);
+      helper = null;
+    }
+
+    try {
+      const id = await this.prepareNetwork(network, helper, session, onLog);
+      const args = [...plan.runArgs];
+      if (!session) {
+        const mode = args.indexOf("--network");
+        if (mode < 0 || args[mode + 1] !== `container:${network.name}`) throw new Error("Missing session network binding.");
+        args[mode + 1] = `container:${id}`;
+        args.splice(args.length - 1, 0, ...(await this.podman.networkFiles(id, network.dnsDisabled)));
+      }
+      const workerId = await this.start(session, args, onLog);
+      const worker = await this.owned(name, { expectedId: workerId });
+      if (worker?.state !== "running" || worker.networkMode !== `container:${id}` || !(await this.podman.waitReady(id, 1000))) {
+        throw new Error("Could not verify the session's protected network.");
+      }
+    } catch (err) {
+      // Preserve the writable layer of existing sessions. Clean up incomplete first launches.
+      const cleanup = session ? this.stop(name, session.id) : this.remove(name);
+      await cleanup.catch((error) => log.warn(`could not clean up ${name}`, error));
+      throw err;
+    }
+  }
+
+  private async stopOne(st: Owned): Promise<void> {
+    if (st.state === "exited" || st.state === "created") return;
+    // Podman refuses to stop paused containers, including ones paused outside pico.
+    if (st.state === "paused") await this.podman.exec(["unpause", st.id], { timeoutMs: 15_000 });
+    const r = await this.podman.exec(["stop", "-t", "5", st.id], { timeoutMs: 30_000 });
+    if (r.code !== 0) {
+      const after = await this.podman.state(st.id);
+      if (after.state !== "exited" && after.state !== "missing") throw new Error(`Could not stop container: ${r.stderr.trim().slice(-300)}`);
+    }
+    st.state = "exited";
+  }
+
+  private async removeOne(st: Owned): Promise<void> {
+    const r = await this.podman.exec(["rm", "-f", "-t", "3", st.id], { timeoutMs: 60_000 });
+    if (r.code !== 0 && (await this.podman.state(st.id)).state !== "missing") {
+      throw new Error(`Could not delete container. ${r.stderr.trim().slice(-300)}`);
+    }
+  }
+
+  /** Podman requires removal of the dependent session before its network helper. */
+  private async finish(name: string, expectedId: string | undefined, remove: boolean): Promise<void> {
+    const session = await this.owned(name, { expectedId });
+    this.closePorts(name);
+    const finishOne = (st: Owned) => (remove ? this.removeOne(st) : this.stopOne(st));
+    if (session) await finishOne(session);
+    if (session?.networkFor) return;
+    const helper = await this.owned(networkName(name), { networkFor: name });
+    if (helper) await finishOne(helper);
+  }
+
+  async stop(name: string, expectedId?: string): Promise<void> {
+    await this.finish(name, expectedId, false);
+  }
+
+  async remove(name: string, expectedId?: string): Promise<void> {
+    await this.finish(name, expectedId, true);
+  }
+
+  async pause(name: string): Promise<boolean> {
+    const session = await this.owned(name);
+    return !!session && (await this.podman.exec(["pause", session.id])).code === 0;
+  }
+
+  async unpause(name: string): Promise<boolean> {
+    const session = await this.owned(name);
+    return !!session && (await this.podman.exec(["unpause", session.id])).code === 0;
+  }
+
+  /** Kill stray pi processes left in the container (after a forced driver stop). */
+  async killPi(name: string): Promise<void> {
+    const session = await this.owned(name);
+    if (!session) return;
+    await this.podman.exec(["exec", session.id, "sh", "-c", "pkill -TERM -f 'dist/bundle/cli.js' ; sleep 1; pkill -KILL -f 'dist/bundle/cli.js' || true"], {
+      timeoutMs: 15_000,
+    });
+  }
+
+  async piRunning(name: string): Promise<boolean> {
+    const r = await this.podman.exec(["exec", name, "pgrep", "-f", "dist/bundle/cli.js"], { timeoutMs: 10_000 });
+    return r.code === 0 && r.stdout.trim().length > 0;
+  }
+}

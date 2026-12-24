@@ -1,0 +1,394 @@
+import { isTcpPort } from "@shared/ports";
+import { dialog, ipcMain, shell, type IpcMainInvokeEvent } from "electron";
+import type { WindowManager } from "../app/window-manager";
+import { existsSync } from "node:fs";
+import { IPC_REQUEST_CHANNELS, type CommandResult, type IpcPayload, type IpcRequestChannel, type IpcResult } from "@shared/ipc";
+import type { ExtensionUiResponse, ImageContent } from "@shared/types";
+import { importWireGuard, listWireGuard } from "../container/wireguard";
+import { logger } from "../core/log";
+import type { Services } from "../services";
+
+const log = logger("ipc");
+
+type Handlers = { [C in IpcRequestChannel]: (payload: IpcPayload<C>, e: IpcMainInvokeEvent) => Promise<IpcResult<C>> | IpcResult<C> };
+
+// ---------------------------------------------------------------- tiny validators
+
+function str(v: unknown, name: string, max = 100_000): string {
+  if (typeof v !== "string" || v.length > max) throw new Error(`Invalid ${name}`);
+  return v;
+}
+/** Identifiers that may become a path component or a podman name: no dots, slashes or colons. */
+function id(v: unknown, name = "id"): string {
+  const s = str(v, name, 128);
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(s)) throw new Error(`Invalid ${name}`);
+  return s;
+}
+/** Free-form tokens (provider ids like "llama.cpp", thinking levels): never used as paths. */
+function token(v: unknown, name: string): string {
+  const s = str(v, name, 128);
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(s) || s.includes("..")) throw new Error(`Invalid ${name}`);
+  return s;
+}
+function version(v: unknown): string {
+  const s = str(v, "version", 50);
+  if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(s)) throw new Error("Invalid version");
+  return s;
+}
+function obj(v: unknown): Record<string, unknown> {
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("Invalid payload");
+  return v as Record<string, unknown>;
+}
+function images(v: unknown, resolve: (ref: string) => ImageContent): ImageContent[] | undefined {
+  if (v == null) return undefined;
+  if (!Array.isArray(v) || v.length > 20) throw new Error("Invalid images");
+  return v.map((i) => {
+    const raw = obj(i);
+    const o = raw.ref == null ? raw : resolve(id(raw.ref, "image reference"));
+    const data = str(o.data, "image", 30_000_000);
+    const mimeType = str(o.mimeType, "mime", 100);
+    if (!data || /[^A-Za-z0-9+/=]/.test(data) || !/^image\/[a-z0-9.+-]+$/i.test(mimeType)) throw new Error("Invalid image attachment.");
+    return { type: "image", data, mimeType };
+  });
+}
+
+export function registerIpc(s: Services, windows: WindowManager): void {
+  const getWindow = () => s.window;
+  const sess = () => s.sessions;
+  const profileDir = () => {
+    const d = s.sessions.activeProfileDir;
+    if (!d) throw new Error("No active profile");
+    return d;
+  };
+  const task = (taskId: string, title: string, fn: (log: (line: string) => void) => Promise<CommandResult>) => s.runTask(taskId, title, fn);
+
+  const h: Handlers = {
+    "app:state": () => s.appState(),
+    "app:uiReady": () => windows.ready(),
+    "app:recoverWindow": () => {
+      setImmediate(() => windows.recover());
+    },
+    "app:setSettings": (p) => s.updateSettings(obj(p)),
+    "app:openExternal": (p) => {
+      const url = str(p.url, "url", 4000);
+      if (!/^https?:\/\//.test(url)) throw new Error("Only http(s) links can be opened");
+      void shell.openExternal(url);
+    },
+    "app:revealPath": (p) => {
+      const path = str(p.path, "path", 4000);
+      if (existsSync(path)) shell.showItemInFolder(path);
+    },
+    "app:pickDirectory": async (p) => {
+      const win = getWindow();
+      const r = await (win
+        ? dialog.showOpenDialog(win, { title: p?.title, properties: ["openDirectory", "createDirectory"] })
+        : dialog.showOpenDialog({ properties: ["openDirectory"] }));
+      return r.canceled ? null : (r.filePaths[0] ?? null);
+    },
+    "app:pickFiles": async (p) => {
+      const win = getWindow();
+      const opts = { title: p?.title, properties: ["openFile", "multiSelections"] as ("openFile" | "multiSelections")[] };
+      const r = await (win ? dialog.showOpenDialog(win, opts) : dialog.showOpenDialog(opts));
+      return r.canceled ? [] : r.filePaths;
+    },
+    "app:refreshPodman": () => s.podmanStatus(true),
+    "app:buildImage": () => s.buildImage(),
+
+    "profiles:create": (p) => s.profiles.create(str(p.name, "name", 80), p.color ? str(p.color, "color", 20) : undefined),
+    "profiles:rename": (p) => s.profiles.rename(id(p.id), str(p.name, "name", 80), p.color ? str(p.color, "color", 20) : undefined),
+    "profiles:duplicate": (p) => s.duplicateProfile(id(p.id)),
+    "profiles:delete": async (p) => s.deleteProfile(id(p.id), p.permanent === true),
+    "profiles:activate": async (p) => s.activateProfile(id(p.id)),
+    "profiles:import": (p) => s.profiles.importFolder(str(p.path, "path", 4000)),
+    "profiles:reveal": (p) => {
+      void shell.openPath(s.profiles.dir(id(p.id)));
+    },
+
+    "sessions:list": () => sess().list(),
+    "sessions:create": (p) =>
+      sess().create({
+        title: p.title ? str(p.title, "title", 200) : undefined,
+        runtime: p.runtime === "host" ? "host" : "container",
+        prompt: p.prompt ? str(p.prompt, "prompt") : undefined,
+      }),
+    "sessions:search": (p) => sess().search(str(p.query, "query", 500)),
+    "sessions:import": (p) => sess().importJsonl(str(p.path, "path", 4000)),
+
+    "session:open": (p) => {
+      const sid = id(p.sessionId);
+      sess().setVisible(sid);
+      return sess().controller(sid).open();
+    },
+    "session:image": (p) => sess().controller(id(p.sessionId)).image(id(p.ref, "image reference")),
+    "session:draft": (p) => {
+      if (p.profileId === s.activeProfile()?.id) sess().controller(id(p.sessionId)).draft = str(p.text, "draft", 2_000_000);
+    },
+    "session:close": (p) => {
+      sess().controller(id(p.sessionId)).close();
+      sess().setVisible(null);
+    },
+    "session:update": (p) => sess().update(id(p.sessionId), obj(p.patch) as { title?: string; pinned?: boolean; archived?: boolean }),
+    "session:delete": (p) => sess().delete(id(p.sessionId), p.permanent === true),
+    "session:start": async (p) => {
+      await sess().controller(id(p.sessionId)).ensureRpc();
+    },
+    "session:recoverBranch": async (p) => {
+      await sess().controller(id(p.sessionId)).recoverBranch();
+      return { ok: true };
+    },
+    "session:stop": (p) => sess().controller(id(p.sessionId)).stopRuntime(),
+    "session:prompt": (p) => {
+      const controller = sess().controller(id(p.sessionId));
+      return controller.prompt(
+        str(p.text, "text", 2_000_000),
+        images(p.images, (ref) => controller.image(ref)),
+        p.delivery === "followUp" ? "followUp" : "steer",
+      );
+    },
+    "session:abort": (p) => sess().controller(id(p.sessionId)).abort(),
+    "session:pause": (p) => sess().controller(id(p.sessionId)).pause(),
+    "session:resume": (p) => sess().controller(id(p.sessionId)).resume(),
+    "session:bash": async (p) => {
+      const r = await sess()
+        .controller(id(p.sessionId))
+        .rpcCall<{ output: string; exitCode: number | null }>(
+          "bash",
+          { command: str(p.command, "command", 100_000), excludeFromContext: !!p.excludeFromContext, id: id(p.requestId) },
+          0,
+        );
+      return { exitCode: r.exitCode, output: r.output };
+    },
+    "session:abortBash": async (p) => {
+      await sess().controller(id(p.sessionId)).rpcCall("abort_bash");
+    },
+    "session:uiResponse": (p) =>
+      sess()
+        .controller(id(p.sessionId))
+        .respondUi(str(p.requestId, "requestId", 200), obj(p.response) as ExtensionUiResponse),
+    "session:models": async (p) => (await sess().controller(id(p.sessionId)).rpcCall<{ models: never[] }>("get_available_models")).models ?? [],
+    "session:setModel": async (p) => {
+      await sess()
+        .controller(id(p.sessionId))
+        .rpcCall("set_model", { provider: str(p.provider, "provider", 200), modelId: str(p.modelId, "modelId", 300) });
+      await s.refreshLive(id(p.sessionId));
+    },
+    "session:cycleModel": async (p) => {
+      await sess().controller(id(p.sessionId)).rpcCall("cycle_model");
+      await s.refreshLive(id(p.sessionId));
+    },
+    "session:setThinking": async (p) => {
+      await sess()
+        .controller(id(p.sessionId))
+        .rpcCall("set_thinking_level", { level: token(p.level, "level") });
+    },
+    "session:cycleThinking": async (p) => {
+      await sess().controller(id(p.sessionId)).rpcCall("cycle_thinking_level");
+    },
+    "session:commands": (p) =>
+      sess()
+        .controller(id(p.sessionId))
+        .commands(p.start === true),
+    "session:compact": async (p) => {
+      await sess()
+        .controller(id(p.sessionId))
+        .rpcCall("compact", p.instructions ? { customInstructions: str(p.instructions, "instructions", 20_000) } : {}, 15 * 60_000);
+      return { ok: true };
+    },
+    "session:setAutoCompaction": async (p) => {
+      await sess().controller(id(p.sessionId)).rpcCall("set_auto_compaction", { enabled: !!p.enabled });
+    },
+    "session:branch": (p) => sess().controller(id(p.sessionId)).branch(id(p.entryId, "entryId")),
+    "session:trim": (p) => sess().controller(id(p.sessionId)).trim(id(p.entryId, "entryId")),
+    "session:fork": (p) => sess().fork(id(p.sessionId), id(p.entryId, "entryId"), p.position === "at" ? "at" : "before"),
+    "session:clone": (p) => sess().clone(id(p.sessionId)),
+    "session:exportHtml": (p) => s.exportSession(id(p.sessionId), "html"),
+    "session:exportJsonl": (p) => s.exportSession(id(p.sessionId), "jsonl"),
+    "session:reload": async (p) => {
+      await sess().controller(id(p.sessionId)).reload();
+      return { ok: true };
+    },
+    "session:stats": (p) => sess().controller(id(p.sessionId)).refreshStats(),
+    "session:switchTranscript": (p) =>
+      sess()
+        .controller(id(p.sessionId))
+        .switchTranscript(str(p.transcript, "transcript", 300)),
+    "session:clearQueue": async (p) => {
+      const q = await sess().controller(id(p.sessionId)).rpcCall<{ steering: string[]; followUp: string[] }>("clear_queue", {}, 10_000);
+      return { restored: [...(q.steering ?? []), ...(q.followUp ?? [])] };
+    },
+    "session:takeControl": async (p) => {
+      await sess()
+        .controller(id(p.sessionId))
+        .takeControl(p.driver === "tty" ? "tty" : "rpc", { initialInput: p.initialInput ? str(p.initialInput, "input", 10_000) : undefined });
+      return { ok: true };
+    },
+    "session:approveHost": (p) => sess().approveHostSession(id(p.sessionId)),
+    "session:restartRuntime": async (p) => {
+      const c = sess().controller(id(p.sessionId));
+      const prev = c.currentDriver;
+      await c.stopRuntime();
+      if (prev === "tty") await c.takeControl("tty");
+      else await c.ensureRpc();
+      return { ok: true };
+    },
+    "session:applyMounts": async (p) => {
+      await sess().controller(id(p.sessionId)).applyRuntimeChanges(!!p.interrupt);
+      return { ok: true };
+    },
+    "session:setPortForward": (p) => {
+      if (!isTcpPort(p.containerPort) || (p.hostPort != null && !isTcpPort(p.hostPort))) throw new Error("Enter a TCP port from 1 to 65535.");
+      return sess().controller(id(p.sessionId)).setPortForward(p.containerPort, p.hostPort);
+    },
+    "containers:list": () => s.listContainers(),
+    "containers:manage": (p) => {
+      if (typeof p.containerId !== "string" || !/^[0-9a-f]{64}$/.test(p.containerId) || (p.action !== "stop" && p.action !== "delete")) {
+        throw new Error("Invalid container operation.");
+      }
+      return s.manageContainer(p.containerId, p.action);
+    },
+    "session:containerInfo": (p) => s.containerInfo(id(p.sessionId)),
+
+    "pty:history": (p) => sess().controller(id(p.sessionId)).ptyHistory(),
+    "sessions:restartRunning": () => sess().restartRunning(),
+    "pty:write": (p) =>
+      sess()
+        .controller(id(p.sessionId))
+        .ptyWrite(str(p.data, "data", 1_000_000)),
+    "pty:resize": (p) => sess().controller(id(p.sessionId)).ptyResize(Number(p.cols), Number(p.rows)),
+
+    "files:roots": (p) => s.fileRoots(id(p.sessionId)),
+    "files:list": async (p) => s.files.list(await s.fileRoot(id(p.sessionId), id(p.rootId, "rootId")), str(p.rel, "rel", 4000)),
+    "files:read": async (p) => s.files.read(await s.fileRoot(id(p.sessionId), id(p.rootId, "rootId")), str(p.rel, "rel", 4000)),
+    "files:upload": async (p) => {
+      if (!Array.isArray(p.sources)) throw new Error("Invalid sources");
+      const names = await s.files.upload(
+        await s.fileRoot(id(p.sessionId), id(p.rootId, "rootId")),
+        str(p.rel, "rel", 4000),
+        p.sources.map((x) => s.validateUploadSource(str(x, "source", 4000))),
+        [s.dataDirReal()],
+      );
+      return { ok: true, names };
+    },
+    "files:delete": async (p) => {
+      await s.files.remove(await s.fileRoot(id(p.sessionId), id(p.rootId, "rootId")), str(p.rel, "rel", 4000));
+      return { ok: true };
+    },
+    "files:mkdir": async (p) => {
+      await s.files.mkdir(await s.fileRoot(id(p.sessionId), id(p.rootId, "rootId")), str(p.rel, "rel", 4000));
+      return { ok: true };
+    },
+    "files:saveAs": async (p) => s.saveFileAs(await s.fileRoot(id(p.sessionId), id(p.rootId, "rootId")), str(p.rel, "rel", 4000)),
+    "files:reveal": async (p) => {
+      const root = await s.fileRoot(id(p.sessionId), id(p.rootId, "rootId"));
+      shell.showItemInFolder(await s.files.resolveInside(root, str(p.rel, "rel", 4000)));
+    },
+    "files:complete": async (p) => s.files.complete(s.fileRoots(id(p.sessionId)), str(p.prefix, "prefix", 500)),
+
+    "grants:add": (p) => sess().addGrant(p.sessionId ? id(p.sessionId) : null, str(p.hostPath, "path", 4000), p.mode === "ro" ? "ro" : "rw"),
+    "grants:update": (p) =>
+      sess().updateGrant(p.sessionId ? id(p.sessionId) : null, id(p.grantId), {
+        mode: p.mode === "ro" || p.mode === "rw" ? p.mode : undefined,
+        reapprove: !!p.reapprove,
+      }),
+    "grants:remove": (p) => sess().removeGrant(p.sessionId ? id(p.sessionId) : null, id(p.grantId)),
+
+    "policy:get": (p) => sess().permissionTree(p.sessionId ? id(p.sessionId) : null),
+    "policy:setDefault": (p) => sess().setDefaults(obj(p.patch)),
+    "policy:setOverride": (p) => sess().setOverride(id(p.sessionId), obj(p.override)),
+    "policy:rescan": async () => {
+      await s.resources.refresh(profileDir());
+      return s.resources.inventory(profileDir());
+    },
+
+    "container:getDefaults": () => s.policy.containerDefaults(profileDir()),
+    "container:setDefaults": (p) => s.setContainerDefaults(obj(p.patch)),
+    "container:setOverride": (p) => sess().setContainerOverride(id(p.sessionId), obj(p.override)),
+    "container:detectLan": () => s.detectLan(),
+    "container:listWireGuard": () => listWireGuard(profileDir()),
+    "container:importWireGuard": (p) => importWireGuard(profileDir(), str(p.path, "path", 4000)),
+
+    "packages:list": (p) => s.packages.list(profileDir(), !!p?.checkUpdates),
+    "packages:install": (p) => task("pkg-install", `Installing ${str(p.source, "source", 500)}`, (log) => s.packages.install(profileDir(), p.source, log)),
+    "packages:update": (p) =>
+      task("pkg-update", p.source ? `Updating ${p.source}` : "Updating all extensions", (log) =>
+        s.packages.update(profileDir(), p.source ? str(p.source, "source", 500) : undefined, log),
+      ),
+    "packages:remove": (p) => task("pkg-remove", `Removing ${str(p.source, "source", 500)}`, (log) => s.packages.remove(profileDir(), p.source, log)),
+    "packages:readme": async (p) => {
+      const list = await s.packages.list(profileDir(), false);
+      return s.packages.readme(profileDir(), list.find((x) => x.source === p.source)?.installedPath);
+    },
+
+    "runtime:check": async () => {
+      await s.runtime.latestVersion(true);
+      return s.runtime.info();
+    },
+    "runtime:update": (p) => s.updateRuntime(p?.version ? version(p.version) : undefined),
+    "runtime:activate": (p) => {
+      s.runtime.activate(version(p.version));
+      return s.runtime.info();
+    },
+    "runtime:changelog": () => s.runtime.changelog(),
+
+    "providers:list": () => s.providers.list(profileDir()),
+    "providers:setApiKey": async (p) => {
+      await s.providers.setApiKey(profileDir(), token(p.provider, "provider"), p.apiKey == null ? null : str(p.apiKey, "apiKey", 10_000));
+      // The provider list feeds the LAN allowlist: re-check container networks (restrictions apply now),
+      // then restart running pi processes, which keep credentials in memory.
+      try {
+        await s.sessions.applyContainerConfigToRunning();
+      } finally {
+        s.sessions.restartRunning();
+      }
+      return s.providers.list(profileDir());
+    },
+    "providers:loginTerminal": (p) => s.startLoginTerminal(token(p.provider, "provider")),
+    "providers:models": () => s.providers.models(profileDir()),
+    "providers:setDefaultModel": async (p) => {
+      const r = await s.providers.setDefaultModel(
+        profileDir(),
+        token(p.provider, "provider"),
+        str(p.modelId, "modelId", 300),
+        p.thinkingLevel ? token(p.thinkingLevel, "level") : undefined,
+      );
+      // The default provider feeds the LAN allowlist.
+      await s.sessions.applyContainerConfigToRunning();
+      return r;
+    },
+    "providers:getModelsJson": () => s.providers.modelsJson(profileDir()),
+    "providers:setModelsJson": async (p) => {
+      try {
+        s.providers.setModelsJson(profileDir(), str(p.text, "text", 2_000_000));
+      } catch (err) {
+        return { ok: false, message: (err as Error).message };
+      }
+      // Custom endpoints feed the LAN allowlist (a removed endpoint is a restriction).
+      await s.sessions.applyContainerConfigToRunning();
+      return { ok: true };
+    },
+
+    "metrics:query": (p) => ({
+      records: sess()
+        .allMetrics(p?.sessionId ? id(p.sessionId) : undefined)
+        .filter((r) => !p?.sinceMs || (r.type === "assistant" ? r.endAt : r.at) >= (p.sinceMs ?? 0)),
+    }),
+
+    "login:write": (p) => s.loginWrite(str(p.data, "data", 100_000)),
+    "login:resize": (p) => s.loginResize(Number(p.cols), Number(p.rows)),
+    "login:close": () => s.loginClose(),
+  };
+
+  for (const channel of IPC_REQUEST_CHANNELS) {
+    const handler = h[channel] as (payload: unknown, e: IpcMainInvokeEvent) => unknown;
+    ipcMain.handle(channel, async (e, payload) => {
+      const win = getWindow();
+      if (!win || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame) throw new Error("Unauthorized sender");
+      try {
+        return await handler(payload ?? {}, e);
+      } catch (err) {
+        log.warn(`${channel} failed: ${(err as Error).message}`);
+        throw err;
+      }
+    });
+  }
+}

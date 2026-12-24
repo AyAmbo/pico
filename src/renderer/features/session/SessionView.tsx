@@ -1,0 +1,383 @@
+import { useEffect, useState, useRef } from "react";
+import {
+  BarChart3,
+  Box,
+  Brain,
+  ChevronDown,
+  FolderOpen,
+  FolderTree,
+  GitFork,
+  Layers,
+  MessageSquare,
+  Monitor,
+  MoreHorizontal,
+  Pause,
+  Play,
+  Power,
+  RefreshCw,
+  Shield,
+  Square,
+  SquareTerminal,
+  Wifi,
+} from "lucide-react";
+import type { PiModel, SessionSummary } from "@shared/types";
+import { call, invoke } from "../../lib/api";
+import { useApp } from "../../stores/app";
+import { useChat, useChatSession } from "../../stores/chat";
+import { useUi, type SessionTab } from "../../stores/ui";
+import { Menu, Segmented, Spinner, useMenu, type MenuItem } from "../../components/primitives";
+import { StatusIcon, statusLabel } from "../../components/StatusIcon";
+import { SidebarToggle, sessionMenuItems } from "../sidebar/Sidebar";
+import { ChatView } from "../chat/ChatView";
+import { TerminalView } from "../terminal/TerminalView";
+import { FilesView } from "../files/FilesView";
+import { AccessView } from "../access/AccessView";
+import { PermissionsView } from "../permissions/PermissionsView";
+import { ContainerView } from "../container/ContainerView";
+import { SessionMetrics } from "../metrics/MetricsPage";
+import "./session.css";
+
+const TABS: { id: SessionTab; label: string; icon: React.ReactNode }[] = [
+  { id: "chat", label: "Conversation", icon: <MessageSquare size={14} /> },
+  { id: "files", label: "Files", icon: <FolderTree size={14} /> },
+  { id: "access", label: "Access", icon: <FolderOpen size={14} /> },
+  { id: "permissions", label: "Permissions", icon: <Shield size={14} /> },
+  { id: "container", label: "Container", icon: <Box size={14} /> },
+  { id: "metrics", label: "Metrics", icon: <BarChart3 size={14} /> },
+];
+
+function ModelPicker({ s }: { s: SessionSummary }) {
+  const chat = useChatSession(s.id);
+  const menu = useMenu();
+  const [models, setModels] = useState<PiModel[] | null>(null);
+  const live = chat?.live;
+  const model = live?.model;
+  const levels = live?.availableThinkingLevels ?? [];
+  const open = async (el: HTMLElement) => {
+    menu.openAt(el);
+    setModels(null);
+    try {
+      setModels(await invoke("session:models", { sessionId: s.id }));
+    } catch {
+      setModels([]);
+    }
+  };
+  const items: MenuItem[] = [];
+  if (levels.length > 1) {
+    items.push({ label: "Thinking level", heading: true });
+    for (const l of levels)
+      items.push({
+        label: `${l}${l === live?.thinkingLevel ? "  ✓" : ""}`,
+        icon: <Brain size={14} />,
+        onClick: () => void call("session:setThinking", { sessionId: s.id, level: l }, "Could not set thinking level"),
+      });
+    items.push({ separator: true, label: "" });
+  }
+  items.push({ label: "Model", heading: true });
+  if (!models) items.push({ label: "Loading models…", disabled: true });
+  else if (!models.length) items.push({ label: "No models available — add a provider in Settings", disabled: true });
+  else
+    for (const m of models)
+      items.push({
+        label: `${m.provider}/${m.id}${model && m.id === model.id && m.provider === model.provider ? "  ✓" : ""}`,
+        onClick: () => void call("session:setModel", { sessionId: s.id, provider: m.provider, modelId: m.id }, "Could not switch model"),
+      });
+  const label = model ? `${model.name ?? model.id}` : (s.model ?? "Model");
+  return (
+    <>
+      <button
+        className="model-pill"
+        onClick={(e) => void open(e.currentTarget)}
+        title="Model & thinking level (Ctrl+P cycles models, Shift+Tab cycles thinking)"
+        disabled={s.driver === "tty"}
+      >
+        <span className="ellipsis">{label}</span>
+        {live?.thinkingLevel && live.thinkingLevel !== "off" && <span className="model-think">{live.thinkingLevel}</span>}
+        <ChevronDown size={13} />
+      </button>
+      {menu.anchor && <Menu anchor={menu.anchor} items={items} onClose={menu.close} align="end" />}
+    </>
+  );
+}
+
+export function SessionView({ sessionId, reattaching }: { sessionId: string; reattaching?: boolean }) {
+  const s = useApp((st) => st.sessions.find((x) => x.id === sessionId));
+  const state = useApp((st) => st.state);
+  const tab = useUi((u) => u.sessionTab[sessionId] ?? "chat");
+  const setTab = useUi((u) => u.setSessionTab);
+  const mode = useUi((u) => u.viewMode[sessionId] ?? "chat");
+  const setMode = useUi((u) => u.setViewMode);
+  const navigate = useUi((u) => u.navigate);
+  const load = useChat((c) => c.load);
+  const chat = useChatSession(sessionId);
+  const menu = useMenu();
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [title, setTitle] = useState("");
+
+  useEffect(() => {
+    void load(sessionId).catch(() => undefined);
+    return () => {
+      void invoke("session:close", { sessionId }).catch(() => undefined);
+    };
+  }, [sessionId, load]);
+
+  // Auto-start pi when the conversation is shown (warm container & model info).
+  useEffect(() => {
+    // Host sessions from elsewhere (imported profiles) never start without the user's approval.
+    if (!reattaching && s && !s.archived && s.hostApproved && s.status === "stopped" && tab === "chat" && mode === "chat" && state?.runtime.activeVersion) {
+      void invoke("session:start", { sessionId }).catch(() => undefined);
+    }
+    // only on first view of a session
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionId]);
+
+  const running = s?.status === "running" || s?.status === "waiting";
+  // Stop also covers startup, compaction and `!` commands that run while the agent is idle.
+  const stoppable = running || s?.status === "paused" || s?.status === "starting" || !!chat?.live.isCompacting || !!chat?.bash.some((b) => !b.done);
+  const container = s?.runtime === "container";
+  const stopNow = () => {
+    if (chat?.bash.some((b) => !b.done)) void call("session:abortBash", { sessionId });
+    // Queued messages come back into the composer instead of being lost.
+    void call("session:abort", { sessionId }, "Stop failed").then(
+      (r) => r?.restored.length && useChat.getState().appendToEditor(sessionId, r.restored.join("\n")),
+    );
+  };
+  // Esc anywhere in the session (any tab; not in a field, menu or dialog) interrupts whatever the
+  // Stop button would: a run, a shell command, a compaction, a start.
+  const stopRef = useRef(stopNow);
+  stopRef.current = stopNow;
+  useEffect(() => {
+    if (!stoppable) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const t = e.target as HTMLElement | null;
+      if (t?.closest("input, textarea, select, [role=dialog], .menu, .xterm")) return;
+      stopRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [stoppable]);
+
+  if (!s) {
+    return (
+      <div className="empty" style={{ flex: 1 }}>
+        <Spinner />
+      </div>
+    );
+  }
+
+  const moreItems: MenuItem[] = [
+    {
+      label: "Fork into new session",
+      icon: <GitFork size={15} />,
+      onClick: async () => {
+        const c = await call("session:clone", { sessionId }, "Fork failed");
+        if (c) navigate({ kind: "session", id: c.id });
+      },
+    },
+    {
+      label: "Reload extensions & skills",
+      icon: <RefreshCw size={15} />,
+      disabled: s.driver !== "rpc",
+      onClick: () => void call("session:reload", { sessionId }, "Reload failed"),
+    },
+    {
+      label: "Compact context",
+      icon: <Layers size={15} />,
+      disabled: s.driver !== "rpc" || running,
+      onClick: () => void call("session:compact", { sessionId }, "Compaction failed"),
+    },
+    { label: "Restart pi", icon: <RefreshCw size={15} />, onClick: () => void call("session:restartRuntime", { sessionId }, "Restart failed") },
+    {
+      label: container ? "Stop pi & container" : "Stop pi",
+      icon: <Power size={15} />,
+      disabled: s.status === "stopped",
+      onClick: () => void call("session:stop", { sessionId }, "Stop failed"),
+    },
+    { separator: true, label: "" },
+    ...sessionMenuItems(s),
+  ];
+
+  const commitTitle = () => {
+    setEditingTitle(false);
+    if (title.trim() && title !== s.title) void call("session:update", { sessionId, patch: { title } }, "Rename failed");
+  };
+
+  return (
+    <div className="session">
+      <header className="s-head">
+        <SidebarToggle />
+        <StatusIcon status={s.status} unread={false} size={18} />
+        <div className="s-head-title">
+          {editingTitle ? (
+            <input
+              className="input sm title-input"
+              autoFocus
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              onBlur={commitTitle}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") commitTitle();
+                if (e.key === "Escape") setEditingTitle(false);
+              }}
+              aria-label="Session title"
+            />
+          ) : (
+            <h1
+              className="ellipsis"
+              title="Click to rename"
+              onClick={() => {
+                setTitle(s.title);
+                setEditingTitle(true);
+              }}
+            >
+              {s.title}
+            </h1>
+          )}
+          <div className="s-head-sub">
+            <span className={`status-text st-${s.status}`}>{statusLabel(s.status)}</span>
+            <span className="s-head-badge" title={container ? "Runs in an isolated podman container" : "Runs directly on the host — no isolation"}>
+              {container ? <Box size={12} /> : <Monitor size={12} />}
+              {container ? "container" : "host"}
+            </span>
+            {container && <NetworkBadge sessionId={sessionId} />}
+            {s.driver === "tty" && (
+              <span className="s-head-badge accent">
+                <SquareTerminal size={12} /> terminal in control
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="s-head-actions">
+          <ModelPicker s={s} />
+          <Segmented
+            label="View"
+            value={tab === "chat" ? mode : ("none" as "chat")}
+            onChange={(v) => {
+              setTab(sessionId, "chat");
+              setMode(sessionId, v);
+            }}
+            options={[
+              {
+                value: "chat",
+                label: (
+                  <>
+                    <MessageSquare size={14} /> <span className="hide-narrow">Chat</span>
+                  </>
+                ),
+                title: "Chat view",
+              },
+              {
+                value: "terminal",
+                label: (
+                  <>
+                    <SquareTerminal size={14} /> <span className="hide-narrow">Terminal</span>
+                  </>
+                ),
+                title: "Terminal view (Ctrl+J)",
+              },
+            ]}
+          />
+          {s.status === "paused" ? (
+            <button className="icon-btn" aria-label="Resume" title="Resume" onClick={() => void call("session:resume", { sessionId }, "Resume failed")}>
+              <Play size={17} />
+            </button>
+          ) : (
+            <button
+              className="icon-btn"
+              aria-label="Pause"
+              title="Pause (freeze the agent)"
+              disabled={s.status === "stopped" || s.status === "starting"}
+              onClick={() => void call("session:pause", { sessionId }, "Pause failed")}
+            >
+              <Pause size={17} />
+            </button>
+          )}
+          <button
+            className={`icon-btn stop-btn${stoppable ? " live" : ""}`}
+            aria-label="Stop agent"
+            title="Stop / interrupt (Esc)"
+            disabled={!stoppable}
+            onClick={stopNow}
+          >
+            <Square size={15} />
+          </button>
+          <button className="icon-btn" aria-label="More actions" onClick={(e) => menu.openAt(e.currentTarget)}>
+            <MoreHorizontal size={18} />
+          </button>
+          {menu.anchor && <Menu anchor={menu.anchor} items={moreItems} onClose={menu.close} align="end" />}
+        </div>
+      </header>
+      <nav className="s-tabs tabs" aria-label="Session sections">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            aria-label={t.label}
+            title={t.label}
+            className={`tab${tab === t.id ? " on" : ""}`}
+            onClick={() => setTab(sessionId, t.id)}
+            aria-current={tab === t.id ? "page" : undefined}
+          >
+            {t.icon}
+            <span className="tab-label">{t.label}</span>
+            {t.id === "access" && s.pendingMountChange && <span className="tab-dot" title="Changes pending" />}
+          </button>
+        ))}
+      </nav>
+      {s.modelsRestartRequired && (
+        <div className="banner warn">
+          <span className="grow">models.json changed. Restart pi to apply the updated model settings.</span>
+          <button
+            className="btn sm"
+            disabled={stoppable || s.status === "paused" || s.status === "starting"}
+            onClick={() => void call("session:restartRuntime", { sessionId }, "Restart failed")}
+          >
+            Restart pi
+          </button>
+        </div>
+      )}
+      <div className="s-body">
+        {tab === "chat" && (mode === "chat" ? <ChatView session={s} /> : <TerminalView session={s} />)}
+        {tab === "files" && <FilesView session={s} />}
+        {tab === "access" && <AccessView sessionId={sessionId} session={s} />}
+        {tab === "permissions" && <PermissionsView sessionId={sessionId} />}
+        {tab === "container" && <ContainerView session={s} />}
+        {tab === "metrics" && <SessionMetrics sessionId={sessionId} />}
+      </div>
+    </div>
+  );
+}
+
+const NET_LABEL: Record<string, string> = { full: "internet", lan: "LAN only", "lan-allowlist": "LAN + allowlist", wireguard: "WireGuard" };
+
+/** Shows the network policy the container actually runs with (and a pending change). */
+function NetworkBadge({ sessionId }: { sessionId: string }) {
+  const [info, setInfo] = useState<{ applied: string | null; desired: string; pending: boolean } | null>(null);
+  const s = useApp((st) => st.sessions.find((x) => x.id === sessionId));
+  useEffect(() => {
+    let alive = true;
+    const load = () =>
+      void invoke("session:containerInfo", { sessionId })
+        .then((i) => alive && setInfo({ applied: i.appliedNetwork, desired: i.effectiveConfig.network, pending: i.pending }))
+        .catch(() => undefined);
+    load();
+    const t = setInterval(load, 4000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, [sessionId, s?.containerOverride, s?.pendingMountChange, s?.status]);
+  if (!info) return null;
+  const current = info.applied ?? info.desired;
+  // Only a network difference counts here (pending folder/credential changes are shown elsewhere).
+  const changing = info.applied != null && info.applied !== info.desired;
+  return (
+    <span
+      className={`s-head-badge${current === "full" ? "" : " ok"}${changing ? " warn" : ""}`}
+      title={changing ? `Container network: ${NET_LABEL[current]} — switching to ${NET_LABEL[info.desired]}` : "Container network policy"}
+    >
+      <Wifi size={12} /> {NET_LABEL[current] ?? current}
+      {changing && <> → {NET_LABEL[info.desired]}</>}
+    </span>
+  );
+}

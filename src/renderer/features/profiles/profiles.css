@@ -1,0 +1,27 @@
+.profiles {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.profile-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--bg-elev);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.profile-card > .grow {
+  flex: 1 1 200px;
+}
+.profile-card.active {
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+}
+.p-avatar.big {
+  width: 40px;
+  height: 40px;
+  font-size: 17px;
+}

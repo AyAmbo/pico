@@ -1,0 +1,20 @@
+# Security
+
+## Report a problem privately
+
+Use the repository’s private vulnerability reporting feature if available. Otherwise, contact a repository maintainer through a private channel on the hosting service. If neither is available, open a public issue requesting a private contact method without including vulnerability details.
+
+Include the pico and pi versions, Linux distribution, Podman version, session type, network mode and a minimal example using disposable data. Remove credentials, tokens, private keys, personal paths, transcripts and screenshots containing private information. Never attach a whole profile or VPN configuration.
+
+## Before running a session
+
+- Use rootless Podman where possible. Review enabled extensions and folder grants. Prefer read-only access and separate profiles for work with different credentials.
+- Profile folders may include API keys, OAuth tokens, VPN secrets, chat history and executable extensions. Treat imported profiles and local packages as code from their author.
+- Shell commands and extensions can use the container’s filesystem and network directly. Tool-level prompts cover calls made through pi’s tool interface. They cannot constrain arbitrary code running with the same access.
+- Host mode allows commands and extensions to run with your desktop user’s privileges. When host mode is enabled, package operations may run locally if Podman is unavailable. Stop active host sessions before turning it off.
+- Direct LAN access and host-port exceptions allow connections outside the VPN. Configure only the endpoints the session needs. Local preview ports listen on loopback.
+- If pico cannot confirm that a worker stopped, treat its previous grants as active. Retry **Stop** and verify the worker’s status in Podman before relying on the change.
+
+## Distribution
+
+Install from a trusted source and check the release checksum. The AppImage bundles the pi seed and npm separately from Electron’s production dependencies. Maintainers should review all three dependency scopes as described in the [release checklist](docs/RELEASE.md).

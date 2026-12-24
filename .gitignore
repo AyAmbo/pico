@@ -1,0 +1,27 @@
+node_modules/
+out/
+dist/
+pico-data/
+build/pi-seed/
+test-results/
+playwright-report/
+*.log
+.DS_Store
+
+resources/pi-seed/
+
+# Private configuration, credentials and local test output
+.env
+.env.*
+!.env.example
+.npmrc
+*.key
+*.pem
+*.p12
+*.pfx
+*.conf
+*.ovpn
+*.AppImage
+*.AppImage.sha256
+coverage/
+build/THIRD_PARTY_NOTICES.txt

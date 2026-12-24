@@ -1,0 +1,228 @@
+import { useMemo, useState } from "react";
+import { AlertTriangle, Info, ListPlus, ShieldQuestion, X, XCircle } from "lucide-react";
+import type { ExtensionUiRequest, ExtensionUiResponse, MetricRecord, SessionSummary } from "@shared/types";
+import { estimateTtft, fitReadTps, ttftModel } from "@shared/metrics";
+import { formatCost, formatDuration, formatRate, formatTokens } from "@shared/format";
+import { call } from "../../lib/api";
+import type { ChatSession } from "../../stores/chat";
+import { useChat } from "../../stores/chat";
+
+export const APPROVAL_MARKER = "pico:approval ";
+
+function respond(sessionId: string, requestId: string, response: ExtensionUiResponse) {
+  void call("session:uiResponse", { sessionId, requestId, response }, "Could not send the answer");
+}
+
+export function ApprovalCard({ sessionId, req }: { sessionId: string; req: Extract<ExtensionUiRequest, { method: "select" }> }) {
+  const info = useMemo(() => {
+    const fallback = { tool: "tool", summary: req.title, input: null as unknown };
+    try {
+      // The title comes from inside the container: accept only the expected shape.
+      const v = JSON.parse(req.title.slice(APPROVAL_MARKER.length)) as unknown;
+      if (!v || typeof v !== "object") return fallback;
+      const o = v as Record<string, unknown>;
+      return {
+        tool: typeof o.tool === "string" ? o.tool : "tool",
+        summary: typeof o.summary === "string" ? o.summary : "",
+        input: o.input ?? null,
+      };
+    } catch {
+      return fallback;
+    }
+  }, [req.title]);
+  const [details, setDetails] = useState(false);
+  return (
+    <div className="dock-card approval" role="alertdialog" aria-label={`Allow ${info.tool}?`}>
+      <div className="row">
+        <ShieldQuestion size={18} className="approval-icon" />
+        <div className="grow">
+          <b>
+            Allow <span className="mono">{info.tool}</span>?
+          </b>
+          <div className="approval-sum mono">{info.summary}</div>
+        </div>
+      </div>
+      {details && <pre className="approval-json">{JSON.stringify(info.input, null, 2)}</pre>}
+      <div className="row wrap" style={{ justifyContent: "flex-end" }}>
+        <button className="btn xs ghost" onClick={() => setDetails(!details)}>
+          {details ? "Hide details" : "Details"}
+        </button>
+        <span className="grow" />
+        <button className="btn sm danger" onClick={() => respond(sessionId, req.id, { value: "Deny" })}>
+          Deny
+        </button>
+        <button className="btn sm" onClick={() => respond(sessionId, req.id, { value: "Allow for this session" })}>
+          Allow for session
+        </button>
+        <button className="btn sm primary" autoFocus onClick={() => respond(sessionId, req.id, { value: "Allow once" })}>
+          Allow once
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function ExtensionDialog({ sessionId, req }: { sessionId: string; req: ExtensionUiRequest }) {
+  const [value, setValue] = useState(req.method === "editor" ? (req.prefill ?? "") : "");
+  const cancel = () => respond(sessionId, req.id, { cancelled: true });
+  return (
+    <div className="dock-card dialog" role="dialog" aria-label={req.title}>
+      <div className="row">
+        <Info size={16} className="muted" />
+        <b className="grow" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+          {req.title}
+        </b>
+        <button className="icon-btn sm" aria-label="Dismiss" onClick={cancel}>
+          <X size={14} />
+        </button>
+      </div>
+      {"message" in req && req.message && <div className="dialog-msg">{req.message}</div>}
+      {req.method === "select" && (
+        <div className="dialog-options">
+          {req.options.map((o) => (
+            <button key={o} className="btn sm" onClick={() => respond(sessionId, req.id, { value: o })}>
+              {o}
+            </button>
+          ))}
+        </div>
+      )}
+      {req.method === "confirm" && (
+        <div className="row" style={{ justifyContent: "flex-end" }}>
+          <button className="btn sm" onClick={() => respond(sessionId, req.id, { confirmed: false })}>
+            No
+          </button>
+          <button className="btn sm primary" autoFocus onClick={() => respond(sessionId, req.id, { confirmed: true })}>
+            Yes
+          </button>
+        </div>
+      )}
+      {req.method === "input" && (
+        <div className="row">
+          <input
+            className="input sm grow"
+            autoFocus
+            placeholder={req.placeholder}
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && respond(sessionId, req.id, { value })}
+          />
+          <button className="btn sm primary" onClick={() => respond(sessionId, req.id, { value })}>
+            Submit
+          </button>
+        </div>
+      )}
+      {req.method === "editor" && (
+        <>
+          <textarea className="textarea" rows={8} value={value} onChange={(e) => setValue(e.target.value)} autoFocus />
+          <div className="row" style={{ justifyContent: "flex-end" }}>
+            <button className="btn sm" onClick={cancel}>
+              Cancel
+            </button>
+            <button className="btn sm primary" onClick={() => respond(sessionId, req.id, { value })}>
+              Submit
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+export function QueueChips({ chat, onEdit }: { chat: ChatSession; onEdit: () => void }) {
+  const { steeringQueue, followUpQueue } = chat.live;
+  if (!steeringQueue.length && !followUpQueue.length) return null;
+  return (
+    <div className="queue">
+      <button className="btn xs" onClick={onEdit} title="Take queued messages back into the composer">
+        Edit queue
+      </button>
+      {steeringQueue.map((q, i) => (
+        <span key={`s${i}`} className="queue-chip" title="Steering message — delivered after the current tool calls">
+          <ListPlus size={12} /> steer: <span className="ellipsis">{q}</span>
+        </span>
+      ))}
+      {followUpQueue.map((q, i) => (
+        <span key={`f${i}`} className="queue-chip follow" title="Follow-up — delivered when the agent finishes">
+          <ListPlus size={12} /> follow-up: <span className="ellipsis">{q}</span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+export function Notices({ sessionId, chat }: { sessionId: string; chat: ChatSession }) {
+  const dismiss = useChat((c) => c.dismissNotice);
+  const visible = chat.notices.filter((n) => n.level !== "info" || Date.now() - n.at < 15_000).slice(-3);
+  if (!visible.length) return null;
+  return (
+    <div className="notices">
+      {visible.map((n) => (
+        <div key={n.id} className={`notice ${n.level}`}>
+          {n.level === "error" ? <XCircle size={14} /> : n.level === "warning" ? <AlertTriangle size={14} /> : <Info size={14} />}
+          <span className="grow">{n.message}</span>
+          <button className="icon-btn sm" aria-label="Dismiss" onClick={() => dismiss(sessionId, n.id)}>
+            <X size={13} />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function Widgets({ chat, placement }: { chat: ChatSession; placement: "aboveEditor" | "belowEditor" }) {
+  const widgets = Object.entries(chat.live.widgets).filter(([, w]) => w.placement === placement);
+  if (!widgets.length) return null;
+  return (
+    <div className="widgets">
+      {widgets.map(([k, w]) => (
+        <pre key={k} className="widget">
+          {w.lines.join("\n")}
+        </pre>
+      ))}
+    </div>
+  );
+}
+
+export function StatusBar({ chat, session, metrics }: { chat: ChatSession; session: SessionSummary; metrics: MetricRecord[] }) {
+  // metrics = all answers of the profile, so the estimate also works in a fresh session.
+  const live = chat.live;
+  const ctx = live.contextUsage;
+  const pct = ctx?.percent ?? null;
+  const fit = live.model ? ttftModel(metrics, live.model.provider, live.model.id) : null;
+  const est = ctx?.tokens != null ? estimateTtft(fit, ctx.tokens) : null;
+  const status = Object.entries(live.statusEntries);
+  return (
+    <div className="status-bar">
+      {ctx && (
+        <span className="ctx" title={`Context: ${formatTokens(ctx.tokens ?? 0)} of ${formatTokens(ctx.contextWindow)} tokens`}>
+          <span className="ctx-bar">
+            <span style={{ width: `${Math.min(100, pct ?? 0)}%` }} className={pct != null && pct > 80 ? "hot" : undefined} />
+          </span>
+          {pct != null ? `${Math.round(pct)}%` : "–"} ctx
+        </span>
+      )}
+      {live.tokens && (
+        <span title="Session tokens (in / out)">
+          {formatTokens(live.tokens.input + live.tokens.cacheRead)} / {formatTokens(live.tokens.output)} tok
+        </span>
+      )}
+      {live.cost != null && live.cost > 0 && <span title="Session cost">{formatCost(live.cost)}</span>}
+      {est != null && (
+        <span
+          title={`Estimated time to first token for the current context, from this model's TTFT-vs-input fit over ${fit?.n} answers${fitReadTps(fit) != null ? ` (reads ≈ ${formatRate(fitReadTps(fit))})` : ""}`}
+        >
+          est. TTFT ≈ {formatDuration(est)}
+          {fitReadTps(fit) != null && <> · read ≈ {formatRate(fitReadTps(fit))}</>}
+        </span>
+      )}
+      {live.isCompacting && <span className="accent-text">compacting…</span>}
+      <span className="grow" />
+      {status.map(([k, v]) => (
+        <span key={k} className="ext-status ellipsis" title={k}>
+          {v}
+        </span>
+      ))}
+      {session.runtime === "container" ? null : <span className="warn-text">host</span>}
+    </div>
+  );
+}

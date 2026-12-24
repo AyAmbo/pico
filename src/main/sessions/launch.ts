@@ -1,0 +1,311 @@
+// Builds everything needed to start pi for a session: container spec, mounts,
+// path map and the pi argv/env for RPC (chat) or TTY (terminal) drivers.
+import { createHash } from "node:crypto";
+import { basename, dirname, join } from "node:path";
+import { isInside } from "../core/safe-fs";
+import type { ContainerConfig, Grant, Policy, RuntimeKind } from "@shared/types";
+import { BUILTIN_TOOLS, DEFAULT_ACTIVE_TOOLS, OPTIONAL_BUILTIN_TOOLS, toolDecision } from "@shared/policy";
+import type { ResourceEntry, ProfileResources } from "../pi/resources";
+import type { WireGuardLaunch } from "../container/wireguard";
+import { AGENT, type Mount, PathMap, type SessionPaths } from "./layout";
+
+export interface LaunchInput {
+  runtime: RuntimeKind;
+  sessionId: string;
+  profileId: string;
+  /** Identifies this pico installation (hash of its data folder) */
+  ownerTag: string;
+  paths: SessionPaths;
+  agentDirHost: string;
+  modelsVersion?: string;
+  wireGuard?: WireGuardLaunch;
+  /** Host sessions: pi's agent dir with a host-only credentials copy (see prepareHostAgentDir) */
+  hostAgentDir?: string;
+  policy: Policy;
+  activeGrants: Grant[];
+  container: ContainerConfig;
+  resources: ProfileResources;
+  /** pi runtime mount spec */
+  piRoot: string;
+  piPackageRel: string;
+  piCliRel: string;
+  bridgeDirHost: string;
+  image: string;
+  networkBackend: string;
+  lanSubnets: string[];
+  allowHosts: string[];
+  /** LAN modes: names resolved on the host (container DNS is off unless container.lanDns) */
+  hostEntries: { host: string; ip: string }[];
+  /** host uid/gid used for exec'd processes in rootful podman (null = container default) */
+  execUser: string | null;
+  /** Host mode: node executable + env */
+  hostExecPath: string;
+}
+
+export interface LaunchPlan {
+  runtime: RuntimeKind;
+  containerName: string;
+  runArgs: string[];
+  /** Restricted sessions join this container's network only after its firewall is ready. */
+  network?: { name: string; runArgs: string[]; wireGuard?: WireGuardLaunch; dnsDisabled: boolean };
+  configHash: string;
+  mounts: Mount[];
+  map: PathMap;
+  cwd: string;
+  /** Agent-side paths */
+  sessionDirAgent: string;
+  policyFileAgent: string;
+  stateDirAgent: string;
+  loadedExtensionIds: string[];
+  resourceReads: { kind: "extensions" | "skills" | "prompts"; id: string; path: string }[];
+  /** pi arguments without the driver-specific mode flag */
+  piArgs: string[];
+  env: Record<string, string>;
+}
+
+const SAFE_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+
+/** Container names include the installation's owner tag: copied portable folders keep profile/session ids. */
+export function containerName(ownerTag: string, profileId: string, sessionId: string): string {
+  return `pico-${ownerTag.slice(0, 8)}-${profileId}-${sessionId}`.toLowerCase().replace(/[^a-z0-9_.-]/g, "-");
+}
+
+export function networkName(sessionContainer: string): string {
+  return `net-${sessionContainer}`;
+}
+
+function networkPlan(input: LaunchInput, session: string, labels: string[]): LaunchPlan["network"] {
+  const { network, wireGuardHostPorts, wireGuardLan, lanDns } = input.container;
+  if (network === "full") return undefined;
+  if (!["pasta", "slirp4netns", "bridge"].includes(input.networkBackend)) throw new Error("Restricted sessions need a private network backend.");
+  const vpn = network === "wireguard";
+  if (vpn && !input.wireGuard) throw new Error("Missing WireGuard configuration.");
+  const name = networkName(session);
+  // Only this read-only container has network capabilities. No session files, grants or pi processes enter it.
+  const args = ["run", "-d", "--name", name, "--hostname", "pico", ...labels, "--label", `pico.network-for=${session}`];
+  args.push("--cap-add", "NET_ADMIN,NET_RAW", "--read-only", "--read-only-tmpfs=true", "-e", `PICO_NET_MODE=${network}`);
+  const hostPorts = vpn ? wireGuardHostPorts : [];
+  if (hostPorts.length && (input.networkBackend === "slirp4netns" || input.networkBackend === "pasta")) {
+    // Include loopback-only model servers as well as Podman's native host address.
+    const slirp = input.networkBackend === "slirp4netns";
+    const loopback = slirp ? "10.0.2.2" : "169.254.1.3";
+    args.push("--network", slirp ? "slirp4netns:allow_host_loopback=true,cidr=10.0.2.0/24" : `pasta:--map-host-loopback,${loopback}`);
+    args.push("--add-host", `host.containers.internal:${loopback}`, "--add-host", "host.containers.internal:host-gateway");
+    if (slirp) args.push("-e", `PICO_WG_SLIRP_GATEWAY=${loopback}`);
+  } else {
+    args.push("--network", input.networkBackend);
+  }
+  if (vpn) {
+    if (hostPorts.length) args.push("-e", `PICO_WG_HOST_PORTS=${hostPorts.join(",")}`);
+    if (wireGuardLan && input.lanSubnets.length) args.push("-e", `PICO_LAN_SUBNETS=${input.lanSubnets.join(",")}`);
+    for (const dns of input.wireGuard!.dns) args.push("--dns", dns);
+    args.push("--sysctl", "net.ipv4.conf.all.rp_filter=0", "--sysctl", "net.ipv4.conf.default.rp_filter=0");
+  } else {
+    args.push("-e", `PICO_LAN_SUBNETS=${input.lanSubnets.join(",")}`);
+    if (network === "lan-allowlist") args.push("-e", `PICO_ALLOW_HOSTS=${input.allowHosts.join(",")}`);
+    if (lanDns) args.push("-e", "PICO_LAN_DNS=1");
+    else args.push("--dns", "none");
+  }
+  args.push(input.image);
+  return { name, runArgs: args, wireGuard: vpn ? input.wireGuard : undefined, dnsDisabled: !vpn && !lanDns };
+}
+
+export function isExtensionEnabled(policy: Policy, e: ResourceEntry): boolean {
+  return policy.extensions[e.id] ?? e.enabledInPi;
+}
+
+export function isResourceEnabled(map: Record<string, boolean>, e: ResourceEntry): boolean {
+  return map[e.id] ?? e.enabledInPi;
+}
+
+/** --tools / --exclude-tools arguments from tool decisions. */
+export function toolArgs(policy: Policy, knownExtensionTools: string[]): string[] {
+  const delta: string[] = [];
+  const builtin = new Set<string>([...BUILTIN_TOOLS, ...OPTIONAL_BUILTIN_TOOLS]);
+  const defaults = new Set<string>(DEFAULT_ACTIVE_TOOLS);
+  for (const t of builtin) {
+    const d = toolDecision(policy, t);
+    if (d !== "deny" && !defaults.has(t)) delta.push(`+${t}`);
+    if (d === "deny" && defaults.has(t)) delta.push(`-${t}`);
+  }
+  const excluded = knownExtensionTools.filter((t) => !builtin.has(t) && toolDecision(policy, t) === "deny");
+  const args: string[] = [];
+  if (delta.length) args.push("--tools", delta.join(","));
+  if (excluded.length) args.push("--exclude-tools", [...new Set(excluded)].join(","));
+  return args;
+}
+
+export function buildLaunchPlan(input: LaunchInput, knownExtensionTools: string[]): LaunchPlan {
+  const container = input.runtime === "container";
+  const p = input.paths;
+  const mounts: Mount[] = [];
+  if (container) {
+    mounts.push({ host: p.attachments, agent: AGENT.attachments, mode: "ro" });
+    mounts.push({ host: p.workspace, agent: AGENT.workspace, mode: input.policy.workspaceMode });
+    mounts.push({ host: p.pi, agent: AGENT.session, mode: "rw" });
+    mounts.push({ host: p.state, agent: AGENT.state, mode: "rw" });
+    // The profile's pi agent dir is shared by all sessions and read by pico on the host, so the
+    // container gets a copy-on-write view; only the credentials dir is shared read-write
+    // (auth.json is a symlink into it; pi's token refresh and its lock live there).
+    mounts.push({ host: input.agentDirHost, agent: AGENT.agentDir, mode: "O" });
+    mounts.push({ host: join(input.agentDirHost, "credentials"), agent: `${AGENT.agentDir}/credentials`, mode: "rw" });
+    mounts.push({ host: input.piRoot, agent: AGENT.runtime, mode: "ro" });
+    mounts.push({ host: p.policyDir, agent: AGENT.policy, mode: "ro" });
+    mounts.push({ host: input.bridgeDirHost, agent: AGENT.bridge, mode: "ro" });
+    for (const g of input.activeGrants) mounts.push({ host: g.hostPath, agent: `${AGENT.grants}/${g.name}`, mode: g.mode });
+  }
+  const map = () => (container ? new PathMap(mounts) : PathMap.identity());
+
+  // Resources must live inside the profile’s agent directory.
+  const agentPathFor = (r: ResourceEntry): string | null => {
+    if (r.path.startsWith("builtin:")) return r.path;
+    if (!isInside(r.path, input.agentDirHost) || r.path === input.agentDirHost) return null;
+    return container ? map().toAgent(r.path) : r.path;
+  };
+
+  const piArgs: string[] = [];
+  const loadedExtensionIds: string[] = [];
+  const resourceReads: LaunchPlan["resourceReads"] = [];
+  const sessionDirAgent = container ? AGENT.session : p.pi;
+  piArgs.push("--no-extensions", "--extension", container ? `${AGENT.bridge}/pico-bridge.js` : join(input.bridgeDirHost, "pico-bridge.js"));
+  for (const e of input.resources.extensions) {
+    if (!isExtensionEnabled(input.policy, e)) continue;
+    const ap = agentPathFor(e);
+    if (!ap) continue;
+    piArgs.push("--extension", ap);
+    loadedExtensionIds.push(e.id);
+    // pi-subagents writes results beside the transcript in its own directory.
+    if (e.packageName === "pi-subagents" || /^npm:pi-subagents(?:@|$)/.test(e.source) || (e.origin === "package" && e.label === "pi-subagents")) {
+      resourceReads.push({ kind: "extensions", id: e.id, path: join(sessionDirAgent, "subagent-artifacts") });
+    }
+  }
+  piArgs.push("--no-skills");
+  for (const s of input.resources.skills) {
+    if (!isResourceEnabled(input.policy.skills, s)) continue;
+    const ap = agentPathFor(s);
+    if (!ap) continue;
+    piArgs.push("--skill", ap);
+    if (ap.startsWith("builtin:")) continue;
+    // A named skill directory contains supporting documents and scripts. A loose skill file
+    // must not open the shared directory that also holds other skills or package files.
+    const parent = dirname(ap);
+    const path = basename(ap) === "SKILL.md" && s.name === basename(parent) && dirname(s.path) !== input.agentDirHost ? parent : ap;
+    resourceReads.push({ kind: "skills", id: s.id, path });
+  }
+  piArgs.push("--no-prompt-templates");
+  for (const t of input.resources.prompts) {
+    if (!isResourceEnabled(input.policy.prompts, t)) continue;
+    const ap = agentPathFor(t);
+    if (!ap) continue;
+    piArgs.push("--prompt-template", ap);
+    if (!ap.startsWith("builtin:")) resourceReads.push({ kind: "prompts", id: t.id, path: ap });
+  }
+  piArgs.push(...toolArgs(input.policy, knownExtensionTools));
+  if (!input.policy.contextFiles) piArgs.push("--no-context-files");
+  // Never trust project-local .pi/ config written into the workspace by the agent itself.
+  piArgs.push("--no-approve");
+
+  const finalMap = map();
+  const policyFileAgent = container ? `${AGENT.policy}/policy.json` : p.policyFile;
+  const stateDirAgent = container ? AGENT.state : p.state;
+  const env: Record<string, string> = {
+    ...input.container.env,
+    PI_CODING_AGENT_DIR: container ? AGENT.agentDir : (input.hostAgentDir ?? input.agentDirHost),
+    PICO_POLICY_FILE: policyFileAgent,
+    PICO_STATE_DIR: stateDirAgent,
+    PICO_SESSION_ID: input.sessionId,
+    PI_SKIP_VERSION_CHECK: "1",
+    ...(container && input.container.network !== "full" ? { HOME: "/tmp/pico-home" } : {}),
+  };
+
+  const name = containerName(input.ownerTag, input.profileId, input.sessionId);
+  const runArgs: string[] = [];
+  let network: LaunchPlan["network"];
+  if (container) {
+    const labels = ["--label", `pico.session=${input.sessionId}`, "--label", `pico.profile=${input.profileId}`, "--label", `pico.root=${input.ownerTag}`];
+    network = networkPlan(input, name, labels);
+    runArgs.push("run", "-d", "--name", name, "--hostname", "pico", ...labels);
+    runArgs.push("--network", network ? `container:${network.name}` : input.networkBackend, "--security-opt", "label=disable");
+    if (network) {
+      // Podman applies these bounds to PID 1, every exec and package maintainer scripts, even if
+      // the agent replaces pico-run or other executables on its writable system filesystem.
+      runArgs.push("--cap-drop", "NET_ADMIN,NET_RAW,SYS_ADMIN", "--security-opt", "no-new-privileges");
+      runArgs.push("--no-hosts", "--tmpfs", "/tmp:rw,exec,nosuid,nodev,mode=1777", "--entrypoint", '["/usr/bin/tini","--","/bin/sleep","infinity"]');
+    }
+    if (input.container.cpus) runArgs.push("--cpus", String(input.container.cpus));
+    if (input.container.memoryMb) runArgs.push("--memory", `${Math.round(input.container.memoryMb)}m`);
+    if (input.container.pidsLimit) runArgs.push("--pids-limit", String(input.container.pidsLimit));
+    runArgs.push("-e", `PICO_NET_MODE=${input.container.network}`);
+    for (const m of mounts) runArgs.push("-v", `${m.host}:${m.agent}:${m.mode}`);
+    runArgs.push(input.image);
+  }
+  // Preserve the identity of existing full-internet containers and their installed packages.
+  const identity: unknown[] = [runArgs, input.modelsVersion, network?.wireGuard?.version];
+  if (network) identity.push(network.runArgs);
+  const configHash = createHash("sha256").update(JSON.stringify(identity)).digest("hex").slice(0, 16);
+  const label = ["--label", `pico.hash=${configHash}`];
+  if (container) runArgs.splice(runArgs.length - 1, 0, ...label);
+  if (network) {
+    // Resolved addresses can vary between lookups. Keep them fixed for the helper's lifetime.
+    const extra = [...label];
+    for (const e of input.hostEntries) extra.push("--add-host", `${e.host}:${e.ip}`);
+    if (input.container.network === "lan-allowlist") {
+      const allowed = new Set(input.allowHosts.map((h) => h.toLowerCase()));
+      const ips = [...new Set(input.hostEntries.filter((e) => allowed.has(e.host)).map((e) => e.ip))];
+      extra.push("-e", `PICO_ALLOW_IPS=${ips.join(",")}`);
+    }
+    network.runArgs.splice(network.runArgs.length - 1, 0, ...extra);
+  }
+
+  return {
+    runtime: input.runtime,
+    containerName: name,
+    runArgs,
+    network,
+    configHash,
+    mounts,
+    map: finalMap,
+    cwd: container ? AGENT.workspace : p.workspace,
+    sessionDirAgent,
+    policyFileAgent,
+    stateDirAgent,
+    loadedExtensionIds,
+    resourceReads,
+    piArgs,
+    env,
+  };
+}
+
+/** Full command line for a driver. */
+export function driverCommand(
+  plan: LaunchPlan,
+  input: Pick<LaunchInput, "piCliRel" | "piRoot" | "piPackageRel" | "hostExecPath" | "execUser">,
+  driver: "rpc" | "tty",
+  session: { transcriptAgentPath: string | null; sessionId: string; name?: string },
+  podmanBin: string,
+): { cmd: string; args: string[]; env: Record<string, string> } {
+  const sessionArgs = ["--session-dir", plan.sessionDirAgent];
+  if (session.transcriptAgentPath) sessionArgs.push("--session", session.transcriptAgentPath);
+  else sessionArgs.push("--session-id", session.sessionId);
+  if (session.name && !session.transcriptAgentPath) sessionArgs.push("--name", session.name);
+  const modeArgs = driver === "rpc" ? ["--mode", "rpc"] : [];
+  const pi = [...modeArgs, ...sessionArgs, ...plan.piArgs];
+  if (plan.runtime === "container") {
+    const cli = `${AGENT.runtime}/${input.piPackageRel}/${input.piCliRel}`.replace(/\/\.\//g, "/");
+    // The capability-dropping wrapper starts with a fixed environment and by absolute path; the
+    // session's own variables (incl. user-configured ones) only apply to pi, after the drop.
+    const args = ["exec", driver === "tty" ? "-it" : "-i", "-w", AGENT.workspace, "-e", `PATH=${SAFE_PATH}`];
+    if (input.execUser) args.push("--user", input.execUser, "-e", "HOME=/tmp/pico-home");
+    const env: Record<string, string> = { ...plan.env, ...(driver === "tty" ? { TERM: "xterm-256color", COLORTERM: "truecolor" } : {}) };
+    if (input.execUser) env.HOME = "/tmp/pico-home";
+    const envArgs = Object.entries(env).map(([k, v]) => `${k}=${v}`);
+    args.push(plan.containerName, "/usr/local/bin/pico-run", "/usr/bin/env", ...envArgs, "/usr/local/bin/node", cli, ...pi);
+    return { cmd: podmanBin, args, env: {} };
+  }
+  const cli = join(input.piRoot, input.piPackageRel, input.piCliRel);
+  return {
+    cmd: input.hostExecPath,
+    args: [cli, ...pi],
+    env: { ...plan.env, ELECTRON_RUN_AS_NODE: "1", ...(driver === "tty" ? { TERM: "xterm-256color", COLORTERM: "truecolor" } : {}) },
+  };
+}

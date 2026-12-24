@@ -1,0 +1,466 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArrowUp, AtSign, ImagePlus, ListPlus, Slash, Square, X } from "lucide-react";
+import type { ImageContent, PiCommand } from "@shared/types";
+import { BRIDGE_COMMAND_PREFIX, BUILTIN_COMMANDS, rankCompletions, TERMINAL_ONLY_EXTENSION_COMMANDS, type CompletionItem } from "@shared/slash";
+import { invoke, pathForFile } from "../../lib/api";
+import { toast, useUi } from "../../stores/ui";
+import { useApp } from "../../stores/app";
+
+const drafts = new Map<string, string>();
+const imageDrafts = new Map<string, ImageContent[]>();
+const histories = new Map<string, string[]>();
+
+/** Pre-fill the composer of a session (e.g. after forking from a prompt). */
+/** Drafts are per profile and session (a duplicated profile keeps the same session ids). */
+function draftKey(sessionId: string): string {
+  return `${useApp.getState().state?.settings.activeProfileId ?? ""}/${sessionId}`;
+}
+
+export function setComposerDraft(sessionId: string, text: string): void {
+  drafts.set(draftKey(sessionId), text);
+}
+
+export interface ComposerProps {
+  sessionId: string;
+  initialDraft?: string;
+  busy: boolean;
+  disabled: boolean;
+  disabledReason?: string;
+  editorText: string | null;
+  editorMode: "set" | "append";
+  onEditorTextConsumed: () => void;
+  onSubmit: (text: string, images: ImageContent[], delivery: "steer" | "followUp") => Promise<boolean>;
+  onAbort: () => Promise<string[]>;
+  /** Something Esc can stop: a run, a `!` command, a compaction */
+  interruptible: boolean;
+  onDoubleEscape: () => void;
+  onCycleModel: () => void;
+  onCycleThinking: () => void;
+  commandsVersion: number;
+}
+
+type Popup = { kind: "slash"; query: string; items: CompletionItem[] } | { kind: "mention"; query: string; start: number; items: string[] } | null;
+
+function readImage(file: File): Promise<ImageContent> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => {
+      const s = String(r.result);
+      resolve({ type: "image", mimeType: file.type || "image/png", data: s.slice(s.indexOf(",") + 1) });
+    };
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(file);
+  });
+}
+
+export function Composer(p: ComposerProps) {
+  const [text, setText] = useState(() => drafts.get(draftKey(p.sessionId)) ?? p.initialDraft ?? "");
+  const [images, setImages] = useState<ImageContent[]>(() => imageDrafts.get(draftKey(p.sessionId)) ?? []);
+  const [popup, setPopup] = useState<Popup>(null);
+  const [sel, setSel] = useState(0);
+  const [commands, setCommands] = useState<PiCommand[]>([]);
+  const [dragOver, setDragOver] = useState(false);
+  const ta = useRef<HTMLTextAreaElement>(null);
+  const popupRef = useRef<HTMLDivElement>(null);
+  // Keyboard selection in the completion popup stays visible.
+  useEffect(() => {
+    popupRef.current?.querySelector(".popup-item.active")?.scrollIntoView({ block: "nearest" });
+  }, [sel, popup]);
+  const histIdx = useRef<number>(-1);
+  const lastEsc = useRef(0);
+  const focusTick = useUi((u) => u.composerFocusTick);
+  const profileId = useApp((s) => s.state?.activeProfile?.id);
+
+  useEffect(() => {
+    drafts.set(draftKey(p.sessionId), text);
+    if (!profileId) return;
+    // Keep an in-memory backup for a renderer restart. Do not copy image data,
+    // write drafts to disk or resubmit anything when the window reconnects.
+    const save = () => void invoke("session:draft", { sessionId: p.sessionId, profileId, text }).catch(() => undefined);
+    if (text.length <= 4096) return save();
+    const timer = setTimeout(save, 120);
+    return () => clearTimeout(timer);
+  }, [p.sessionId, profileId, text]);
+  // Attachments survive switching tabs or sessions, like the draft text.
+  useEffect(() => {
+    if (images.length) imageDrafts.set(draftKey(p.sessionId), images);
+    else imageDrafts.delete(draftKey(p.sessionId));
+  }, [p.sessionId, images]);
+
+  useEffect(() => {
+    ta.current?.focus();
+  }, [focusTick, p.sessionId]);
+
+  // pi asked to set the editor text (extension or tree navigation)
+  const { editorText, editorMode, onEditorTextConsumed } = p;
+  useEffect(() => {
+    if (editorText != null) {
+      setText((cur) => (editorMode === "append" && cur.trim() ? `${cur.replace(/\s+$/, "")}\n${editorText}` : editorText));
+      onEditorTextConsumed();
+      ta.current?.focus();
+    }
+  }, [editorText, editorMode, onEditorTextConsumed]);
+
+  useEffect(() => {
+    if (p.disabled) return;
+    void invoke("session:commands", { sessionId: p.sessionId })
+      .then(setCommands)
+      .catch(() => undefined);
+  }, [p.sessionId, p.disabled, p.commandsVersion]);
+
+  useLayoutEffect(() => {
+    const el = ta.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, Math.round(window.innerHeight * 0.4))}px`;
+  }, [text]);
+
+  const completionItems = useMemo<CompletionItem[]>(() => {
+    const builtin: CompletionItem[] = BUILTIN_COMMANDS.map((c) => ({
+      name: c.name,
+      args: c.args,
+      description: c.description,
+      source: "builtin",
+      handling: c.handling,
+    }));
+    const fromPi: CompletionItem[] = commands
+      .filter((c) => !c.name.startsWith(BRIDGE_COMMAND_PREFIX))
+      .map((c) => ({ name: c.name, description: c.description, source: c.source === "skill" ? "skill" : c.source === "prompt" ? "prompt" : "extension" }));
+    const names = new Set(fromPi.map((c) => c.name));
+    return [...fromPi, ...builtin.filter((b) => !names.has(b.name))];
+  }, [commands]);
+
+  const updatePopup = (value: string, caret: number) => {
+    const before = value.slice(0, caret);
+    const slash = /^\/([^\s]*)$/.exec(before);
+    if (slash) {
+      const items = rankCompletions(completionItems, slash[1] ?? "", 40);
+      setPopup(items.length ? { kind: "slash", query: slash[1] ?? "", items } : null);
+      setSel(0);
+      return;
+    }
+    const mention = /(^|\s)@([^\s@]*)$/.exec(before);
+    if (mention) {
+      const query = mention[2] ?? "";
+      const start = caret - query.length - 1;
+      setPopup({ kind: "mention", query, start, items: [] });
+      void invoke("files:complete", { sessionId: p.sessionId, prefix: query })
+        .then((items) => setPopup((cur) => (cur?.kind === "mention" && cur.query === query ? { ...cur, items } : cur)))
+        .catch(() => undefined);
+      setSel(0);
+      return;
+    }
+    setPopup(null);
+  };
+
+  const accept = (i: number) => {
+    if (!popup) return;
+    if (popup.kind === "slash") {
+      const item = popup.items[i];
+      if (!item) return;
+      const next = `/${item.name} `;
+      setText(next);
+      setPopup(null);
+      requestAnimationFrame(() => ta.current?.setSelectionRange(next.length, next.length));
+    } else {
+      const item = popup.items[i];
+      if (!item) return;
+      const caret = ta.current?.selectionStart ?? text.length;
+      const next = `${text.slice(0, popup.start)}@${item}${item.endsWith("/") ? "" : " "}${text.slice(caret)}`;
+      setText(next);
+      setPopup(null);
+      const pos = popup.start + item.length + 2;
+      requestAnimationFrame(() => ta.current?.setSelectionRange(pos, pos));
+    }
+  };
+
+  const submit = async (delivery: "steer" | "followUp") => {
+    const t = text.trim();
+    if ((!t && !images.length) || p.disabled) return;
+    const hist = histories.get(draftKey(p.sessionId)) ?? [];
+    if (t && hist[hist.length - 1] !== t) histories.set(draftKey(p.sessionId), [...hist, t].slice(-100));
+    histIdx.current = -1;
+    const prevText = text;
+    const prevImages = images;
+    setText("");
+    setImages([]);
+    setPopup(null);
+    try {
+      if (await p.onSubmit(t, prevImages, delivery)) return;
+    } catch (err) {
+      toast("error", "Could not send", (err as Error).message);
+    }
+    // A reply may arrive after the next draft has already been started.
+    setText((current) => [prevText, current].filter(Boolean).join("\n"));
+    setImages((current) => [...prevImages, ...current]);
+  };
+
+  const onKeyDown = async (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (popup?.items.length) {
+      const n = popup.items.length;
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setSel((s) => (s + 1) % n);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setSel((s) => (s - 1 + n) % n);
+        return;
+      }
+      if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !e.altKey)) {
+        const item = popup.kind === "slash" ? popup.items[sel]?.name : popup.items[sel];
+        // Enter on an exact, argument-less slash match submits directly.
+        if (e.key === "Enter" && popup.kind === "slash" && item === text.slice(1).trim()) {
+          setPopup(null);
+        } else {
+          e.preventDefault();
+          accept(sel);
+          return;
+        }
+      }
+    }
+    if (e.key === "Escape") {
+      if (popup) {
+        setPopup(null);
+        return;
+      }
+      e.preventDefault();
+      if (p.busy || p.interruptible) {
+        await p.onAbort(); // queued text comes back via the editor-append path
+        return;
+      }
+      const now = Date.now();
+      if (!text && now - lastEsc.current < 500) p.onDoubleEscape();
+      lastEsc.current = now;
+      return;
+    }
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      void submit(e.altKey ? "followUp" : "steer");
+      return;
+    }
+    if (e.key === "p" && e.ctrlKey && !e.shiftKey) {
+      e.preventDefault();
+      p.onCycleModel();
+      return;
+    }
+    if (e.key === "Tab" && e.shiftKey) {
+      e.preventDefault();
+      p.onCycleThinking();
+      return;
+    }
+    const hist = histories.get(draftKey(p.sessionId)) ?? [];
+    if (e.key === "ArrowUp" && hist.length && (text === "" || histIdx.current >= 0) && !text.includes("\n")) {
+      e.preventDefault();
+      histIdx.current = histIdx.current < 0 ? hist.length - 1 : Math.max(0, histIdx.current - 1);
+      setText(hist[histIdx.current] ?? "");
+      return;
+    }
+    if (e.key === "ArrowDown" && histIdx.current >= 0 && !text.includes("\n")) {
+      e.preventDefault();
+      histIdx.current += 1;
+      if (histIdx.current >= hist.length) {
+        histIdx.current = -1;
+        setText("");
+      } else setText(hist[histIdx.current] ?? "");
+    }
+  };
+
+  const addFiles = async (files: File[]) => {
+    const imgs = files.filter((f) => f.type.startsWith("image/"));
+    const others = files.filter((f) => !f.type.startsWith("image/"));
+    if (imgs.length) {
+      const read = await Promise.all(imgs.map(readImage));
+      setImages((cur) => [...cur, ...read].slice(0, 10));
+    }
+    if (others.length) {
+      const paths = others.map((f) => pathForFile(f)).filter(Boolean);
+      if (!paths.length) return;
+      try {
+        const r = await invoke("files:upload", { sessionId: p.sessionId, rootId: "workspace", rel: "", sources: paths });
+        // Reference the names actually used (an existing file of the same name is never reused).
+        const used = r.names ?? [];
+        if (!used.length) return;
+        const refs = used.map((n) => `@${n}`).join(" ");
+        setText((t) => (t ? `${t} ${refs} ` : `${refs} `));
+        const renamed = used.filter((n, i) => n !== others[i]?.name);
+        toast(
+          "success",
+          `Copied ${used.length} file(s) into the workspace`,
+          renamed.length ? `Saved as ${renamed.join(", ")} (the name was taken)` : undefined,
+        );
+      } catch (err) {
+        toast("error", "Upload failed", (err as Error).message);
+      }
+    }
+  };
+
+  const placeholder = p.disabled
+    ? (p.disabledReason ?? "")
+    : p.busy
+      ? "Steer the agent (Enter) or queue a follow-up (Alt+Enter)…"
+      : "Message pi — / commands · @ files · ! shell";
+
+  return (
+    <div
+      className={`composer${dragOver ? " drag" : ""}${p.disabled ? " disabled" : ""}`}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes("Files")) {
+          e.preventDefault();
+          setDragOver(true);
+        }
+      }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragOver(false);
+        void addFiles([...e.dataTransfer.files]);
+      }}
+    >
+      {popup && (popup.kind === "slash" ? popup.items.length > 0 : true) && (
+        <div className="popup" role="listbox" ref={popupRef}>
+          {popup.kind === "slash" ? (
+            popup.items.map((it, i) => (
+              <button
+                key={`${it.source}:${it.name}`}
+                role="option"
+                aria-selected={i === sel}
+                className={`popup-item${i === sel ? " active" : ""}`}
+                onMouseEnter={() => setSel(i)}
+                onMouseDown={(e) => (e.preventDefault(), accept(i))}
+              >
+                <span className="popup-name mono">/{it.name}</span>
+                {it.args && <span className="popup-args mono">{it.args}</span>}
+                <span className="popup-desc ellipsis">{it.description}</span>
+                <span className={`popup-src src-${it.source}`}>
+                  {it.source === "builtin"
+                    ? it.handling === "terminal"
+                      ? "terminal"
+                      : "pico"
+                    : TERMINAL_ONLY_EXTENSION_COMMANDS.has(it.name)
+                      ? "terminal"
+                      : it.source}
+                </span>
+              </button>
+            ))
+          ) : popup.items.length ? (
+            popup.items.map((it, i) => (
+              <button
+                key={it}
+                role="option"
+                aria-selected={i === sel}
+                className={`popup-item${i === sel ? " active" : ""}`}
+                onMouseEnter={() => setSel(i)}
+                onMouseDown={(e) => (e.preventDefault(), accept(i))}
+              >
+                <AtSign size={13} className="muted" />
+                <span className="popup-name mono ellipsis">{it}</span>
+              </button>
+            ))
+          ) : (
+            <div className="popup-empty">No matching files</div>
+          )}
+        </div>
+      )}
+      {images.length > 0 && (
+        <div className="attachments">
+          {images.map((img, i) => (
+            <div key={i} className="attachment">
+              <img src={`data:${img.mimeType};base64,${img.data}`} alt="" />
+              <button className="attachment-x" aria-label="Remove image" onClick={() => setImages(images.filter((_, j) => j !== i))}>
+                <X size={12} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      <textarea
+        ref={ta}
+        rows={1}
+        value={text}
+        disabled={p.disabled}
+        placeholder={placeholder}
+        aria-label="Message"
+        onChange={(e) => {
+          setText(e.target.value);
+          updatePopup(e.target.value, e.target.selectionStart);
+        }}
+        onKeyDown={(e) => void onKeyDown(e)}
+        onPaste={(e) => {
+          const files = [...e.clipboardData.files];
+          if (files.length) {
+            e.preventDefault();
+            void addFiles(files);
+          }
+        }}
+        onBlur={() => setTimeout(() => setPopup(null), 120)}
+      />
+      <div className="composer-bar">
+        <button
+          className="icon-btn sm"
+          title="Attach images or files"
+          aria-label="Attach"
+          disabled={p.disabled}
+          onClick={() => document.getElementById(`file-${p.sessionId}`)?.click()}
+        >
+          <ImagePlus size={16} />
+        </button>
+        <input
+          id={`file-${p.sessionId}`}
+          type="file"
+          multiple
+          hidden
+          onChange={(e) => {
+            void addFiles([...(e.target.files ?? [])]);
+            e.target.value = "";
+          }}
+        />
+        <button
+          className="icon-btn sm"
+          title="Commands"
+          aria-label="Commands"
+          disabled={p.disabled}
+          onClick={() => {
+            setText("/");
+            updatePopup("/", 1);
+            ta.current?.focus();
+          }}
+        >
+          <Slash size={15} />
+        </button>
+        <span className="composer-hint">
+          {p.busy ? (
+            <>
+              <kbd>Enter</kbd> steer · <kbd>Alt+Enter</kbd> follow-up · <kbd>Esc</kbd> stop
+            </>
+          ) : (
+            <>
+              <kbd>Enter</kbd> send · <kbd>Shift+Enter</kbd> newline
+            </>
+          )}
+        </span>
+        <span className="grow" />
+        {p.busy && (
+          <button className="icon-btn stop-round" title="Stop (Esc)" aria-label="Stop the agent" onClick={() => void p.onAbort()}>
+            <Square size={14} />
+          </button>
+        )}
+        {p.busy && (text.trim() || images.length) ? (
+          <button className="icon-btn send-round" title="Queue as follow-up (Alt+Enter)" aria-label="Queue follow-up" onClick={() => void submit("followUp")}>
+            <ListPlus size={16} />
+          </button>
+        ) : null}
+        <button
+          className="icon-btn send-round primary"
+          title={p.busy ? "Steer (Enter)" : "Send (Enter)"}
+          aria-label="Send"
+          disabled={p.disabled || (!text.trim() && !images.length)}
+          onClick={() => void submit("steer")}
+        >
+          <ArrowUp size={17} />
+        </button>
+      </div>
+    </div>
+  );
+}

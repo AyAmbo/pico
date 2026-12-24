@@ -1,0 +1,10 @@
+#!/bin/sh
+# Runs a command with the network-admin capabilities removed from the bounding set, so nothing
+# started by the agent can change the container's network rules. Started by pico with a fixed
+# environment; the session's own variables are applied afterwards (via /usr/bin/env).
+set -eu
+unset LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+if [ -n "${HOME:-}" ] && [ ! -d "$HOME" ]; then /bin/mkdir -p "$HOME" 2>/dev/null || true; fi
+exec /usr/bin/setpriv --bounding-set=-net_admin,-net_raw --inh-caps=-net_admin,-net_raw -- "$@"

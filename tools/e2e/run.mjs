@@ -1,0 +1,13 @@
+// The real Electron app, isolated portable installations and disposable Podman sessions.
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const tests = ["branch-restore", "window-recovery"];
+if (process.argv.includes("--list")) {
+  console.log(tests.join("\n"));
+  process.exit(0);
+}
+if (!process.env.MOCK_URL) throw new Error("Set MOCK_URL to the mock provider reachable from Podman. See README.");
+for (const test of tests) {
+  execFileSync(process.execPath, [fileURLToPath(new URL(test + ".mjs", import.meta.url))], { stdio: "inherit" });
+}

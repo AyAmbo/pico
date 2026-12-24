@@ -1,0 +1,121 @@
+#!/bin/sh
+# Invoked by pico via podman exec as root. The private key arrives on stdin
+# after pico-init has closed egress. Agent processes run without NET_ADMIN/NET_RAW.
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+umask 077
+
+boot=$(awk '{print $22}' /proc/1/stat)
+for n in 1 2 3 4 5 6 7 8 9 10; do
+  [ "$(cat /run/pico-vpn-init 2>/dev/null || true)" = "$boot" ] && break
+  sleep 0.2
+done
+[ "$(cat /run/pico-vpn-init 2>/dev/null || true)" = "$boot" ] || exit 70
+mtu=$1
+ipv6=$2
+endpoint=$3
+port=$4
+shift 4
+
+ip link add pico-wg type wireguard
+# wg diagnostics can echo a malformed key. Keep config and diagnostics out of logs.
+if ! wg setconf pico-wg /dev/stdin 2>/dev/null; then
+  echo 'pico-wireguard: WireGuard rejected the interface configuration' >&2
+  exit 70
+fi
+ip link set pico-wg mtu "$mtu"
+for address in "$@"; do
+  # Keep the main table for Podman's original network, even if a tunnel prefix overlaps the LAN.
+  ip address add "$address" dev pico-wg noprefixroute
+done
+ip link set pico-wg up
+ip -4 route add default dev pico-wg table 51820
+ip -4 rule add pref 100 not fwmark 51820 lookup 51820
+iptables -A OUTPUT -o pico-wg -j ACCEPT
+
+if [ "$ipv6" = 1 ]; then
+  ip -6 route add default dev pico-wg table 51820
+  ip -6 rule add pref 100 not fwmark 51820 lookup 51820
+  ip6tables -A OUTPUT -o pico-wg -j ACCEPT
+fi
+case "$endpoint" in
+  *:*) firewall=ip6tables ;;
+  *) firewall=iptables ;;
+esac
+"$firewall" -A OUTPUT -p udp -d "$endpoint" --dport "$port" -m mark --mark 51820 -j ACCEPT
+
+# Use Podman's read-only hosts file so a DNS reply cannot grant a direct route.
+hosts=
+if [ -n "${PICO_WG_HOST_PORTS:-}" ]; then
+  hosts=$(awk '{
+    for (i = 2; i <= NF && $i !~ /^#/; i++)
+      if ($i == "host.containers.internal" && !seen[$1]++) print $1
+  }' /etc/hosts)
+  if [ -z "$hosts" ]; then
+    echo 'pico-wireguard: Podman did not provide a host.containers.internal address' >&2
+    exit 70
+  fi
+fi
+
+if [ -n "$hosts${PICO_LAN_SUBNETS:-}" ]; then
+  # DNS must use the tunnel even when its resolver falls inside a local exception.
+  # Match only unmarked traffic so WireGuard itself can still use a peer on port 53.
+  for family in -4 -6; do
+    filter=iptables
+    if [ "$family" = -6 ]; then
+      [ -e /proc/net/if_inet6 ] || continue
+      filter=ip6tables
+    fi
+    if [ "$family" = -4 ] || [ "$ipv6" = 1 ]; then
+      for service in 53 853 5353; do
+        ip "$family" rule add pref 80 fwmark 0/0xffffffff dport "$service" lookup 51820
+      done
+    fi
+    for proto in udp tcp; do
+      "$filter" -A OUTPUT -p "$proto" -m multiport --dports 53,853,5353 -j DROP
+    done
+  done
+fi
+
+# The IPv6 endpoint and direct IPv6 routes need link-layer neighbor discovery.
+case "$endpoint$hosts${PICO_LAN_SUBNETS:-}" in
+  *:*)
+    ip6tables -A OUTPUT -p ipv6-icmp --icmpv6-type neighbor-solicitation -d ff02::1:ff00:0/104 -j ACCEPT
+    ip6tables -A OUTPUT -p ipv6-icmp --icmpv6-type neighbor-advertisement -m hl --hl-eq 255 -j ACCEPT
+    ;;
+esac
+
+direct_route() {
+  case "$1" in
+    *:*) family=-6; filter=ip6tables ;;
+    *) family=-4; filter=iptables ;;
+  esac
+  # A single-device LAN prefix can coincide with Podman's native host address.
+  if [ "$2" = host ]; then
+    ip "$family" rule add pref 85 to "$1" lookup main
+    for service in $host_ports; do
+      "$filter" -A OUTPUT -d "$1" -p tcp --dport "$service" -j ACCEPT
+    done
+  else
+    ip "$family" rule add pref 90 to "$1" lookup main
+    "$filter" -A OUTPUT -d "$1" -j ACCEPT
+  fi
+}
+host_ports=$(echo "${PICO_WG_HOST_PORTS:-}" | tr ',' ' ')
+for host in $hosts; do
+  direct_route "$host" host
+done
+if [ -n "${PICO_WG_SLIRP_GATEWAY:-}" ]; then
+  # A broad private subnet may include slirp's special host loopback addresses.
+  # Only the selected ports above should reach services bound to localhost.
+  iptables -A OUTPUT -d "$PICO_WG_SLIRP_GATEWAY" -j DROP
+  if [ -e /proc/net/if_inet6 ]; then
+    ip6tables -A OUTPUT -d fd00::2 -j DROP
+  fi
+fi
+for net in $(echo "${PICO_LAN_SUBNETS:-}" | tr ',' ' '); do
+  direct_route "$net" lan
+done
+printf '%s\n' "$boot" > /tmp/pico-ready.tmp
+mv /tmp/pico-ready.tmp /tmp/pico-ready
