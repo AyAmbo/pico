@@ -8,6 +8,7 @@ Include the pico and pi versions, Linux distribution, Podman version, session ty
 
 ## Before running a session
 
+- Run pico as a regular desktop user with unprivileged user namespaces available. The AppImage launcher can fall back to disabling the Chromium sandbox when it cannot create a user namespace. Root launches also disable that sandbox. The Podman session is separate from the [Electron renderer sandbox](https://www.electronjs.org/docs/latest/tutorial/sandbox).
 - Use rootless Podman where possible. Review enabled extensions and folder grants. Prefer read-only access and separate profiles for work with different credentials.
 - Profile folders may include API keys, OAuth tokens, VPN secrets, chat history and executable extensions. Treat imported profiles and local packages as code from their author.
 - Shell commands and extensions can use the container’s filesystem and network directly. Tool-level prompts cover calls made through pi’s tool interface. They cannot constrain arbitrary code running with the same access.

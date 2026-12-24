@@ -3,7 +3,7 @@
 // Set PICO_TEST_PI_UPDATE to also install and run that pi version from npm.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, copyFileSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { _electron as electron } from "playwright-core";
 import { prepareDataDir, testInstallation, sleep } from "./harness.mjs";
 
@@ -17,7 +17,7 @@ const { piVersion } = JSON.parse(readFileSync(new URL("../../package.json", impo
 prepareDataDir(dataDir, { mockUrl: process.env.MOCK_URL });
 const app = await electron.launch({
   executablePath: appImage,
-  args: ["--no-sandbox"],
+  args: process.getuid() === 0 ? ["--no-sandbox"] : [],
   env: { ...installation.env, APPIMAGE_EXTRACT_AND_RUN: "1" },
   timeout: 120_000,
 });
@@ -25,6 +25,9 @@ const page = await app.firstWindow();
 let ok = true;
 try {
   await page.waitForSelector(".app", { timeout: 60_000 });
+  const executable = await app.evaluate(({ app }) => app.getPath("exe"));
+  const desktop = readFileSync(join(dirname(executable), "pico.desktop"), "utf8");
+  if (!/^Exec=AppRun\s/m.test(desktop) || /^Exec=.*--no-sandbox/m.test(desktop)) throw new Error("Unexpected desktop launcher or disabled Chromium sandbox");
   const st = await page.evaluate(() => window.pico.invoke("app:state"));
   console.log("dataDir", st.info.dataDir, "portable", st.info.portable, "pi", st.runtime.activeVersion);
   if (st.info.dataDir !== dataDir) throw new Error(`data dir mismatch: ${st.info.dataDir}`);

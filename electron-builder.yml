@@ -39,6 +39,8 @@ linux:
   description: Chat and terminal views for pi, sandboxed podman sessions, native permissions, portable profiles and metrics.
   executableName: pico
 appImage:
+  # Let AppRun probe user namespaces instead of disabling Chromium's sandbox on every desktop.
+  executableArgs: []
   artifactName: pico-${version}-${arch}.AppImage
 npmRebuild: true
 publish: null
