@@ -253,3 +253,28 @@ it("the launch plan always owns its bridge and session environment", () => {
   const plan = buildLaunchPlan(input({ container: { ...DEFAULT_CONTAINER, env } }), []);
   expect(plan.env).toMatchObject({ PICO_POLICY_FILE: "/pico/policy/policy.json", PICO_SESSION_ID: "s1", PI_CODING_AGENT_DIR: "/pico/agent", EXAMPLE: "yes" });
 });
+
+it("preserves old session labels and ignores model-only edits while rechecking LAN endpoints", () => {
+  const initial = input({ modelsVersion: "1", endpointNames: ["local.example"] });
+  const legacy = buildLaunchPlan(initial, []);
+  const refreshed = buildLaunchPlan({ ...initial, modelsVersion: "2", legacyModels: legacy.legacyModels }, []);
+  expect(refreshed.configHash).toBe(legacy.configHash);
+  const changed = buildLaunchPlan({ ...initial, endpointNames: ["other.example"], legacyModels: legacy.legacyModels }, []);
+  expect(changed.configHash).not.toBe(legacy.configHash);
+  const restricted = { ...initial, container: { ...initial.container, network: "lan-allowlist" as const }, allowHosts: ["old.example"] };
+  const before = buildLaunchPlan(restricted, []);
+  expect(buildLaunchPlan({ ...restricted, allowHosts: [], legacyModels: before.legacyModels }, []).configHash).not.toBe(before.configHash);
+  expect(legacy.mounts.some((m) => m.agent === "/pico/tools")).toBe(false);
+  const template = { name: "Standard", base: "standard" as const, id: "standard", version: 1, apt: [], pip: [], npm: [] };
+  const managed = { ...initial, template, image: "worker", helperImage: "clean" };
+  const plan = buildLaunchPlan(managed, []);
+  expect(plan.configHash).not.toBe(legacy.configHash);
+  expect(plan.network!.runArgs.at(-1)).toBe("clean");
+  expect(plan.runArgs.at(-1)).toBe("worker");
+  expect(plan.network!.runArgs.join(" ")).not.toContain("/pico/tools");
+  expect(plan.mounts).toContainEqual({ host: initial.paths.tools, agent: "/pico/tools", mode: "rw" });
+  expect(plan.env.HOME).toBe("/pico/tools");
+  expect(plan.env.PATH).toContain("/pico/tools/python/bin");
+  expect(buildLaunchPlan({ ...managed, modelsVersion: "2", container: { ...managed.container, memoryMb: 4096 } }, []).configHash).toBe(plan.configHash);
+  expect(buildLaunchPlan({ ...managed, endpointNames: ["external.example"] }, []).configHash).not.toBe(plan.configHash);
+});

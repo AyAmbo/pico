@@ -10,6 +10,7 @@ import {
   KeyRound,
   Keyboard,
   LogIn,
+  Layers3,
   Monitor,
   Moon,
   Palette,
@@ -30,6 +31,7 @@ import { Modal, Segmented, Spinner, Toggle } from "../../components/primitives";
 import { SidebarToggle } from "../sidebar/Sidebar";
 import { PermissionTreeEditor } from "../permissions/PermissionsView";
 import { GrantsEditor } from "../access/AccessView";
+import { TemplateSettings } from "../container/TemplateSettings";
 import { ContainerSettings } from "../container/ContainerView";
 import { HOTKEYS, ChangelogModal } from "../chat/ChatModals";
 import { palette } from "../../lib/theme";
@@ -40,6 +42,7 @@ const SECTIONS: { id: SettingsSection; label: string; icon: React.ReactNode }[] 
   { id: "providers", label: "Providers & models", icon: <KeyRound size={16} /> },
   { id: "runtime", label: "pi runtime", icon: <Cpu size={16} /> },
   { id: "containers", label: "Containers", icon: <Box size={16} /> },
+  { id: "templates", label: "Container templates", icon: <Layers3 size={16} /> },
   { id: "permissions", label: "Permissions", icon: <Shield size={16} /> },
   { id: "access", label: "Folder access", icon: <FolderOpen size={16} /> },
   { id: "sessions", label: "Sessions", icon: <SettingsIcon size={16} /> },
@@ -581,6 +584,7 @@ function About() {
 
 export function SettingsPage({ section }: { section?: SettingsSection }) {
   const navigate = useUi((u) => u.navigate);
+  const profileId = useApp((s) => s.state?.activeProfile?.id);
   const cur = section ?? "appearance";
   const title = SECTIONS.find((s) => s.id === cur)?.label ?? "Settings";
   return (
@@ -593,7 +597,13 @@ export function SettingsPage({ section }: { section?: SettingsSection }) {
       <div className="settings-layout">
         <nav className="settings-nav" aria-label="Settings sections">
           {SECTIONS.map((s) => (
-            <button key={s.id} className={s.id === cur ? "on" : ""} onClick={() => navigate({ kind: "page", page: "settings", section: s.id })} title={s.label}>
+            <button
+              key={s.id}
+              aria-label={s.label}
+              className={s.id === cur ? "on" : ""}
+              onClick={() => navigate({ kind: "page", page: "settings", section: s.id })}
+              title={s.label}
+            >
               {s.icon}
               <span>{s.label}</span>
             </button>
@@ -606,6 +616,7 @@ export function SettingsPage({ section }: { section?: SettingsSection }) {
             {cur === "providers" && <Providers />}
             {cur === "runtime" && <Runtime />}
             {cur === "containers" && <Containers />}
+            {cur === "templates" && <TemplateSettings key={profileId} />}
             {cur === "permissions" && (
               <>
                 <p className="muted view-desc">Defaults for every session in this profile. Sessions can override any value in their Permissions tab.</p>

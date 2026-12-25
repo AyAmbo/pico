@@ -1,4 +1,5 @@
 // Single source of truth for renderer <-> main communication.
+import type { TemplateDraft, ContainerTemplate, TemplateCatalog, SoftwareInfo } from "./templates";
 import type {
   AppSettings,
   ChatImageContent,
@@ -226,6 +227,18 @@ export interface IpcRequests {
   "policy:setOverride": [{ sessionId: string; override: PolicyOverride }, PermissionTree];
   "policy:rescan": [void, Inventory];
 
+  "templates:list": [void, TemplateCatalog];
+  "templates:save": [{ draft: TemplateDraft; change?: { id: string; version: number } }, ContainerTemplate];
+  "templates:default": [{ id: string }, void];
+  "templates:delete": [{ id: string }, void];
+  "templates:import": [{ path: string }, TemplateDraft];
+  "templates:export": [{ id: string }, boolean];
+  "templates:build": [{ id: string; version: number } | { sessionId: string }, CommandResult];
+  "session:template": [{ sessionId: string; id: string; version: number }, CommandResult];
+  "session:software": [{ sessionId: string }, SoftwareInfo];
+  "session:rememberApt": [{ sessionId: string; packages: string[] }, CommandResult];
+  "session:restoreApt": [{ sessionId: string }, CommandResult];
+  "session:clearToolCache": [{ sessionId: string }, CommandResult];
   "container:getDefaults": [void, ContainerConfig];
   "container:setDefaults": [{ patch: Partial<ContainerConfig> }, ContainerConfig];
   "container:setOverride": [{ sessionId: string; override: Partial<ContainerConfig> }, ContainerConfig];
@@ -386,6 +399,18 @@ export const IPC_REQUEST_CHANNELS = [
   "policy:setDefault",
   "policy:setOverride",
   "policy:rescan",
+  "templates:list",
+  "templates:save",
+  "templates:default",
+  "templates:delete",
+  "templates:import",
+  "templates:export",
+  "templates:build",
+  "session:template",
+  "session:software",
+  "session:rememberApt",
+  "session:restoreApt",
+  "session:clearToolCache",
   "container:getDefaults",
   "container:setDefaults",
   "container:setOverride",

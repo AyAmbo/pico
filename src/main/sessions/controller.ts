@@ -37,6 +37,7 @@ import { logger } from "../core/log";
 import { RpcClient, type RpcRecord } from "../pi/rpc-client";
 import { restoreTarget, samePosition } from "./branch-restore";
 import { driverCommand, type LaunchInput, type LaunchPlan } from "./launch";
+import type { ContainerTemplate } from "@shared/templates";
 import type { SessionPaths } from "./layout";
 import { listTranscripts, trimTranscript, TranscriptTail, transcriptMetadata } from "./transcript";
 
@@ -47,6 +48,7 @@ export interface ControllerHost {
   plan(meta: SessionMeta): Promise<{ plan: LaunchPlan; cmdInput: LaunchInput }>;
   /** Ensure the container exists/runs (container runtime only). */
   ensureContainer(plan: LaunchPlan, onLog: (s: string) => void): Promise<void>;
+  prepareSoftware(plan: LaunchPlan, user: string | null, packages: string[], retry?: boolean): Promise<string | undefined>;
   syncPorts(name: string, ports: PortForward[], strictPort?: number): Promise<void>;
   checkContainer(name: string, id: string): Promise<ContainerState>;
   stopContainer(name: string, expectedId?: string): Promise<void>;
@@ -508,6 +510,64 @@ export class SessionController {
     return this.rpc;
   }
 
+  toolWorker() {
+    if (!this.applied || !this.plan || !this.cmdInput) return null;
+    return { name: this.plan.containerName, user: this.cmdInput.execUser, persistent: !!this.plan.env.PICO_TOOLS_DIR };
+  }
+
+  private requireIdle() {
+    if (this.busy || this.promptRequests || this.paused || this.live.isCompacting || this.pendingUi.size || this.live.terminalDialog || this.starting)
+      throw new Error("Wait for the agent to finish or stop it first.");
+  }
+
+  async selectTemplate(template: ContainerTemplate) {
+    this.requireIdle();
+    const stops = this.stopRequests;
+    return this.serial(async () => {
+      this.requireIdle();
+      const restart = this.driver !== "none";
+      const next = { ...this.meta, template, templateInvalid: undefined, legacyModels: undefined };
+      this.host.saveMeta(next);
+      this.meta = next;
+      this.configVersion++;
+      this.changed();
+      if (restart) {
+        await this.stopRuntimeNow();
+        if (stops === this.stopRequests && !this.meta.archived) await this.ensureRpcNow();
+      }
+    });
+  }
+
+  rememberApt(packages: string[]) {
+    const next = { ...this.meta, rememberedApt: packages };
+    this.host.saveMeta(next);
+    this.meta = next;
+    this.changed();
+  }
+
+  private async provision(plan: LaunchPlan, user: string | null, retry = false) {
+    this.provisioning = true;
+    try {
+      const message = await this.host.prepareSoftware(plan, user, this.meta.rememberedApt ?? [], retry);
+      if (message) {
+        this.push({ kind: "notice", level: "warning", message });
+        return { ok: false, message };
+      }
+      return { ok: true };
+    } finally {
+      this.provisioning = false;
+    }
+  }
+
+  retrySoftware() {
+    this.requireIdle();
+    return this.serial(async () => {
+      this.requireIdle();
+      if (!this.applied || !this.plan || !this.cmdInput) throw new Error("Start this container first.");
+      return this.provision(this.plan, this.cmdInput.execUser, true);
+    });
+  }
+
   /** Any mount/network-affecting edit: an in-flight prepare() re-plans. */
   bumpConfigVersion(): void {
     this.configVersion++;
@@ -558,6 +618,14 @@ export class SessionController {
       }
       if (attempt >= 4 && version !== this.configVersion) throw new Error("The session configuration keeps changing; try starting again.");
       if (version === this.configVersion) {
+        if (plan.runtime === "container") {
+          if (plan.legacyModels && JSON.stringify(this.meta.legacyModels) !== JSON.stringify(plan.legacyModels)) {
+            this.meta = { ...this.meta, legacyModels: plan.legacyModels };
+            this.host.saveMeta(this.meta);
+          }
+          if (this.meta.template || this.meta.rememberedApt?.length) await this.provision(plan, cmdInput.execUser);
+          if (version !== this.configVersion) continue;
+        }
         if (this.meta.pendingMountChange && version === this.configVersion) {
           this.pendingSinceStops = null;
           this.meta = { ...this.meta, pendingMountChange: false };
@@ -572,6 +640,7 @@ export class SessionController {
     }
   }
 
+  private provisioning = false;
   private cmdInput: LaunchInput | null = null;
   private applied: { mounts: LaunchPlan["mounts"]; container: ContainerConfig; net: EffectiveNet } | null = null;
 
@@ -1376,6 +1445,8 @@ export class SessionController {
     const stops = this.pendingSinceStops ?? this.stopRequests;
     this.applyingChanges++;
     try {
+      // Stop an in-progress package download immediately on access revocation.
+      if (interrupt && this.provisioning && this.plan?.runtime === "container") await this.host.stopContainer(this.plan.containerName).catch(() => undefined);
       await this.serial(async () => {
         if (interrupt) await this.stopRuntimeNow(undefined, true);
         // A later revocation, explicit stop or archive takes precedence over restarting.

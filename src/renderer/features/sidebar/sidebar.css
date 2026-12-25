@@ -253,25 +253,41 @@
 .sb-foot {
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 8px 10px 10px;
+  container-type: inline-size;
+  gap: 1px;
+  padding: 8px 7px 10px;
   border-top: 1px solid var(--border);
   flex-shrink: 0;
 }
 .profile-btn {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex: 1 1 auto;
   min-width: 0;
   height: 36px;
-  padding: 0 10px 0 4px;
+  padding: 0 5px;
   border: none;
   background: transparent;
   border-radius: var(--r-pill);
   font-weight: 600;
   font-size: 13px;
   text-align: left;
+}
+@container (max-width: 257px) {
+  .sb-foot .icon-btn {
+    width: 28px;
+    height: 28px;
+  }
+  .profile-btn {
+    padding-inline: 2px;
+    gap: 4px;
+  }
+}
+@container (max-width: 228px) {
+  .profile-btn .p-avatar {
+    display: none;
+  }
 }
 .profile-btn:hover {
   background: var(--bg-hover);

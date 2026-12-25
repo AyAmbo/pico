@@ -14,6 +14,17 @@ import { LineSeries, OTHER, Scatter, SERIES, StackedColumns, type ScatterSeries 
 type Range = "7" | "30" | "all";
 type Rec = MetricsBundle["records"][number];
 
+const modelColumns = [
+  ["Answers"],
+  ["TTFT", "Median time to first token"],
+  ["Read", "Estimated input speed excluding fixed latency when possible, otherwise median input tokens divided by TTFT"],
+  ["Output", "Average output tokens per second"],
+  ["Tokens"],
+  ["Cache hit"],
+  ["Est. cost"],
+  ["TTFT @10k", "Estimated time to first token for 10,000 uncached input tokens"],
+] as const;
+
 const tokenSeries = [
   { label: "Uncached input", color: SERIES[0] },
   { label: "Cache read", color: SERIES[2] },
@@ -168,10 +179,10 @@ function MetricsBody({ records: allRecords, showSessions }: { records: Rec[]; sh
         <Stat label="Read speed" value={formatRate(agg.medianReadTps)} sub="median input tokens ÷ TTFT" />
         <Stat label="Output speed" value={formatRate(agg.avgOutputTps)} sub="average stream throughput" />
       </div>
-      <div className="grid-2">
+      <div className="grid-2 metrics-charts">
         <div className="card">
           <h3>Time to first token vs. input tokens</h3>
-          <p className="sub">Each dot is one answer; lines are per-model fits used for the “est. TTFT” estimate.</p>
+          <p className="sub">Each dot represents one answer. The lines show the estimated time for each model.</p>
           <Scatter series={scatter} xLabel="Uncached input tokens" yLabel="TTFT" fmtX={(n) => formatTokens(n)} fmtY={(n) => formatDuration(n)} />
         </div>
         <div className="card">
@@ -204,63 +215,54 @@ function MetricsBody({ records: allRecords, showSessions }: { records: Rec[]; sh
             <div className="muted">Not enough data.</div>
           )}
         </div>
-        <div className="card">
-          <h3>Models</h3>
-          <p className="sub">Read and output speed in tokens per second; estimated TTFT is extrapolated from at least 5 answers.</p>
-          <div className="table-wrap">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Model</th>
-                  <th className="num" title="Answers">
-                    Answers
-                  </th>
-                  <th className="num" title="Median time to first token">
-                    TTFT
-                  </th>
-                  <th
-                    className="num"
-                    title="Read speed: from the TTFT-vs-input fit (≥ 5 answers, excludes fixed latency), otherwise the median of input tokens ÷ TTFT"
-                  >
-                    read
-                  </th>
-                  <th className="num" title="Average output tokens per second">
-                    out
-                  </th>
-                  <th className="num">Tokens</th>
-                  <th className="num">Cache hit</th>
-                  <th className="num">Est. cost</th>
-                  <th className="num" title="Estimated TTFT for 10k uncached input tokens">
-                    @10k
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {models.map(([k, rs]) => {
-                  const a = aggregate(rs);
-                  const fit = linearFit(ttftPoints(rs));
-                  return (
-                    <tr key={k}>
-                      <td className="mono ellipsis" style={{ maxWidth: 180 }} title={k}>
-                        {k}
-                      </td>
-                      <td className="num">{a.turns}</td>
-                      <td className="num">{formatDuration(a.medianTtftMs)}</td>
-                      <td className="num">{formatRate(fitReadTps(fit) ?? a.medianReadTps).replace(" tok/s", "")}</td>
-                      <td className="num">{a.avgOutputTps ? Math.round(a.avgOutputTps) : "–"}</td>
-                      <td className="num">{formatTokens(a.inputTokens + a.cacheRead + a.cacheWrite + a.outputTokens)}</td>
-                      <td className="num">{percent(cacheHitRate(a))}</td>
-                      <td className="num">{formatCost(a.cost)}</td>
-                      <td className="num">{formatDuration(estimateTtft(fit, 10_000))}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
       </div>
-      <div className="grid-2">
+      <section className="card model-comparison" aria-label="Models">
+        <h3>Models</h3>
+        <p className="sub">
+          Read and output speeds are in tokens per second. Estimating time to first token at 10k input tokens requires at least five answers.
+        </p>
+        <div className="table-wrap">
+          <table className="table" aria-label="Model performance">
+            <thead>
+              <tr>
+                <th scope="col">Model</th>
+                {modelColumns.map(([label, hint]) => (
+                  <th key={label} scope="col" className="num" title={hint}>
+                    {label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {models.map(([k, rs]) => {
+                const a = aggregate(rs);
+                const fit = linearFit(ttftPoints(rs));
+                const values = [
+                  a.turns,
+                  formatDuration(a.medianTtftMs),
+                  formatRate(fitReadTps(fit) ?? a.medianReadTps).replace(" tok/s", ""),
+                  a.avgOutputTps ? Math.round(a.avgOutputTps) : "–",
+                  formatTokens(a.inputTokens + a.cacheRead + a.cacheWrite + a.outputTokens),
+                  percent(cacheHitRate(a)),
+                  formatCost(a.cost),
+                  formatDuration(estimateTtft(fit, 10_000)),
+                ];
+                return (
+                  <tr key={k}>
+                    <td className="mono">{k}</td>
+                    {modelColumns.map(([label, hint], i) => (
+                      <td key={label} className="num" data-label={label} title={hint}>
+                        {values[i]}
+                      </td>
+                    ))}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <div className="grid-2 metrics-details">
         {!selectedProvider && (
           <div className="card">
             <h3>Tools</h3>
@@ -311,9 +313,7 @@ function MetricsBody({ records: allRecords, showSessions }: { records: Rec[]; sh
                 <tbody>
                   {sessions.slice(0, 30).map((s) => (
                     <tr key={s.id} className="click-row" onClick={() => navigate({ kind: "session", id: s.id })}>
-                      <td className="ellipsis" style={{ maxWidth: 240 }}>
-                        {s.title}
-                      </td>
+                      <td>{s.title}</td>
                       <td className="num">{s.agg.turns}</td>
                       <td className="num">{formatTokens(s.agg.inputTokens + s.agg.cacheRead + s.agg.cacheWrite + s.agg.outputTokens)}</td>
                       <td className="num">{formatCost(s.agg.cost)}</td>

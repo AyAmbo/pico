@@ -178,6 +178,45 @@ export default function picoBridge(pi: Api): void {
     }
   };
 
+  if (process.env.PICO_CONTAINER === "1" && process.env.PICO_TOOLS_DIR === "/pico/tools") {
+    pi.on("before_agent_start", (event: { systemPrompt: string }) => {
+      const dirs = (process.env.PATH ?? "").split(":").filter((d) => d.startsWith("/"));
+      const tools = [
+        "python3",
+        "pip",
+        "convert",
+        "identify",
+        "magick",
+        "file",
+        "pdftoppm",
+        "pdftotext",
+        "tesseract",
+        "ffmpeg",
+        "ffprobe",
+        "gcc",
+        "cmake",
+        "make",
+        "gdb",
+        "git",
+        "rg",
+        "node",
+        "npm",
+      ].filter((n) => dirs.some((d) => existsSync(join(d, n))));
+      const libraries = ["numpy", "pandas", "matplotlib", "scipy"].filter((name) => existsSync(join("/usr/lib/python3/dist-packages", name)));
+      const packages = process.env.PICO_TEMPLATE_PACKAGES;
+      const hints = [
+        "Session software: " + tools.join(", ") + ".",
+        existsSync("/usr/lib/python3/dist-packages/PIL") ? "Pillow (PIL) is installed for Python image work." : "",
+        libraries.length ? "Python libraries: " + libraries.join(", ") + "." : "",
+        packages ? "Template extras: " + packages + "." : "",
+        "This session's /pico/tools home persists across container replacements. Use ~/.local/bin for executables and npm install -g for Node tools.",
+        tools.includes("pip") ? "Use python3 -m pip install in the active session environment." : "",
+        "System packages may reset when the container is replaced. Downloads follow session network rules.",
+      ];
+      return { systemPrompt: event.systemPrompt + "\n\n" + hints.filter(Boolean).join(" ") };
+    });
+  }
+
   pi.on("session_start", (_e, ctx) => {
     mode = ctx.mode ?? (ctx.hasUI ? "tui" : "print");
     navigation = undefined;

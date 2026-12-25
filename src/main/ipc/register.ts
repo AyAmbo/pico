@@ -1,3 +1,6 @@
+import { TemplateStore, readTemplateFile } from "../container/templates";
+import { parseDraft } from "@shared/templates";
+import { writeJson } from "../core/json-store";
 import { isTcpPort } from "@shared/ports";
 import { dialog, ipcMain, shell, type IpcMainInvokeEvent } from "electron";
 import type { WindowManager } from "../app/window-manager";
@@ -60,6 +63,7 @@ export function registerIpc(s: Services, windows: WindowManager): void {
     if (!d) throw new Error("No active profile");
     return d;
   };
+  const templates = () => new TemplateStore(profileDir());
   const task = (taskId: string, title: string, fn: (log: (line: string) => void) => Promise<CommandResult>) => s.runTask(taskId, title, fn);
 
   const h: Handlers = {
@@ -108,6 +112,7 @@ export function registerIpc(s: Services, windows: WindowManager): void {
     "sessions:create": (p) =>
       sess().create({
         title: p.title ? str(p.title, "title", 200) : undefined,
+        templateId: p.templateId == null ? undefined : id(p.templateId),
         runtime: p.runtime === "host" ? "host" : "container",
         prompt: p.prompt ? str(p.prompt, "prompt") : undefined,
       }),
@@ -299,6 +304,43 @@ export function registerIpc(s: Services, windows: WindowManager): void {
     "policy:rescan": async () => {
       await s.resources.refresh(profileDir());
       return s.resources.inventory(profileDir());
+    },
+
+    "templates:list": () => s.templates.catalog(templates()),
+    "templates:save": (p) => templates().save(p.draft, p.change ? { id: id(p.change.id), version: p.change.version } : undefined),
+    "templates:default": (p) => templates().setDefault(id(p.id)),
+    "templates:delete": (p) => templates().delete(id(p.id)),
+    "templates:import": (p) => readTemplateFile(str(p.path, "template file", 4000)),
+    "templates:export": async (p) => {
+      const t = templates().get(id(p.id));
+      const { filePath, canceled } = await dialog.showSaveDialog({
+        title: "Export container template",
+        defaultPath: t.id + ".json",
+        filters: [{ name: "Template recipe", extensions: ["json"] }],
+      });
+      if (canceled || !filePath) return false;
+      writeJson(filePath, parseDraft(t), 0o600);
+      return true;
+    },
+    "templates:build": async (p) => {
+      const t = "sessionId" in p ? sess().controller(id(p.sessionId)).meta.template : templates().get(id(p.id));
+      if (!t || ("version" in p && t.version !== p.version)) throw new Error("Please refresh the template list.");
+      await sess().buildTemplate(t);
+      return { ok: true };
+    },
+    "session:template": async (p) => {
+      await sess().selectTemplate(id(p.sessionId), id(p.id), p.version);
+      return { ok: true };
+    },
+    "session:software": (p) => sess().softwareInfo(id(p.sessionId)),
+    "session:rememberApt": async (p) => {
+      await sess().rememberApt(id(p.sessionId), p.packages);
+      return { ok: true };
+    },
+    "session:restoreApt": (p) => sess().controller(id(p.sessionId)).retrySoftware(),
+    "session:clearToolCache": async (p) => {
+      await sess().clearToolCache(id(p.sessionId));
+      return { ok: true };
     },
 
     "container:getDefaults": () => s.policy.containerDefaults(profileDir()),

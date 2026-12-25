@@ -1,3 +1,6 @@
+import { TemplateStore, type TemplateImages } from "../container/templates";
+import { type SoftwareService } from "../container/software";
+import { packageList, type ContainerTemplate, type SoftwareInfo } from "@shared/templates";
 import { cp, rm } from "node:fs/promises";
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
@@ -56,6 +59,8 @@ export interface SessionServiceDeps {
   sandbox: Sandbox;
   containers: ContainerRuntime;
   images: ImageService;
+  templates: TemplateImages;
+  software: SoftwareService;
   runtime: PiRuntime;
   resources: ResourceService;
   policy: PolicyService;
@@ -243,6 +248,7 @@ export class SessionService {
   private host(ctx: ProfileCtx): ControllerHost {
     return {
       plan: (meta) => this.planFor(meta, ctx),
+      prepareSoftware: (plan, user, packages, retry) => this.d.software.prepare(plan, user, packages, retry),
       ensureContainer: (plan, onLog) => this.d.containers.ensure(plan, onLog),
       syncPorts: (name, ports, strictPort) => this.d.containers.syncPorts(name, ports, strictPort),
       checkContainer: (name, id) => this.d.containers.checkOwned(name, id),
@@ -289,6 +295,7 @@ export class SessionService {
     const settings = this.d.settings();
     const agentDirHost = join(profileDir, "agent");
     const modelConfigVersion = modelsVersion(agentDirHost);
+    if (meta.runtime === "container" && meta.templateInvalid) throw new Error("Invalid saved template. Choose a template in the session’s Container tab.");
     const paths = sessionPaths(profileDir, meta.id);
     // Verify existing profile/session folders before creating anything inside them.
     for (const dir of [join(profileDir, "sessions"), paths.dir, paths.pi, paths.workspace, paths.attachments, paths.state, paths.policyDir])
@@ -309,9 +316,10 @@ export class SessionService {
     const container = this.d.policy.containerEffective(profileDir, meta);
     let resources = this.d.resources.get(profileDir);
     if (!resources.scannedAt) resources = await this.d.resources.refresh(profileDir);
-    const mount = this.d.runtime.mountSpec();
+    const mount = this.d.runtime.mountSpec(meta.runtime === "container" && !!meta.template);
     if (!mount) throw new Error("The pi runtime is not installed. Open Settings → pi runtime to install it.");
     let image = "";
+    let helperImage = "";
     let networkBackend = "";
     let execUser: string | null = null;
     let hostAgentDir: string | undefined;
@@ -319,7 +327,13 @@ export class SessionService {
       const info = await this.d.podman.info();
       if (!info.available) throw new Error(`Podman is required for container sessions: ${info.error ?? "not available"}`);
       networkBackend = await this.d.podman.networkBackend(settings.networkBackend);
-      image = await this.d.sandbox.ensureImage();
+      helperImage = await this.d.sandbox.ensureImage();
+      image = helperImage;
+      if (meta.template) {
+        if (!existsSync(paths.tools)) mkdirSync(paths.tools, { mode: 0o700 });
+        assertContainedDir(paths.tools, paths.dir);
+        image = await this.d.templates.ensure(meta.template, networkBackend);
+      }
       // Tokens a host pi refreshed must reach containers before they use the shared file.
       await syncHostAuth(profileDir).catch((err) => log.warn("could not sync host credentials", err));
       const uid = process.getuid?.() ?? 0;
@@ -350,6 +364,10 @@ export class SessionService {
       paths,
       agentDirHost,
       modelsVersion: modelConfigVersion,
+      helperImage,
+      template: meta.runtime === "container" ? meta.template : undefined,
+      legacyModels: meta.legacyModels,
+      endpointNames: this.modelEndpointHosts(profileDir),
       wireGuard: meta.runtime === "container" && container.network === "wireguard" ? await planWireGuard(profileDir, container.wireGuardProfileId) : undefined,
       hostAgentDir,
       policy,
@@ -379,6 +397,7 @@ export class SessionService {
       scopes: scopesFor(ctx.profileId, meta.id),
       container: plan.runtime === "container",
       workspaceHost: paths.workspace,
+      persistentTools: !!plan.env.PICO_TOOLS_DIR,
       attachmentsHost: paths.attachments,
       agentDirHost: join(profileDir, "agent"),
       piAgentDir: plan.env.PI_CODING_AGENT_DIR!,
@@ -395,6 +414,7 @@ export class SessionService {
     const runtime: RuntimeKind = input.runtime ?? "container";
     if (runtime === "host" && !this.d.settings().allowHostSessions) throw new Error("Host sessions are disabled in Settings.");
     const meta = newSessionMeta(newId(), runtime, input.title);
+    if (runtime === "container") meta.template = new TemplateStore(this.profileDir).get(input.templateId);
     if (runtime === "host") meta.hostApproval = signHostSession(sessionScope(this.ctx().profileId, meta.id));
     if (input.prompt) meta.title = autoTitle(input.prompt);
     store.save(meta);
@@ -471,6 +491,10 @@ export class SessionService {
       sessionScope(ctx.profileId, meta.id),
     );
     meta.containerOverride = structuredClone(src.meta.containerOverride);
+    if (meta.runtime === "container") {
+      meta.template = src.meta.template ?? new TemplateStore(ctx.profileDir).get();
+      meta.rememberedApt = src.meta.rememberedApt;
+    }
     const dst = sessionPaths(ctx.profileDir, meta.id);
     assertContainedDir(join(ctx.profileDir, "sessions"), ctx.profileDir);
     mkdirSync(dst.dir, { mode: 0o700 });
@@ -529,6 +553,7 @@ export class SessionService {
     const text = firstUser?.message?.content;
     const title = typeof text === "string" ? text : Array.isArray(text) ? text.map((b) => (b.type === "text" ? b.text : "")).join(" ") : basename(path);
     const meta = newSessionMeta(newId(), "container", autoTitle(title));
+    meta.template = new TemplateStore(this.profileDir).get();
     const p = sessionPaths(this.profileDir, meta.id);
     ensureSessionDirs(p);
     copyFileSync(path, join(p.pi, basename(path)));
@@ -752,6 +777,53 @@ export class SessionService {
         hostApproval: hostOk ? signHostSession(sessionScope(newId_, m.id)) : undefined,
       });
     }
+  }
+
+  private worker(id: string) {
+    const c = this.controller(id);
+    if (c.meta.runtime !== "container") throw new Error("Software management requires a container session.");
+    return c;
+  }
+
+  async buildTemplate(t: ContainerTemplate) {
+    await this.d.sandbox.ensureImage();
+    await this.d.templates.ensure(t, await this.d.podman.networkBackend(this.d.settings().networkBackend), true);
+  }
+
+  async selectTemplate(id: string, templateId: string, version: number) {
+    const c = this.worker(id);
+    const t = new TemplateStore(this.profileDir).get(templateId);
+    if (t.version !== version) throw new Error("This template has changed. Reopen the Container tab.");
+    // Keep the existing worker and its recipe if a build is missing or fails.
+    await this.buildTemplate(t);
+    if (this.controllers.get(id) !== c || this.switching || this.deleting.has(id)) throw new Error("The session is no longer active.");
+    await c.selectTemplate(t);
+  }
+
+  async softwareInfo(id: string): Promise<SoftwareInfo> {
+    const c = this.worker(id);
+    const w = c.toolWorker();
+    if (!w) return { running: false, apt: [], pip: [], npm: [], missing: [] };
+    return this.d.software.list(w, c.meta.rememberedApt ?? []);
+  }
+
+  async rememberApt(id: string, packages: string[]) {
+    const c = this.worker(id);
+    const next = packageList("apt", packages);
+    const previous = c.meta.rememberedApt ?? [];
+    const newlySelected = next.filter((n) => !previous.includes(n));
+    if (newlySelected.length) {
+      const current = await this.softwareInfo(id);
+      if (newlySelected.some((n) => !current.apt.includes(n))) throw new Error("The installed packages changed. Refresh the list.");
+    }
+    if (this.controllers.get(id) !== c || this.switching || this.deleting.has(id)) throw new Error("The session is no longer active.");
+    c.rememberApt(next);
+  }
+  async clearToolCache(id: string) {
+    const c = this.worker(id);
+    const w = c.toolWorker();
+    if (!w || c.status === "running" || c.status === "waiting") throw new Error("Wait for the session to be idle.");
+    await this.d.software.clearCache(w);
   }
 
   async setContainerOverride(sessionId: string, override: Partial<ContainerConfig>): Promise<ContainerConfig> {

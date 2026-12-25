@@ -107,18 +107,48 @@ export class ContainerRuntime {
     return id;
   }
 
+  /** Podman can update positive resource limits even on a stopped worker.
+   * Removing a limit needs a new worker on Podman versions that ignore zero. */
+  private async resourceChanges(id: string, limits: NonNullable<LaunchPlan["limits"]>): Promise<string[] | null> {
+    const fmt = "{{.HostConfig.CpuPeriod}} {{.HostConfig.CpuQuota}} {{.HostConfig.Memory}} {{.HostConfig.PidsLimit}}";
+    const r = await this.podman.exec(["inspect", "--type", "container", "--format", fmt, id]);
+    const values = r.stdout.trim().split(/\s+/).map(Number);
+    if (r.code !== 0 || values.length !== 4 || values.some((v) => !Number.isFinite(v))) throw new Error("Cannot verify current resource limits.");
+    const [period, quota, memory, pids] = values as [number, number, number, number];
+    const args: string[] = [];
+    if ((limits.cpus === null && quota > 0) || (limits.memoryMb === null && memory > 0)) return null;
+    if (limits.cpus && (period <= 0 || Math.abs(quota / period - limits.cpus) > 0.00001)) args.push("--cpus", String(limits.cpus));
+    if (limits.memoryMb && memory !== Math.round(limits.memoryMb) * 1048576) args.push("--memory", Math.round(limits.memoryMb) + "m");
+    if ((limits.pidsLimit ?? -1) !== (pids > 0 ? pids : -1)) args.push("--pids-limit", String(limits.pidsLimit ?? -1));
+    return args;
+  }
+
   /** A restricted session never starts on a fallback network, even when setup fails. */
   async ensure(plan: LaunchPlan, onLog?: (s: string) => void): Promise<void> {
     const { containerName: name, network, configHash } = plan;
     let session = await this.owned(name, { forLaunch: true });
     if (session?.networkFor) throw new Error("A network helper cannot be used as a session.");
-    if (session && session.hash !== configHash) {
-      log.info(`recreating ${name} (config changed)`);
+    const changes = session && session.hash === configHash && plan.limits ? await this.resourceChanges(session.id, plan.limits) : [];
+    if (session && changes?.length) {
+      const updated = await this.podman.exec(["update", ...changes, session.id]);
+      if (updated.code !== 0) throw new Error("Could not apply resource limits. The existing container was kept. " + updated.stderr.trim().slice(-300));
+    }
+    if (session && (session.hash !== configHash || changes === null)) {
+      log.info(`recreating ${name} (${changes === null ? "limit removed" : "config changed"})`);
       await this.remove(name, session.id);
       session = null;
     }
+    // A stopped container's inspect data reflects old limits until it starts again.
+    const verifyLimits = async (id: string) => {
+      if (changes?.length && plan.limits && (await this.resourceChanges(id, plan.limits))?.length !== 0) {
+        await this.stop(name, id);
+        throw new Error("Podman did not apply the requested resource limits. The container was stopped.");
+      }
+    };
     if (!network) {
-      await this.ready(await this.start(session, plan.runArgs, onLog));
+      const id = await this.start(session, plan.runArgs, onLog);
+      await verifyLimits(id);
+      await this.ready(id);
       return;
     }
 
@@ -142,6 +172,7 @@ export class ContainerRuntime {
         args.splice(args.length - 1, 0, ...(await this.podman.networkFiles(id, network.dnsDisabled)));
       }
       const workerId = await this.start(session, args, onLog);
+      await verifyLimits(workerId);
       const worker = await this.owned(name, { expectedId: workerId });
       if (worker?.state !== "running" || worker.networkMode !== `container:${id}` || !(await this.podman.waitReady(id, 1000))) {
         throw new Error("Could not verify the session's protected network.");

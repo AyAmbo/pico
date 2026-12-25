@@ -21,12 +21,13 @@
 - **Move a profile between computers.** Each profile keeps its own provider settings, credentials, extensions, sessions and workspaces. Close pico before moving the folder. Approve local access again on the destination computer.
 - **Switch between chat and terminal.** Use **Ctrl+J** even while pi is writing or running a tool. Each view keeps its own draft. Both views share the same running conversation, queue and approvals.
 - **Control agent access.** Set defaults per profile and override them in a session. Choose which tools can run, grant folders read-only or read-write, and restrict network access with LAN rules or WireGuard.
+- **Reuse a software setup.** Start with a built-in container template or build your own. Keep installed tools private to each session.
 - **Keep track of work.** Pin, search and archive sessions. Inspect running containers and compare token usage, response speed and estimated costs.
 - **Manage pi and extensions.** Install a local extension, update pi, or switch back to another installed version.
 
 ## Screenshots
 
-These views use a mock model and disposable profiles. Local paths and storage identifiers in the mount table use demo labels.
+These views use a mock model, sample metrics and disposable profiles. Local paths and storage identifiers use demo labels.
 
 <table>
 <tr>
@@ -42,12 +43,16 @@ These views use a mock model and disposable profiles. Local paths and storage id
 <td><img src="docs/screenshots/access.png" alt="Folder access"><br><sub><b>Folder access.</b> Grant read-only or read-write access and revoke it while a session is open.</sub></td>
 </tr>
 <tr>
-<td><img src="docs/screenshots/container.png" alt="Container settings"><br><sub><b>Containers.</b> View usage, mounts and forwarded ports in a LAN-only session.</sub></td>
+<td><img src="docs/screenshots/container.png" alt="Container settings"><br><sub><b>Containers.</b> Check resources, switch templates and manage forwarded ports in a LAN-only session.</sub></td>
 <td><img src="docs/screenshots/files.png" alt="Workspace files"><br><sub><b>Workspace.</b> Browse, preview, add and remove files in the session's virtual file system and granted folders.</sub></td>
 </tr>
 <tr>
 <td><img src="docs/screenshots/metrics.png" alt="Metrics"><br><sub><b>Metrics.</b> Daily token and cost breakdowns, cache hit rates, latency and speed, plus model and session usage.</sub></td>
 <td><img src="docs/screenshots/chat-tools.png" alt="Tool calls"><br><sub><b>Tool calls & per-answer metrics.</b> Expand tool calls and compare token counts, time to first token and output speed.</sub></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/models.png" alt="Full model comparison"><br><sub><b>Models.</b> Compare all nine columns across the full width of the session.</sub></td>
+<td><img src="docs/screenshots/models-narrow.png" alt="Compact model metrics"><br><sub><b>Compact view.</b> Narrow panels show labeled values for each model.</sub></td>
 </tr>
 <tr>
 <td><img src="docs/screenshots/extensions.png" alt="Extensions"><br><sub><b>Extensions.</b> Install pi packages from npm, Git or a folder and manage them per profile.</sub></td>
@@ -72,9 +77,9 @@ These views use a mock model and disposable profiles. Local paths and storage id
 Place the Linux AppImage and its checksum in a writable folder. You can also [build both from source](#building-from-source).
 
 ```bash
-sha256sum -c pico-0.1.13-x86_64.AppImage.sha256
-chmod +x pico-0.1.13-x86_64.AppImage
-./pico-0.1.13-x86_64.AppImage
+sha256sum -c pico-0.1.14-x86_64.AppImage.sha256
+chmod +x pico-0.1.14-x86_64.AppImage
+./pico-0.1.14-x86_64.AppImage
 ```
 
 On first start pico creates `pico-data/` next to the AppImage, installs its bundled pi into
@@ -95,8 +100,7 @@ Running sessions keep their version until you restart them. If installation fail
 - To keep a background job running, set **Container → Idle stop (min)** to `0`. The default is 30 minutes. A background shell process can outlive a pi turn and still be stopped by the idle timer. Keep pico open and the profile active.
 - Use `/model provider/model-id` to choose a specific provider. If several models match, pico opens the picker. Confirm the provider before sending.
 - Export JSONL for the original transcript or HTML for reading. Exports replace the destination only after a complete copy. Forking and trimming require a valid transcript up to 512 MiB. A fork copies workspace files and attachments, so allow space for both.
-- Read speed estimates input tokens divided by time to first token. Network and queue delays affect that estimate. Output speed counts generated tokens per second.
-
+- **Metrics → Models** compares answers, speed, token use, cache hits, cost and estimated time to first token (TTFT). Narrow panels group the same measurements below each model. Network and queue delays affect read speed estimates.
 - Click an image in a message or tool result to enlarge it. Use the wheel or zoom controls to scale it, and drag to inspect another area.
 - Chat uploads are saved at their original resolution. Pi gets a file path alongside the inline attachment, so tools can inspect or crop the original.
 - The context meter follows completed messages and tool results during a run. Edits to `models.json` prompt active sessions to restart pi so the new model limits take effect.
@@ -109,7 +113,7 @@ pico automatically reopens a crashed window and reconnects to the active session
 If the window stays black, press **Ctrl+Shift+R** in pico. If the shortcut doesn't respond, run the same AppImage again from its folder while pico is still running.
 
 ```bash
-./pico-0.1.13-x86_64.AppImage --recover-window
+./pico-0.1.14-x86_64.AppImage --recover-window
 ```
 
 Both actions replace the window while agents and containers continue running. Pico restores saved chat history and keeps a copy of draft text in memory. You may need to reattach unsent images or reenter unsaved settings. Closing pico normally ends the app and can interrupt running work.
@@ -136,6 +140,34 @@ Set profile defaults in **Settings → Containers**. DNS stays on the VPN, inclu
 
 WireGuard needs Linux kernel support. Use a distinct client configuration for each simultaneous session. Imported files contain private keys and travel with the profile.
 
+### Choose a container template
+
+New container sessions use **Standard** by default. It includes Python 3, pip, a virtual environment, Pillow, ImageMagick (`identify` and `convert`), `file`, Poppler PDF tools and Tesseract OCR. For example, an agent can inspect a screenshot with `identify input.png` and crop it with `convert input.png -crop 640x480+40+80 +repage detail.png`.
+
+- Open **Settings → Container templates** to change the profile default. **Minimal** has the original base tools. **Developer** adds compilers and build tools to Standard, **Multimedia** adds FFmpeg and **Data science** adds NumPy, pandas, SciPy and Matplotlib.
+- Use the arrow beside **New session → New from template…** for a one-off choice. Sessions keep their saved recipe when you edit or delete a template. Choose a newer version in the session’s **Container** tab when ready.
+- To make your own, duplicate a template, add Debian, Python or npm packages and choose **Build**. Examples include `tree`, `requests==2.32.5` and `prettier`. Python template packages require wheels and npm install scripts are disabled. Export or import the recipe as JSON.
+
+Podman caches each distinct build on the current computer. Built-ins build on first use. A build can download packages **outside session VPN and LAN rules**. It receives no session files or credentials. Only build packages you trust. After moving a profile, use **Container → Saved recipe → Build saved version** for a missing custom image. A saved recipe pins your package choices. Unversioned packages can change when built again.
+
+<p align="center">
+  <img src="docs/screenshots/templates.png" width="900" alt="Profile container templates and their build status"><br>
+  <sub>Choose a default or duplicate a built-in template and add your own packages.</sub>
+</p>
+
+### Keep tools across container changes
+
+**Existing sessions keep their original container setup until you opt in.** To migrate one, first open **Container → Installed software** and check any extra APT packages you want to restore. Copy other important files to `/workspace` and finish background jobs before you apply a template. A replacement discards the old container’s writable system layer.
+
+A template session keeps its home in `/pico/tools`. Use `python3 -m pip install …` in Standard’s active virtual environment, `npm install -g …` for command-line packages, and `~/.local/bin` for standalone executables. These files stay with the session even if Podman replaces the container. A fork starts with its own tools directory. Keep project dependencies in the workspace.
+
+**Installed software** shows detected additions and disk usage. **Clear cache** removes the session’s download and application cache. **Save to template** opens a list of package names for review. It does not copy files, secrets or package sources. Review private names before building against a public registry.
+
+<p align="center">
+  <img src="docs/screenshots/software.png" width="900" alt="Installed software and the session template selector"><br>
+  <sub>Review a new version, choose packages to restore and clear the session cache.</sub>
+</p>
+
 ### Install software inside a session
 
 With shell access and root inside the container (the usual rootless Podman setup), the agent can run
@@ -145,8 +177,9 @@ With shell access and root inside the container (the usual rootless Podman setup
 - **LAN only** can use a mirror on your LAN or local packages such as `apt-get install ./tool.deb` with their dependencies available.
 - **LAN + allowlist** can reach the bundled Debian repositories if you add `deb.debian.org` under **Allowed hosts**. This allows HTTP and HTTPS to the resolved addresses for the entire session. Pico adds no automatic exceptions for APT.
 
-Packages survive stopping and starting the same container. Deleting it or changing settings that recreate
-it resets installed packages. Keep project files in `/workspace`.
+Pico checks the remembered APT list after replacement and installs missing packages using the session’s own permissions and network. If the repository is unavailable, the session can still start. Fix the source or connection and choose **Retry restore**. Packages from local `.deb` files need a reachable package source for automatic restore.
+
+An ordinary stop, model context edit or managed pi version switch preserves a template container. New mounts, network changes, removing resource limits and a different base image can require replacement. APT packages you leave unchecked may be lost.
 
 ### Manage containers across profiles
 
@@ -207,11 +240,13 @@ pico-data/
 │   ├── agent/                pi's agent dir: settings.json, auth.json, models.json, packages, skills…
 │   ├── policy.json           default permissions & folder grants
 │   ├── container.json        default container settings
+│   ├── templates.json        custom recipes and profile default
 │   ├── wireguard/            imported WireGuard configurations (private keys)
 │   └── sessions/<id>/
 │       ├── session.json      title, archive/pin state, per-session overrides
 │       ├── pi/*.jsonl        pi transcripts
 │       ├── attachments/      original uploaded images
+│       ├── tools/            persistent user tools and caches for template sessions
 │       └── workspace/        the session's virtual file system (/workspace)
 ├── electron/                 Chromium profile (cache, local storage)
 └── logs/
@@ -276,7 +311,7 @@ npm run test:integration
 npm run e2e -- --list
 ```
 
-After building and seeding, run the Electron tests against the included mock provider. Choose an IPv4 address on a trusted network that your containers can reach. The mock server has no authentication. These commands start it for the duration of a subshell.
+Podman tests build the base and Standard images if missing. Allow time and network access for the first build. After building and seeding, run the Electron tests against the included mock provider. Choose an IPv4 address on a trusted network that your containers can reach. The mock server has no authentication. These commands start it for the duration of a subshell.
 
 ```bash
 (

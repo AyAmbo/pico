@@ -231,6 +231,11 @@ export interface SessionMeta {
   unread: boolean;
   policyOverride: PolicyOverride;
   containerOverride: Partial<ContainerConfig>;
+  /** Absent on pre-template sessions. Pinned recipes survive library changes. */
+  template?: import("./templates").ContainerTemplate;
+  templateInvalid?: boolean;
+  rememberedApt?: string[];
+  legacyModels?: { stamp: string; endpoints: string };
   portForwards: PortForward[];
   /** Last known leaf entry (branch position) of the active transcript */
   leafId?: string | null;
@@ -255,6 +260,7 @@ export interface SessionSummary extends SessionMeta {
 }
 
 export interface CreateSessionInput {
+  templateId?: string;
   title?: string;
   runtime?: RuntimeKind;
   /** Initial prompt sent right after start */

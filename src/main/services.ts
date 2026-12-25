@@ -14,6 +14,8 @@ import { ImageService } from "./container/image";
 import { detectLanSubnets } from "./container/network";
 import { Podman } from "./container/podman";
 import { ContainerOverview, managementTargets } from "./container/overview";
+import { TemplateImages } from "./container/templates";
+import { SoftwareService } from "./container/software";
 import { ContainerRuntime } from "./container/runtime";
 import { FileService } from "./files/file-service";
 import { PackageService } from "./pi/packages";
@@ -39,6 +41,7 @@ export class Services {
   readonly podman = new Podman();
   readonly images: ImageService;
   readonly containers: ContainerRuntime;
+  readonly templates: TemplateImages;
   private readonly containerOverview = new ContainerOverview(this.podman);
   readonly runtime: PiRuntime;
   readonly updater: PiUpdater;
@@ -68,6 +71,7 @@ export class Services {
     this.settings = new SettingsStore(dirs.settingsFile);
     this.ownerTag = createHash("sha256").update(root.dir).digest("hex").slice(0, 12);
     this.images = new ImageService(this.podman, join(resourcesDir, "container"));
+    this.templates = new TemplateImages(this.podman, this.images, dirs.tmp, (p) => this.send("task:progress", p));
     this.containers = new ContainerRuntime(this.podman, this.ownerTag);
     this.runtime = new PiRuntime({
       runtimeDir: dirs.runtime,
@@ -101,6 +105,8 @@ export class Services {
       sandbox: this.sandbox,
       ownerTag: this.ownerTag,
       containers: this.containers,
+      templates: this.templates,
+      software: new SoftwareService(this.podman, this.ownerTag),
       images: this.images,
       runtime: this.runtime,
       resources: this.resources,

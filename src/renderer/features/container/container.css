@@ -162,3 +162,28 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.mounts-table th {
+  white-space: normal;
+}
+.mounts-table td {
+  overflow-wrap: anywhere;
+}
+.mounts-table th:first-child {
+  width: 30%;
+}
+.mounts-table th:last-child {
+  width: 5em;
+}
+.container-name {
+  overflow-wrap: anywhere;
+}
+.container-mounts {
+  margin-top: 12px;
+}
+.container-mounts summary {
+  font-size: 13px;
+  cursor: pointer;
+  width: fit-content;
+  color: var(--accent-text);
+}

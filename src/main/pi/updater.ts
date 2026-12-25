@@ -51,11 +51,14 @@ export class PiUpdater {
   /** Recover scratch space after a power loss. Podman also enforces a lifetime independently of the app. */
   async cleanInterrupted(): Promise<void> {
     if (this.busy) return;
-    for (const name of await readdir(this.runtime.versionsDir)) {
-      if (!/^\.pico-update-[A-Za-z0-9]{6}$/.test(name)) continue;
-      const work = join(this.runtime.versionsDir, name);
-      await this.stopWorker(work);
-      await rm(work, { recursive: true, force: true });
+    // Older releases staged inside pi/. Recover both locations on upgrade.
+    for (const root of [dirname(this.runtime.versionsDir), this.runtime.versionsDir]) {
+      for (const name of await readdir(root)) {
+        if (!/^\.pico-update-[A-Za-z0-9]{6}$/.test(name)) continue;
+        const work = join(root, name);
+        await this.stopWorker(work);
+        await rm(work, { recursive: true, force: true });
+      }
     }
   }
 
@@ -68,7 +71,8 @@ export class PiUpdater {
     }
 
     const previous = this.runtime.activeVersion();
-    const work = mkdtempSync(join(this.runtime.versionsDir, STAGING));
+    // Never expose an in-progress install to a session's runtime mount.
+    const work = mkdtempSync(join(dirname(this.runtime.versionsDir), STAGING));
     this.work = work;
     try {
       const info = await this.podman.info(true);

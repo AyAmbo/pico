@@ -63,10 +63,13 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .viz-legend i,
 .viz-tip i {
   display: inline-block;
+  flex: none;
   width: 10px;
   height: 10px;
   border-radius: 3px;
@@ -88,7 +91,9 @@
   box-shadow: var(--shadow);
   font-size: 12px;
   line-height: 1.45;
-  white-space: nowrap;
+  max-width: min(230px, 100%);
+  white-space: normal;
+  overflow-wrap: anywhere;
   color: var(--text);
 }
 :root {
@@ -99,6 +104,7 @@
 }
 .usage-overview {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
 .usage-header {
@@ -114,6 +120,89 @@
   background: var(--bg);
 }
 
-.usage-overview .viz svg {
-  max-height: 260px;
+.usage-header select {
+  max-width: 100%;
+}
+.metrics-charts,
+.metrics-details {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+}
+.model-comparison,
+.metrics-details .card {
+  container-type: inline-size;
+}
+.model-comparison td,
+.metrics-details td {
+  overflow-wrap: anywhere;
+}
+.model-comparison .table :is(th, td),
+.metrics-details .table :is(th, td) {
+  padding: 10px clamp(7px, 1cqi, 12px);
+}
+.model-comparison .table td:first-child {
+  width: 25%;
+}
+.model-comparison .table td.num,
+.metrics-details td.num {
+  text-wrap: balance;
+}
+.metrics-details .table td:first-child {
+  width: 40%;
+}
+.metrics-details .table th {
+  white-space: normal;
+}
+@container (max-width: 765px) {
+  /* Keep the same table and accessible headers. On narrow cards, group all
+     eight values under each model, with the column label beside each value. */
+  .model-comparison .table-wrap {
+    position: relative;
+  }
+  .model-comparison .table,
+  .model-comparison tbody {
+    display: block;
+  }
+  .model-comparison thead {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .model-comparison tbody tr {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    padding: 14px;
+  }
+  .model-comparison tr + tr {
+    border-top: 1px solid var(--border);
+  }
+  .model-comparison .table tbody td {
+    padding: 0;
+    border: 0;
+    text-align: left;
+  }
+  .model-comparison .table td:first-child {
+    grid-column: 1 / -1;
+    width: auto;
+    font-weight: 600;
+  }
+  .model-comparison td.num::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 11px;
+    color: var(--muted);
+    font-weight: 600;
+    margin-bottom: 2px;
+  }
+}
+@container (max-width: 390px) {
+  .model-comparison tbody tr {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .metrics-details .table td:first-child {
+    width: auto;
+  }
 }

@@ -16,6 +16,12 @@ Include the pico and pi versions, Linux distribution, Podman version, session ty
 - Direct LAN access and host-port exceptions allow connections outside the VPN. Configure only the endpoints the session needs. Local preview ports listen on loopback.
 - If pico cannot confirm that a worker stopped, treat its previous grants as active. Retry **Stop** and verify the worker’s status in Podman before relying on the change.
 
+## Container templates and installed software
+
+Review the package names in a template before building it. Pico generates a Containerfile from validated package lists in a fresh build directory. Builds can use public package registries outside session network rules. They receive no profile credentials, session files or folder grants. Importing JSON alone starts no build. Package names can expose private project information to a registry, and installed packages can run code.
+
+Each template session has a persistent home under `/pico/tools`. Its files can include credentials, configuration, executable programs and shell startup files. Treat the folder as sensitive when moving or sharing profiles. Recreating the container keeps these files. APT restore uses the running worker’s own user and network permissions, including its LAN or VPN rules.
+
 ## Pi updates
 
 Installing a new pi version always requires Podman, even in host mode. Pico checks version metadata on the desktop. The installer uses its own network connection, outside any session VPN or LAN restrictions. Pico passes the bundled npm folder read-only and a fresh writable staging folder. It does not share session files, profile credentials, proxy environment variables or host npm configuration.

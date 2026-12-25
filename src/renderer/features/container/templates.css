@@ -1,0 +1,97 @@
+.template-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  gap: 12px;
+}
+.template-card,
+.template-editor,
+.session-software,
+.installed-body,
+.template-default {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.template-card h3,
+.session-software h3,
+.template-card p.sub,
+.session-software p.sub,
+.template-default p.sub,
+.session-software p.hint {
+  margin: 0;
+}
+.template-actions {
+  margin-top: auto;
+  gap: 6px;
+}
+.template-package-list {
+  font-size: 13px;
+  color: var(--text-2);
+}
+.template-package-list summary {
+  cursor: pointer;
+  color: var(--accent-text);
+  width: fit-content;
+}
+.template-editor .textarea {
+  min-height: 60px;
+  resize: vertical;
+  font-size: 13px;
+}
+.template-editor .input,
+.template-editor .select,
+.template-editor .textarea {
+  width: 100%;
+}
+.template-default .select,
+.session-software .select {
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+.template-note,
+.installed-body {
+  font-size: 13px;
+  line-height: 1.55;
+}
+.installed-software {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.installed-toggle {
+  background: none;
+  color: var(--text);
+  font-weight: 600;
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  border: 0;
+  padding: 4px 0;
+}
+.installed-toggle:hover {
+  color: var(--accent-text);
+}
+.installed-body {
+  margin-top: 12px;
+}
+.package-checks {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.package-checks label {
+  background: var(--bg-elev-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  cursor: pointer;
+  min-width: 0;
+}
+.package-checks input {
+  accent-color: var(--accent);
+}

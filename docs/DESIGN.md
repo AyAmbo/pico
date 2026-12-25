@@ -14,6 +14,7 @@ pico is an Electron desktop app. The main process owns profiles, files, Podman a
 | [Session host](../resources/bridge/session.mjs) and [UI adapter](../resources/bridge/session-ui.mjs) | One pi SDK session with structured commands, interactive terminal input and shared dialogs |
 | [Transcript reader](../src/main/sessions/transcript.ts) | Incremental JSONL reads, message validation, metadata and lazy images |
 | [Launch plan](../src/main/sessions/launch.ts) and [container runtime](../src/main/container/runtime.ts) | Mounts, environment, networking and ownership checks |
+| [Templates](../src/main/container/templates.ts) and [installed software](../src/main/container/software.ts) | Validated package lists, cached image builds, session tools and in-container APT restoration |
 | [Permission rules](../src/shared/policy.ts) and [bridge](../src/bridge/pico-bridge.ts) | Tool decisions, interactive approvals, inventory, metrics and branch state |
 | [Renderer](../src/renderer/App.tsx) | Session list, chat, terminal, settings and dashboards |
 
@@ -30,6 +31,14 @@ pico is an Electron desktop app. The main process owns profiles, files, Podman a
 Switching views leaves the process, transcript, queued input and extension instances in place. The SDK host binds the extension UI once. Both views use the same pending requests, and a response or cancellation settles each request exactly once. Custom terminal components stay in pi. A genuine session change such as `/new` or `/resume` replaces the SDK session and its event subscriptions.
 
 The session host and SDK run together inside the existing container or an explicitly approved host session. Neither view opens a network listener. The host checks pi’s resource restrictions before loading extensions. After a pi upgrade, verify the interactive rendering and extension binding interfaces with the shared-session test.
+
+## Container reuse
+
+The profile library stores named revisions. Each session saves a complete copy of its selected recipe. A hash of the generated Containerfile, including the base image tag, lets equivalent recipes share one local build. Network helpers and the updater always use the minimal base. A missing custom build requires an explicit user action.
+
+Template workers mount the managed pi versions read-only and choose the version when launching the session host. The updater stages downloads outside this mount. The worker identity includes mounts, image and effective network settings. Changing model context alone keeps the existing worker. Positive resource limits can be applied with Podman update and checked after startup. Older sessions keep their original mounts and creation labels until they opt in.
+
+The session tools directory is private to the session. After the worker’s network is ready, pico initializes its Python environment and checks selected APT packages as the session user. Inspection compares manual APT selections to the clean image and scans Python and npm metadata inside the worker. A failed restore reports missing packages and supports retry. The main process never runs the session’s installed programs on the desktop.
 
 ## Data and trust
 

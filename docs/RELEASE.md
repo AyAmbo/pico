@@ -32,13 +32,15 @@ xvfb-run -a npm run e2e
 xvfb-run -a node tools/e2e/tour.mjs "$scratch" "$scratch/tour"
 xvfb-run -a node tools/e2e/appimage-smoke.mjs "$image" "$scratch/package"
 xvfb-run -a node tools/e2e/shared-session.mjs "$image"
+xvfb-run -a node tools/e2e/container-templates.mjs "$image"
+xvfb-run -a node tools/e2e/metrics-layout.mjs "$image"
 xvfb-run -a node tools/e2e/window-recovery.mjs "$image"
 (cd dist && sha256sum -c *.AppImage.sha256)
 ```
 
 The packaged test copies the AppImage into a separate temporary installation. Set `PICO_TEST_PI_UPDATE` to another published pi version to install it with Podman, switch back to the bundled version, reselect the download and start a session. Include a rootless run on a FUSE-mounted AppImage to verify that Podman can read bundled npm. The window test deliberately crashes and freezes its own renderer.
 
-Inspect chat, terminal, grants, profiles, containers and settings in the captured images. Check small windows, zoom, light and dark themes. Only copy reviewed screenshots into `docs/screenshots`. The dashboard may contain resource measurements from the test machine.
+Check that a pre-template session keeps its container on upgrade. Verify a template session keeps user tools across a mount change and offers a retry for an unavailable APT mirror. Check all nine model columns in both Metrics views at normal and enlarged interface sizes. Inspect chat, terminal, grants, profiles, containers and settings in the captured images. Check small windows, zoom, light and dark themes. Only copy reviewed screenshots into `docs/screenshots`. The dashboard may contain resource measurements from the test machine.
 
 ## Candidate
 

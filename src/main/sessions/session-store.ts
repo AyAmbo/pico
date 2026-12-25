@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { RuntimeKind, SessionMeta } from "@shared/types";
+import { parseTemplate, packageList } from "@shared/templates";
 import { sanitizePortForwards } from "@shared/ports";
 import { sanitizeOverride } from "@shared/policy";
 import { readJsonRaw, writeJson } from "../core/json-store";
@@ -33,6 +34,20 @@ function sanitize(raw: unknown, id: string): SessionMeta | null {
   const date = (v: unknown) => (typeof v === "string" && !Number.isNaN(Date.parse(v)) ? v : undefined);
   const obj = <T>(v: unknown): T => (v && typeof v === "object" && !Array.isArray(v) ? (v as T) : ({} as T));
   const base = newSessionMeta(id, m.runtime === "host" ? "host" : "container");
+  let template, rememberedApt;
+  let templateInvalid = m.templateInvalid === true || undefined;
+  try {
+    if (m.template !== undefined) template = parseTemplate(m.template);
+  } catch {
+    // Never silently replace a managed worker with a legacy one.
+    templateInvalid = true;
+  }
+  try {
+    if (m.rememberedApt !== undefined) rememberedApt = packageList("apt", m.rememberedApt);
+  } catch {
+    rememberedApt = undefined;
+  }
+  const legacy = m.legacyModels as SessionMeta["legacyModels"];
   const created = date(m.createdAt) ?? new Date(0).toISOString();
   return {
     ...base,
@@ -46,6 +61,10 @@ function sanitize(raw: unknown, id: string): SessionMeta | null {
     parentId: str(m.parentId, 200),
     activeTranscript: str(m.activeTranscript, 300),
     policyOverride: sanitizeOverride(m.policyOverride),
+    template,
+    templateInvalid,
+    rememberedApt,
+    legacyModels: typeof legacy?.stamp === "string" && typeof legacy.endpoints === "string" ? { stamp: legacy.stamp, endpoints: legacy.endpoints } : undefined,
     containerOverride: obj<SessionMeta["containerOverride"]>(m.containerOverride),
     portForwards: sanitizePortForwards(m.portForwards),
     leafId: m.leafId === null ? null : str(m.leafId, 200),

@@ -146,8 +146,9 @@ export class PiRuntime {
     return v ? this.packageDirFor(v) : null;
   }
 
-  /** Root to mount in containers + relative path of the package inside it. */
-  mountSpec(): { hostRoot: string; packageRel: string; version: string } | null {
+  /** Template sessions mount the installed versions read-only and select pi
+   * at exec time. Keep the original single-version mount for older sessions. */
+  mountSpec(stableRoot = false): { hostRoot: string; packageRel: string; version: string } | null {
     const custom = this.o.customPiPath();
     if (custom && existsSync(join(custom, "package.json"))) {
       return { hostRoot: custom, packageRel: ".", version: this.packageVersion(custom) ?? "custom" };
@@ -155,7 +156,8 @@ export class PiRuntime {
     const v = this.activeVersion();
     if (!v) return null;
     this.mounted.add(v);
-    return { hostRoot: this.versionRoot(v), packageRel: join("node_modules", ...PI_PACKAGE.split("/")), version: v };
+    const pkg = join("node_modules", PI_PACKAGE);
+    return stableRoot ? { hostRoot: this.versionsDir, packageRel: join(v, pkg), version: v } : { hostRoot: this.versionRoot(v), packageRel: pkg, version: v };
   }
 
   packageVersion(dir: string): string | null {

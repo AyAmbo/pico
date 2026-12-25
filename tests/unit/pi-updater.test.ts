@@ -60,6 +60,7 @@ it("stages only the exact requested package and checks it offline before switchi
   await updater.install("2.0.0", quiet);
   expect(exec).toHaveBeenCalledTimes(2);
   const install = exec.mock.calls[0]![0];
+  expect(stage(install).startsWith(runtime.versionsDir + "/")).toBe(false);
   const verify = exec.mock.calls[1]![0];
   for (const command of [install, verify]) {
     expect(command).toEqual(
@@ -188,15 +189,28 @@ it("keeps live sessions and a previous selection older than the three newest ver
   expect(runtime.installedVersions()).toEqual(["2.0.0", "1.5.0", "1.4.0", "1.1.0", "1.0.0"]);
 });
 
+it("switches the managed pi command without replacing a template session's mount", async () => {
+  const { runtime, updater } = fixture();
+  const first = runtime.mountSpec(true)!;
+  expect(runtime.mountSpec()!.hostRoot).toBe(runtime.versionRoot("1.0.0"));
+  await updater.install("2.0.0", quiet);
+  const second = runtime.mountSpec(true)!;
+  expect(second.hostRoot).toBe(first.hostRoot);
+  expect(join(first.hostRoot, first.packageRel)).toBe(runtime.packageDirFor("1.0.0"));
+  expect(join(second.hostRoot, second.packageRel)).toBe(runtime.packageDirFor("2.0.0"));
+});
+
 it("cleans only interrupted update work folders on startup", async () => {
   const { runtime, updater, exec } = fixture();
   const stale = mkdtempSync(join(runtime.versionsDir, ".pico-update-"));
+  const newer = mkdtempSync(join(runtime.versionsDir, "..", ".pico-update-"));
   const other = join(runtime.versionsDir, ".pico-update-other");
   mkdirSync(other);
   await updater.cleanInterrupted();
-  expect(exec).toHaveBeenCalledTimes(1);
+  expect(exec).toHaveBeenCalledTimes(2);
   expect(exec.mock.calls[0]![0]).toContainEqual(expect.stringMatching(/^label=pico\.updater=/));
   expect(existsSync(stale)).toBe(false);
+  expect(existsSync(newer)).toBe(false);
   expect(existsSync(other)).toBe(true);
   expect(runtime.activeVersion()).toBe("1.0.0");
 });

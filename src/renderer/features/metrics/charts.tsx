@@ -1,6 +1,6 @@
 // Small SVG chart components (no chart library). Marks follow the dataviz method:
 // thin marks, rounded data-ends, hairline grid, legend for >=2 series, hover tooltips.
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import "./charts.css";
 
 /** Validated categorical slots (light / dark) — fixed order, never cycled. */
@@ -27,14 +27,26 @@ interface Tip {
   content: ReactNode;
 }
 
-function useTip() {
+// Use the card's actual width so SVG tick labels retain their font size
+// when the sidebar is dragged or the interface scale changes.
+function useChart() {
+  const wrap = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(640);
+  useLayoutEffect(() => {
+    const node = wrap.current!;
+    const measure = () => setWidth(Math.max(1, node.clientWidth));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
   const [tip, setTip] = useState<Tip | null>(null);
   const el = tip ? (
-    <div className="viz-tip" style={{ left: tip.x, top: tip.y }}>
+    <div className="viz-tip" style={{ left: Math.min(tip.x, Math.max(0, width - 230)), top: tip.y }}>
       {tip.content}
     </div>
   ) : null;
-  return { tip: el, setTip };
+  return { wrap, width, tip: el, setTip };
 }
 
 export function Legend({ items }: { items: { label: string; color: string }[] }) {
@@ -51,9 +63,8 @@ export function Legend({ items }: { items: { label: string; color: string }[] })
   );
 }
 
-const W = 640;
 const H = 220;
-const PAD = { l: 48, r: 14, t: 10, b: 26 };
+const PAD = { l: 59, r: 18, t: 10, b: 26 };
 
 /** Stacked columns per category (e.g. tokens per day). */
 export function StackedColumns({
@@ -67,8 +78,7 @@ export function StackedColumns({
   format?: (value: number) => string;
   label?: string;
 }) {
-  const wrap = useRef<HTMLDivElement>(null);
-  const { tip, setTip } = useTip();
+  const { wrap, width: W, tip, setTip } = useChart();
   const max = niceMax(
     data.reduce(
       (max, d) =>
@@ -85,7 +95,7 @@ export function StackedColumns({
   const bw = Math.min(24, band * 0.6);
   const y = (v: number) => PAD.t + ih - (v / max) * ih;
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * max);
-  const labelEvery = Math.ceil(data.length / 10);
+  const labelEvery = Math.ceil(data.length / Math.max(1, Math.floor(iw / 56)));
   return (
     <div className="viz" ref={wrap}>
       <Legend items={series} />
@@ -181,8 +191,7 @@ export function Scatter({
   fmtX: (n: number) => string;
   fmtY: (n: number) => string;
 }) {
-  const wrap = useRef<HTMLDivElement>(null);
-  const { tip, setTip } = useTip();
+  const { wrap, width: W, tip, setTip } = useChart();
   const all = series.flatMap((s) => s.points);
   const xMax = niceMax(Math.max(1, ...all.map((p) => p.x)));
   const yMax = niceMax(Math.max(1, ...all.map((p) => p.y)));
@@ -190,7 +199,7 @@ export function Scatter({
   const ih = H - PAD.t - PAD.b;
   const sx = (v: number) => PAD.l + (v / xMax) * iw;
   const sy = (v: number) => PAD.t + ih - (v / yMax) * ih;
-  const ticks = [0, 0.25, 0.5, 0.75, 1];
+  const ticks = iw < 255 ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1];
   return (
     <div className="viz" ref={wrap}>
       <Legend items={series.map((s) => ({ label: s.label, color: s.color }))} />
@@ -262,15 +271,14 @@ export function Scatter({
 
 /** Single-series line over sequence (e.g. tok/s per answer). */
 export function LineSeries({ points, fmtY, label }: { points: { y: number; label: string }[]; fmtY: (n: number) => string; label: string }) {
-  const wrap = useRef<HTMLDivElement>(null);
-  const { tip, setTip } = useTip();
+  const { wrap, width: W, tip, setTip } = useChart();
   const [hover, setHover] = useState<number | null>(null);
   const yMax = niceMax(Math.max(1, ...points.map((p) => p.y)));
   const iw = W - PAD.l - PAD.r;
   const ih = H - PAD.t - PAD.b;
   const sx = (i: number) => PAD.l + (points.length <= 1 ? iw / 2 : (i / (points.length - 1)) * iw);
   const sy = (v: number) => PAD.t + ih - (v / yMax) * ih;
-  const d = useMemo(() => points.map((p, i) => `${i ? "L" : "M"}${sx(i).toFixed(1)},${sy(p.y).toFixed(1)}`).join(" "), [points, yMax]); // eslint-disable-line react-hooks/exhaustive-deps
+  const d = useMemo(() => points.map((p, i) => `${i ? "L" : "M"}${sx(i).toFixed(1)},${sy(p.y).toFixed(1)}`).join(" "), [points, yMax, W]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="viz" ref={wrap}>
       <svg

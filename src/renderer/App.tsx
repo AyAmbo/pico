@@ -17,8 +17,8 @@ import { SettingsPage } from "./features/settings/SettingsPage";
 import { ProfilesPage } from "./features/profiles/ProfilesPage";
 import { Welcome } from "./features/welcome/Welcome";
 
-export async function newSession(runtime?: "container" | "host") {
-  const s = await call("sessions:create", { runtime }, "Could not create session");
+export async function newSession(runtime?: "container" | "host", templateId?: string) {
+  const s = await call("sessions:create", { runtime, templateId }, "Could not create session");
   if (s) {
     useUi.getState().navigate({ kind: "session", id: s.id });
     useUi.getState().focusComposer();

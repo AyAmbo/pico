@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import { isInside } from "../core/safe-fs";
 import type { ContainerConfig, Grant, Policy, RuntimeKind } from "@shared/types";
+import type { ContainerTemplate } from "@shared/templates";
 import { BUILTIN_TOOLS, DEFAULT_ACTIVE_TOOLS, OPTIONAL_BUILTIN_TOOLS, toolDecision } from "@shared/policy";
 import type { ResourceEntry, ProfileResources } from "../pi/resources";
 import type { WireGuardLaunch } from "../container/wireguard";
@@ -18,6 +19,11 @@ export interface LaunchInput {
   paths: SessionPaths;
   agentDirHost: string;
   modelsVersion?: string;
+  template?: ContainerTemplate;
+  /** Only old containers included a models.json timestamp in their creation label. */
+  legacyModels?: { stamp: string; endpoints: string };
+  helperImage?: string;
+  endpointNames?: string[];
   wireGuard?: WireGuardLaunch;
   /** Host sessions: pi's agent dir with a host-only credentials copy (see prepareHostAgentDir) */
   hostAgentDir?: string;
@@ -48,6 +54,8 @@ export interface LaunchPlan {
   /** Restricted sessions join this container's network only after its firewall is ready. */
   network?: { name: string; runArgs: string[]; wireGuard?: WireGuardLaunch; dnsDisabled: boolean };
   configHash: string;
+  limits?: Pick<ContainerConfig, "cpus" | "memoryMb" | "pidsLimit">;
+  legacyModels?: { stamp: string; endpoints: string };
   mounts: Mount[];
   map: PathMap;
   cwd: string;
@@ -105,7 +113,7 @@ function networkPlan(input: LaunchInput, session: string, labels: string[]): Lau
     if (lanDns) args.push("-e", "PICO_LAN_DNS=1");
     else args.push("--dns", "none");
   }
-  args.push(input.image);
+  args.push(input.helperImage ?? input.image);
   return { name, runArgs: args, wireGuard: vpn ? input.wireGuard : undefined, dnsDisabled: !vpn && !lanDns };
 }
 
@@ -139,6 +147,7 @@ export function buildLaunchPlan(input: LaunchInput, knownExtensionTools: string[
   const p = input.paths;
   const mounts: Mount[] = [];
   if (container) {
+    if (input.template) mounts.push({ host: p.tools, agent: AGENT.tools, mode: "rw" });
     mounts.push({ host: p.attachments, agent: AGENT.attachments, mode: "ro" });
     mounts.push({ host: p.workspace, agent: AGENT.workspace, mode: input.policy.workspaceMode });
     mounts.push({ host: p.pi, agent: AGENT.session, mode: "rw" });
@@ -217,9 +226,23 @@ export function buildLaunchPlan(input: LaunchInput, knownExtensionTools: string[
     ...(container && input.container.network !== "full" ? { HOME: "/tmp/pico-home" } : {}),
   };
 
+  if (container && input.template) {
+    Object.assign(env, {
+      HOME: AGENT.tools,
+      XDG_CACHE_HOME: AGENT.tools + "/.cache",
+      PIP_CACHE_DIR: AGENT.tools + "/.cache/pip",
+      NPM_CONFIG_PREFIX: AGENT.tools + "/.local",
+      NPM_CONFIG_CACHE: AGENT.tools + "/.cache/npm",
+      PATH: [AGENT.tools + "/python/bin", AGENT.tools + "/.local/bin", AGENT.tools + "/bin", "/opt/pico-npm/bin", "/opt/pico-python/bin", SAFE_PATH].join(":"),
+      PICO_TOOLS_DIR: AGENT.tools,
+      ...(input.template.base !== "minimal" || input.template.pip.length ? { VIRTUAL_ENV: AGENT.tools + "/python" } : {}),
+      PICO_TEMPLATE_PACKAGES: [...input.template.apt, ...input.template.pip, ...input.template.npm].join(", ").slice(0, 480),
+    });
+  }
   const name = containerName(input.ownerTag, input.profileId, input.sessionId);
   const runArgs: string[] = [];
   let network: LaunchPlan["network"];
+  const limits: string[] = [];
   if (container) {
     const labels = ["--label", `pico.session=${input.sessionId}`, "--label", `pico.profile=${input.profileId}`, "--label", `pico.root=${input.ownerTag}`];
     network = networkPlan(input, name, labels);
@@ -231,17 +254,30 @@ export function buildLaunchPlan(input: LaunchInput, knownExtensionTools: string[
       runArgs.push("--cap-drop", "NET_ADMIN,NET_RAW,SYS_ADMIN", "--security-opt", "no-new-privileges");
       runArgs.push("--no-hosts", "--tmpfs", "/tmp:rw,exec,nosuid,nodev,mode=1777", "--entrypoint", '["/usr/bin/tini","--","/bin/sleep","infinity"]');
     }
-    if (input.container.cpus) runArgs.push("--cpus", String(input.container.cpus));
-    if (input.container.memoryMb) runArgs.push("--memory", `${Math.round(input.container.memoryMb)}m`);
-    if (input.container.pidsLimit) runArgs.push("--pids-limit", String(input.container.pidsLimit));
+    if (input.container.cpus) limits.push("--cpus", String(input.container.cpus));
+    if (input.container.memoryMb) limits.push("--memory", `${Math.round(input.container.memoryMb)}m`);
+    if (input.container.pidsLimit || input.template) limits.push("--pids-limit", String(input.container.pidsLimit ?? -1));
+    if (!input.template) runArgs.push(...limits);
     runArgs.push("-e", `PICO_NET_MODE=${input.container.network}`);
     for (const m of mounts) runArgs.push("-v", `${m.host}:${m.agent}:${m.mode}`);
     runArgs.push(input.image);
   }
-  // Preserve the identity of existing full-internet containers and their installed packages.
-  const identity: unknown[] = [runArgs, input.modelsVersion, network?.wireGuard?.version];
+  // A context-window edit is not a network change. Preserve legacy labels across
+  // restarts while retaining all restrictions and the effective LAN host list.
+  const endpoints = JSON.stringify(
+    network && !network.wireGuard
+      ? [[...new Set(input.endpointNames ?? [])].sort(), input.container.network === "lan-allowlist" ? [...new Set(input.allowHosts)].sort() : []]
+      : [],
+  );
+  const legacyModels = input.template
+    ? undefined
+    : input.legacyModels?.endpoints === endpoints
+      ? input.legacyModels
+      : { stamp: input.legacyModels ? "network:" + endpoints : (input.modelsVersion ?? ""), endpoints };
+  const identity: unknown[] = [runArgs, legacyModels?.stamp ?? endpoints, network?.wireGuard?.version];
   if (network) identity.push(network.runArgs);
   const configHash = createHash("sha256").update(JSON.stringify(identity)).digest("hex").slice(0, 16);
+  if (input.template && container) runArgs.splice(runArgs.length - 1, 0, ...limits);
   const label = ["--label", `pico.hash=${configHash}`];
   if (container) runArgs.splice(runArgs.length - 1, 0, ...label);
   if (network) {
@@ -262,6 +298,8 @@ export function buildLaunchPlan(input: LaunchInput, knownExtensionTools: string[
     runArgs,
     network,
     configHash,
+    limits: input.template ? { cpus: input.container.cpus, memoryMb: input.container.memoryMb, pidsLimit: input.container.pidsLimit } : undefined,
+    legacyModels,
     mounts,
     map: finalMap,
     cwd: container ? AGENT.workspace : p.workspace,
@@ -290,7 +328,7 @@ export function driverCommand(
     const args = ["exec", "-i", "-w", AGENT.workspace, "-e", `PATH=${SAFE_PATH}`];
     if (input.execUser) args.push("--user", input.execUser, "-e", "HOME=/tmp/pico-home");
     const env: Record<string, string> = { ...plan.env, ...terminal };
-    if (input.execUser) env.HOME = "/tmp/pico-home";
+    if (input.execUser && !env.PICO_TOOLS_DIR) env.HOME = "/tmp/pico-home";
     const envArgs = Object.entries(env).map(([k, v]) => `${k}=${v}`);
     args.push(
       plan.containerName,

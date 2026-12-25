@@ -26,6 +26,7 @@ export const DEFAULT_CONTAINER: ContainerConfig = {
 
 export function sanitizeContainer(c: Partial<ContainerConfig>): ContainerConfig {
   const n = (v: unknown, lo: number, hi: number) => (typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi ? v : null);
+  const pids = n(c.pidsLimit, 16, 1_000_000);
   return {
     network: c.network === "lan" || c.network === "lan-allowlist" || c.network === "wireguard" ? c.network : "full",
     wireGuardProfileId: typeof c.wireGuardProfileId === "string" ? c.wireGuardProfileId.slice(0, 120) : null,
@@ -42,7 +43,7 @@ export function sanitizeContainer(c: Partial<ContainerConfig>): ContainerConfig 
     lanDns: c.lanDns === true,
     cpus: n(c.cpus, 0.1, 256),
     memoryMb: n(c.memoryMb, 64, 1024 * 1024),
-    pidsLimit: n(c.pidsLimit, 16, 1_000_000),
+    pidsLimit: pids === null ? null : Math.floor(pids),
     env:
       c.env && typeof c.env === "object"
         ? Object.fromEntries(Object.entries(c.env).filter(([k, v]) => isUserEnvName(k) && typeof v === "string" && !v.includes("\0")))
@@ -82,6 +83,7 @@ export class PolicyService {
       scopes: string[];
       container: boolean;
       workspaceHost: string;
+      persistentTools?: boolean;
       attachmentsHost?: string;
       agentDirHost: string;
       piAgentDir: string;
@@ -97,6 +99,7 @@ export class PolicyService {
       const p = opts.container ? `${AGENT.grants}/${g.name}` : g.hostPath;
       paths.push({ path: p, mode: g.mode });
     }
+    if (opts.container && opts.persistentTools) paths.push({ path: AGENT.tools, mode: "rw" });
     if (opts.container) paths.push({ path: "/tmp", mode: "rw" });
     for (const path of new Set(opts.resourceReads)) paths.push({ path, mode: "ro" });
     const agentDir = opts.container ? AGENT.agentDir : opts.agentDirHost;

@@ -128,9 +128,9 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
     if (!reattaching && s && !s.archived && s.hostApproved && s.status === "stopped" && tab === "chat" && state?.runtime.activeVersion) {
       void invoke("session:start", { sessionId }).catch(() => undefined);
     }
-    // only on first view of a session
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionId]);
+    // New-session navigation may arrive before the list update. Start on its
+    // first appearance only, so an explicit Stop stays stopped.
+  }, [sessionId, s?.id]);
 
   const running = s?.status === "running" || s?.status === "waiting";
   // Stop also covers startup, compaction and `!` commands that run while the agent is idle.

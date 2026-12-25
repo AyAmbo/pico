@@ -8,6 +8,7 @@ import { call, invoke } from "../../lib/api";
 import { useApp } from "../../stores/app";
 import { Segmented, Spinner, Toggle } from "../../components/primitives";
 import { toast } from "../../stores/ui";
+import { SessionSoftware } from "./SessionSoftware";
 import { PortForwardPanel } from "./PortForwardPanel";
 import "./container.css";
 
@@ -336,7 +337,8 @@ export function ContainerSettings({ sessionId }: { sessionId: string | null }) {
       </div>
       {sessionId && (
         <p className="muted" style={{ fontSize: 12.5, margin: 0 }}>
-          Installed packages survive a stop and restart. Settings that recreate the container reset system packages and keep files in <code>/workspace</code>.
+          Changing mounts or networks, or clearing resource limits, can replace the container. Save extra APT packages under Installed software. Workspace files
+          and persistent user tools survive replacement.
         </p>
       )}
     </div>
@@ -425,7 +427,7 @@ export function ContainerView({ session }: { session: SessionSummary }) {
         <div className="card">
           <div className="row wrap">
             <Box size={18} className="accent-text" />
-            <h3 className="grow mono ellipsis">{info?.name ?? "…"}</h3>
+            <h3 className="grow mono container-name">{info?.name ?? "…"}</h3>
             <span className={`pill ${info?.state === "running" ? "ok" : info?.state === "paused" ? "warn" : ""}`}>{info?.state ?? "unknown"}</span>
             <button className="icon-btn sm" aria-label="Refresh" onClick={load}>
               <RefreshCw size={14} />
@@ -450,31 +452,32 @@ export function ContainerView({ session }: { session: SessionSummary }) {
             </div>
           )}
           {info && info.mounts.length > 0 && (
-            <div className="table-wrap" style={{ marginTop: 12 }}>
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>Inside the container</th>
-                    <th>Host path</th>
-                    <th>Mode</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {info.mounts
-                    .slice()
-                    .sort((a, b) => a.destination.localeCompare(b.destination))
-                    .map((m) => (
-                      <tr key={m.destination}>
-                        <td className="mono">{m.destination}</td>
-                        <td className="mono ellipsis" style={{ maxWidth: 360 }} title={m.source}>
-                          {m.source}
-                        </td>
-                        <td>{m.mode}</td>
-                      </tr>
-                    ))}
-                </tbody>
-              </table>
-            </div>
+            <details className="container-mounts">
+              <summary>Mounted paths ({info.mounts.length})</summary>
+              <div className="table-wrap" style={{ marginTop: 12 }}>
+                <table className="table mounts-table">
+                  <thead>
+                    <tr>
+                      <th>Inside the container</th>
+                      <th>Host path</th>
+                      <th>Mode</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {info.mounts
+                      .slice()
+                      .sort((a, b) => a.destination.localeCompare(b.destination))
+                      .map((m) => (
+                        <tr key={m.destination}>
+                          <td className="mono">{m.destination}</td>
+                          <td className="mono">{m.source}</td>
+                          <td>{m.mode}</td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+            </details>
           )}
           {info?.state === "missing" && (
             <p className="muted" style={{ marginBottom: 0 }}>
@@ -482,6 +485,7 @@ export function ContainerView({ session }: { session: SessionSummary }) {
             </p>
           )}
         </div>
+        <SessionSoftware key={session.id} session={session} refresh={load} />
         <PortForwardPanel session={session} info={info} refresh={load} />
         <div>
           <h2 className="view-title">Configuration for this session</h2>

@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Copy,
   FileDown,
+  Layers3,
   Monitor,
   MoreHorizontal,
   PanelLeftClose,
@@ -32,6 +33,7 @@ import { useUi } from "../../stores/ui";
 import { Logo, Menu, useMenu, type MenuItem } from "../../components/primitives";
 import { StatusIcon, statusLabel } from "../../components/StatusIcon";
 import { confirmDialog, promptDialog } from "../../components/dialogs";
+import { TemplatePicker } from "../container/TemplateSettings";
 import { newSession } from "../../App";
 import "./sidebar.css";
 
@@ -187,7 +189,7 @@ function ProfileSwitcher() {
   ];
   return (
     <>
-      <button className="profile-btn" onClick={(e) => menu.openAt(e.currentTarget)} aria-label="Switch profile">
+      <button className="profile-btn" title={p?.name ?? "Switch profile"} onClick={(e) => menu.openAt(e.currentTarget)} aria-label="Switch profile">
         <span className="p-avatar" style={{ background: p?.color ?? "var(--accent)" }}>
           {(p?.name ?? "?").slice(0, 1).toUpperCase()}
         </span>
@@ -221,6 +223,7 @@ export function Sidebar() {
   const [hits, setHits] = useState<Map<string, string> | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const newMenu = useMenu();
+  const [choosingTemplate, setChoosingTemplate] = useState(false);
   const [dragging, setDragging] = useState(false);
 
   useEffect(() => {
@@ -327,12 +330,14 @@ export function Sidebar() {
           <button className="btn primary sb-new-more" aria-label="More new-session options" onClick={(e) => newMenu.openAt(e.currentTarget)}>
             <ChevronDown size={16} />
           </button>
+          {choosingTemplate && <TemplatePicker close={() => setChoosingTemplate(false)} create={(id) => void newSession("container", id)} />}
           {newMenu.anchor && (
             <Menu
               anchor={newMenu.anchor}
               align="end"
               onClose={newMenu.close}
               items={[
+                { label: "New from template…", icon: <Layers3 size={15} />, onClick: () => setChoosingTemplate(true) },
                 { label: "Container session (isolated)", icon: <Box size={15} />, onClick: () => void newSession("container") },
                 {
                   label: allowHost ? "Host session (no isolation)" : "Host sessions are disabled",

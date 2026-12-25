@@ -6,6 +6,7 @@ export interface SessionPaths {
   meta: string;
   pi: string;
   workspace: string;
+  tools: string;
   attachments: string;
   state: string;
   policyDir: string;
@@ -19,6 +20,7 @@ export function sessionPaths(profileDir: string, sessionId: string): SessionPath
     meta: join(dir, "session.json"),
     pi: join(dir, "pi"),
     workspace: join(dir, "workspace"),
+    tools: join(dir, "tools"),
     attachments: join(dir, "attachments"),
     state: join(dir, "state"),
     policyDir: join(dir, "policy"),
@@ -33,6 +35,7 @@ export function ensureSessionDirs(p: SessionPaths): void {
 /** Container-side fixed locations. */
 export const AGENT = {
   workspace: "/workspace",
+  tools: "/pico/tools",
   attachments: "/pico/attachments",
   grants: "/grants",
   session: "/pico/session",
