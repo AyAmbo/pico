@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Box,
   Check,
@@ -9,7 +9,6 @@ import {
   Info,
   KeyRound,
   Keyboard,
-  LogIn,
   Layers3,
   Monitor,
   Moon,
@@ -18,16 +17,12 @@ import {
   Settings as SettingsIcon,
   Shield,
   Sun,
-  Trash2,
 } from "lucide-react";
-import { Terminal } from "@xterm/xterm";
-import { FitAddon } from "@xterm/addon-fit";
-import type { ProviderInfo } from "@shared/ipc";
-import type { PiModel } from "@shared/types";
-import { call, invoke, on } from "../../lib/api";
+import { Providers } from "../providers/Providers";
+import { call, invoke } from "../../lib/api";
 import { useApp } from "../../stores/app";
 import { useUi, type SettingsSection } from "../../stores/ui";
-import { Modal, Segmented, Spinner, Toggle } from "../../components/primitives";
+import { Segmented, Spinner, Toggle } from "../../components/primitives";
 import { SidebarToggle } from "../sidebar/Sidebar";
 import { PermissionTreeEditor } from "../permissions/PermissionsView";
 import { GrantsEditor } from "../access/AccessView";
@@ -171,230 +166,6 @@ function Appearance() {
         </div>
       </Row>
     </div>
-  );
-}
-
-function LoginTerminal({ provider, onClose }: { provider: string; onClose: () => void }) {
-  const host = useRef<HTMLDivElement>(null);
-  const [done, setDone] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    const el = host.current;
-    if (!el) return;
-    const term = new Terminal({
-      fontSize: 13,
-      fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--mono"),
-      theme: { background: getComputedStyle(document.documentElement).getPropertyValue("--code-bg").trim() },
-    });
-    const fit = new FitAddon();
-    term.loadAddon(fit);
-    term.open(el);
-    const offD = on("login:data", (d) => term.write(d.data));
-    const offE = on("login:exit", (d) => {
-      setDone(d.code ?? 0);
-      setError(d.error ?? null);
-    });
-    const disp = term.onData((d) => void invoke("login:write", { data: d }));
-    void invoke("providers:loginTerminal", { provider }).then(() => {
-      fit.fit();
-      void invoke("login:resize", { cols: term.cols, rows: term.rows });
-    });
-    term.focus();
-    return () => {
-      offD();
-      offE();
-      disp.dispose();
-      term.dispose();
-      void invoke("login:close", undefined);
-    };
-  }, [provider]);
-  return (
-    <Modal
-      title={`Sign in to ${provider}`}
-      onClose={onClose}
-      wide
-      footer={
-        <button className="btn primary" onClick={onClose}>
-          {done != null ? "Done" : "Close"}
-        </button>
-      }
-    >
-      <p className="muted" style={{ marginTop: 0 }}>
-        This runs <code>pi auth login {provider}</code>. Follow the instructions — a browser window may open. Credentials are stored in this profile only.
-      </p>
-      <div ref={host} className="login-term" />
-      {done != null && <p className={done === 0 ? "" : "warn-text"}>{error ?? (done === 0 ? "Signed in." : `pi exited with code ${done}.`)}</p>}
-    </Modal>
-  );
-}
-
-function Providers() {
-  const [providers, setProviders] = useState<ProviderInfo[] | null>(null);
-  const [models, setModels] = useState<PiModel[]>([]);
-  const [keyFor, setKeyFor] = useState<string | null>(null);
-  const [key, setKey] = useState("");
-  const [login, setLogin] = useState<string | null>(null);
-  const [modelsJson, setModelsJson] = useState<string | null>(null);
-  const load = () => {
-    void invoke("providers:list", undefined).then(setProviders);
-    void invoke("providers:models", undefined)
-      .then(setModels)
-      .catch(() => setModels([]));
-  };
-  useEffect(load, []);
-  return (
-    <>
-      <div className="card">
-        <h3>Default model</h3>
-        <p className="sub">Used for new sessions in this profile. Switch per session from the model pill in the session header.</p>
-        <select
-          className="select"
-          style={{ width: "100%" }}
-          defaultValue=""
-          onChange={(e) => {
-            const [p, ...m] = e.target.value.split("/");
-            if (p && m.length) void call("providers:setDefaultModel", { provider: p, modelId: m.join("/") }, "Could not save");
-          }}
-          aria-label="Default model"
-        >
-          <option value="" disabled>
-            {models.length ? "Choose a model…" : "No models available — add a provider below"}
-          </option>
-          {models.map((m) => (
-            <option key={`${m.provider}/${m.id}`} value={`${m.provider}/${m.id}`}>
-              {m.provider}/{m.id}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div className="card">
-        <h3>Providers</h3>
-        <p className="sub">API keys are stored in this profile&apos;s auth.json. Subscription sign-ins (OAuth) open pi&apos;s own login flow.</p>
-        {!providers ? (
-          <Spinner />
-        ) : (
-          <div className="col" style={{ gap: 2 }}>
-            {providers.map((p) => (
-              <div key={p.id} className="provider-row">
-                <span className={`prov-dot${p.modelCount ? " ok" : p.hasStoredKey ? " warn" : ""}`} />
-                <div className="grow">
-                  <b>{p.name}</b> <span className="muted mono">{p.id}</span>
-                  <div className="muted" style={{ fontSize: 12 }}>
-                    {p.modelCount
-                      ? `${p.modelCount} models available`
-                      : p.hasStoredKey
-                        ? "credential stored"
-                        : p.envVar
-                          ? `or set ${p.envVar}`
-                          : "not configured"}
-                  </div>
-                </div>
-                {keyFor === p.id ? (
-                  <div className="row">
-                    <input
-                      className="input sm"
-                      type="password"
-                      autoFocus
-                      placeholder="API key"
-                      value={key}
-                      onChange={(e) => setKey(e.target.value)}
-                      aria-label={`${p.name} API key`}
-                    />
-                    <button
-                      className="btn sm primary"
-                      disabled={!key.trim()}
-                      onClick={async () => {
-                        const r = await call("providers:setApiKey", { provider: p.id, apiKey: key }, "Could not save key");
-                        if (r) setProviders(r);
-                        setKeyFor(null);
-                        setKey("");
-                        load();
-                      }}
-                    >
-                      Save
-                    </button>
-                    <button className="btn sm" onClick={() => setKeyFor(null)}>
-                      Cancel
-                    </button>
-                  </div>
-                ) : (
-                  <div className="row">
-                    {p.authKind !== "oauth" && (
-                      <button className="btn sm" onClick={() => (setKeyFor(p.id), setKey(""))}>
-                        <KeyRound size={13} /> {p.hasStoredKey ? "Replace key" : "API key"}
-                      </button>
-                    )}
-                    <button className="btn sm" onClick={() => setLogin(p.id)}>
-                      <LogIn size={13} /> Sign in
-                    </button>
-                    {p.hasStoredKey && (
-                      <button
-                        className="icon-btn sm"
-                        aria-label="Remove credential"
-                        title="Remove credential (logout)"
-                        onClick={async () => {
-                          const r = await call("providers:setApiKey", { provider: p.id, apiKey: null });
-                          if (r) setProviders(r);
-                        }}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-      <div className="card">
-        <h3>Custom endpoints (models.json)</h3>
-        <p className="sub">Configure endpoints and model limits. Active sessions show a restart prompt when models.json changes.</p>
-        {modelsJson == null ? (
-          <button className="btn sm" onClick={() => void invoke("providers:getModelsJson", undefined).then(setModelsJson)}>
-            Edit models.json
-          </button>
-        ) : (
-          <div className="col">
-            <textarea
-              className="textarea"
-              rows={14}
-              value={modelsJson}
-              onChange={(e) => setModelsJson(e.target.value)}
-              spellCheck={false}
-              aria-label="models.json"
-            />
-            <div className="row" style={{ justifyContent: "flex-end" }}>
-              <button className="btn sm" onClick={() => setModelsJson(null)}>
-                Close
-              </button>
-              <button
-                className="btn sm primary"
-                onClick={async () => {
-                  const r = await call("providers:setModelsJson", { text: modelsJson });
-                  if (r && !r.ok) useUi.getState().pushToast({ id: `mj${Date.now()}`, kind: "error", title: "Invalid models.json", message: r.message });
-                  else if (r?.ok) {
-                    useUi.getState().pushToast({ id: `mj${Date.now()}`, kind: "success", title: "models.json saved" });
-                    load();
-                  }
-                }}
-              >
-                Save
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
-      {login && (
-        <LoginTerminal
-          provider={login}
-          onClose={() => {
-            setLogin(null);
-            load();
-          }}
-        />
-      )}
-    </>
   );
 }
 
@@ -613,7 +384,7 @@ export function SettingsPage({ section }: { section?: SettingsSection }) {
           <div className="page-inner">
             <h2 className="view-title">{title}</h2>
             {cur === "appearance" && <Appearance />}
-            {cur === "providers" && <Providers />}
+            {cur === "providers" && <Providers key={profileId} profileId={profileId!} />}
             {cur === "runtime" && <Runtime />}
             {cur === "containers" && <Containers />}
             {cur === "templates" && <TemplateSettings key={profileId} />}

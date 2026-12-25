@@ -113,7 +113,11 @@ try {
   await page.click(".user-edit .btn.primary");
   await waitStatus(s1.id, ["running"], 10_000);
   await waitStatus(s1.id, ["finished"]);
-  await sleep(800);
+  await page
+    .locator(".branch-sw")
+    .first()
+    .waitFor({ state: "visible", timeout: 5000 })
+    .catch(() => {});
   check("edit creates a branch", (await page.locator(".branch-sw").count()) > 0);
   await page.evaluate(() => document.querySelector(".chat-scroll")?.scrollTo(0, 0));
   await shot("chat");

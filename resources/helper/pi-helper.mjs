@@ -140,7 +140,43 @@ async function listDir(_pi, { dir }) {
   return readdirSync(dir);
 }
 
-const commands = { resolve: resolveResources, packages: listPackages, branch, readme, listDir };
+// Read static catalog metadata only. Never resolve a profile key or import a
+// profile's extensions when enumerating choices on the Add provider screen.
+async function catalog(pi) {
+  const dir = mkdtempSync(join(tmpdir(), "pico-catalog-"));
+  try {
+    const rt = await pi.ModelRuntime.create({
+      modelsPath: null,
+      authPath: join(dir, "auth.json"),
+      modelsStorePath: join(dir, "catalog"),
+      allowModelNetwork: false,
+      refreshOnCreate: false,
+    });
+    const providers = rt.getProviders().map(({ id, name }) => ({ id, name }));
+    const models = ["chat", "image", "classifier"].flatMap((type) =>
+      rt
+        .getModelsOfType(type)
+        .map(({ provider, id, name, api, baseUrl, reasoning, input, contextWindow, maxTokens, cost }) => ({
+          type,
+          provider,
+          id,
+          name,
+          api,
+          baseUrl,
+          reasoning,
+          input,
+          contextWindow,
+          maxTokens,
+          cost,
+        })),
+    );
+    return { providers, models };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const commands = { catalog, resolve: resolveResources, packages: listPackages, branch, readme, listDir };
 
 try {
   const fn = commands[command];
@@ -148,7 +184,7 @@ try {
   const args = rawArgs ? JSON.parse(rawArgs) : {};
   const pi = command === "readme" || command === "listDir" ? null : await loadPi();
   const result = await fn(pi, args);
-  out({ ok: true, result });
+  await new Promise((resolve) => process.stdout.write(JSON.stringify({ ok: true, result }) + "\n", resolve));
   process.exit(0);
 } catch (err) {
   out({ ok: false, error: err instanceof Error ? err.message : String(err) });

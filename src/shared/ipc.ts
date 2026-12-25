@@ -1,4 +1,5 @@
 // Single source of truth for renderer <-> main communication.
+import type { CatalogModel, ModelDraft, ModelSnapshot, ProbeRequest, ProbeResult } from "./model-config";
 import type { TemplateDraft, ContainerTemplate, TemplateCatalog, SoftwareInfo } from "./templates";
 import type {
   AppSettings,
@@ -265,12 +266,15 @@ export interface IpcRequests {
   "runtime:changelog": [void, string];
 
   "providers:list": [void, ProviderInfo[]];
-  "providers:setApiKey": [{ provider: string; apiKey: string | null }, ProviderInfo[]];
-  "providers:loginTerminal": [{ provider: string }, CommandResult];
+  "providers:setApiKey": [{ profileId: string; provider: string; apiKey: string | null }, ProviderInfo[]];
+  "providers:loginTerminal": [{ profileId: string; provider: string }, CommandResult];
   "providers:models": [void, PiModel[]];
-  "providers:setDefaultModel": [{ provider: string; modelId: string; thinkingLevel?: string }, void];
-  "providers:getModelsJson": [void, string];
-  "providers:setModelsJson": [{ text: string }, CommandResult];
+  "providers:inventory": [{ profileId: string }, { providers: ProviderInfo[]; available: PiModel[] | null; catalog: CatalogModel[] }];
+  "providers:config": [{ profileId: string }, ModelSnapshot];
+  "providers:backup": [{ profileId: string }, ModelDraft];
+  "providers:validate": [{ profileId: string; text: string }, void];
+  "providers:save": [{ profileId: string; revision: string; restart: boolean; reformat: boolean } & ModelDraft, ModelSnapshot];
+  "providers:probe": [ProbeRequest, ProbeResult];
 
   "metrics:query": [MetricsQuery, MetricsBundle];
 
@@ -443,9 +447,12 @@ export const IPC_REQUEST_CHANNELS = [
   "providers:setApiKey",
   "providers:loginTerminal",
   "providers:models",
-  "providers:setDefaultModel",
-  "providers:getModelsJson",
-  "providers:setModelsJson",
+  "providers:inventory",
+  "providers:config",
+  "providers:backup",
+  "providers:validate",
+  "providers:save",
+  "providers:probe",
   "metrics:query",
   "login:write",
   "login:resize",

@@ -101,7 +101,7 @@ export class Services {
     this.resources = new ResourceService(this.sandbox);
     this.profiles = new ProfileService(dirs.profiles, (profiles) => this.onProfilesChanged(profiles));
     this.packages = new PackageService(this.sandbox, this.resources);
-    this.providers = new ProviderService(this.sandbox);
+    this.providers = new ProviderService(this.sandbox, () => this.runtime.packageDir());
     this.sessions = new SessionService({
       podman: this.podman,
       sandbox: this.sandbox,

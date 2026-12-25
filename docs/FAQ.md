@@ -20,7 +20,7 @@ A full tunnel sends traffic through the VPN. Add a [direct host port or LAN exce
 
 ### Why is the old context limit still showing?
 
-After editing `models.json`, restart pi in the affected session when prompted. Wait for active work to finish first. During a run the meter updates as messages and tool results arrive.
+When saving [provider settings](PROVIDERS.md#save-and-recover), select **Restart pi when each session is idle**. For external edits to `models.json`, restart pi when prompted after work finishes. During a run the meter updates as messages and tool results arrive.
 
 ## Running tasks
 
@@ -49,7 +49,7 @@ pico automatically reopens a crashed window and reconnects to the active session
 If the window stays black, press **Ctrl+Shift+R** in pico. If the shortcut doesn't respond, run the same AppImage again from its folder while pico is still running.
 
 ```bash
-./pico-0.1.15-x86_64.AppImage --recover-window
+./pico-0.1.16-x86_64.AppImage --recover-window
 ```
 
 Both actions replace the window while agents and containers continue running. Pico restores saved chat history and keeps a copy of draft text in memory. You may need to reattach unsent images or reenter unsaved settings. Closing pico normally ends the app and can interrupt running work.

@@ -1,3 +1,4 @@
+import { modelEndpoints } from "@shared/model-config";
 import { AgentAccess } from "./agent-access";
 import { updateGuide } from "./guide";
 import { TemplateStore, type TemplateImages } from "../container/templates";
@@ -309,7 +310,7 @@ export class SessionService {
 
   private modelEndpointHosts(profileDir: string): string[] {
     const models = readJsonRaw<{ providers?: Record<string, { baseUrl?: string }> }>(join(profileDir, "agent", "models.json"));
-    return hostsFromBaseUrls(Object.values(models?.providers ?? {}).map((p) => p?.baseUrl ?? ""));
+    return hostsFromBaseUrls(modelEndpoints(models));
   }
 
   private providerHosts(profileDir: string): string[] {
@@ -913,9 +914,9 @@ export class SessionService {
   }
 
   /** Restart every running pi (e.g. after a credential change); busy sessions restart after their run. */
-  restartRunning(): void {
+  restartRunning(modelsOnly = false): void {
     for (const c of this.controllers.values()) {
-      if (c.currentDriver === "none") continue;
+      if (c.currentDriver === "none" || (modelsOnly && !c.needsModelsRestart())) continue;
       c.markConfigChanged();
       void c.applyRuntimeChanges(false).catch((err) => log.warn("restart failed", err));
     }

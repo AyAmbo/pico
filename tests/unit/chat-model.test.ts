@@ -40,6 +40,23 @@ describe("chat model", () => {
     expect(u3?.kind === "user" && u3.siblings).toEqual({ index: 1, total: 2, ids: ["u2", "u3"] });
   });
 
+  it("groups edited prompts across repeated hidden system messages without altering navigation", () => {
+    const conversation = [
+      ...entries.slice(0, 4),
+      msg("s1", "s0", "system", "new context"),
+      msg("s2", "s1", "system", "more context"),
+      msg("u4", "s2", "user", "edited"),
+      msg("a4", "u4", "assistant", "new answer"),
+    ];
+    const idx = buildIndex(conversation);
+    for (const [i, id] of ["u1", "u4"].entries()) {
+      const user = buildRenderItems(idx, activePath(idx, id, conversation)).at(-1);
+      expect(user?.kind === "user" && user.siblings).toEqual({ index: i, total: 2, ids: ["u1", "u4"] });
+    }
+    expect(latestLeafUnder(idx, "u4")).toBe("a4");
+    expect(activePath(idx, "a4", conversation).map((e) => e.id)).toEqual(["s0", "s1", "s2", "u4", "a4"]);
+  });
+
   it("finds the latest leaf under a sibling", () => {
     const idx = buildIndex(entries);
     expect(latestLeafUnder(idx, "u2")).toBe("a2");

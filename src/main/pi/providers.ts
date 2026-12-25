@@ -1,8 +1,10 @@
 import { join } from "node:path";
 import type { ProviderInfo } from "@shared/ipc";
 import type { PiModel } from "@shared/types";
-import { readJsonRaw, readRegularText, writeJson, writeText } from "../core/json-store";
+import { readJsonRaw } from "../core/json-store";
 import { readCredentials, setConfiguredProvider, updateCredentials } from "./credentials";
+import { ModelFiles } from "./model-config";
+import { fields, isObject, type CatalogModel } from "@shared/model-config";
 import type { Sandbox } from "./sandbox";
 
 interface KnownProvider {
@@ -32,27 +34,52 @@ export const KNOWN_PROVIDERS: KnownProvider[] = [
 ];
 
 export class ProviderService {
-  constructor(private readonly sandbox: Sandbox) {}
+  readonly files: ModelFiles;
+  constructor(
+    private readonly sandbox: Sandbox,
+    runtime: () => string | null = () => null,
+  ) {
+    this.files = new ModelFiles(runtime);
+  }
+
+  async inventory(profileDir: string) {
+    const [available, catalog] = await Promise.all([
+      this.models(profileDir).catch(() => null),
+      this.sandbox.helper<{ providers: { id: string; name: string }[]; models: CatalogModel[] }>(profileDir, "catalog", () => ({})).catch(() => null),
+    ]);
+    const providers = await this.list(profileDir, available ?? []);
+    const ids = new Set(providers.map((p) => p.id));
+    for (const entry of catalog?.providers ?? [])
+      if (!ids.has(entry.id)) {
+        providers.push({ id: entry.id, name: entry.name || entry.id, hasStoredKey: false, authKind: "api_key", modelCount: 0 });
+      }
+    return { providers, available, catalog: catalog?.models ?? [] };
+  }
 
   /** Models with usable credentials. pi loads the profile's extensions for this, so it runs sandboxed. */
   async models(profileDir: string): Promise<PiModel[]> {
     const r = await this.sandbox.pi(profileDir, ["--list-models"], { timeoutMs: 60_000 });
+    if (r.code !== 0) throw new Error("pi could not list available models.");
+    const { providers } = fields(readJsonRaw(join(profileDir, "agent", "models.json")));
     const lines = r.stdout.split("\n").filter((l) => l.trim());
     const out: PiModel[] = [];
     for (const line of lines.slice(1)) {
       const cols = line.trim().split(/\s{2,}/);
       if (cols.length < 2) continue;
-      const parseK = (s?: string) => {
-        if (!s) return undefined;
-        const m = /^([\d.]+)([KM]?)$/.exec(s.trim());
-        if (!m) return undefined;
-        return Math.round(Number(m[1]) * (m[2] === "M" ? 1_000_000 : m[2] === "K" ? 1000 : 1));
+      const p = fields(fields(providers)[cols[0]!]);
+      const model = fields(Array.isArray(p.models) ? p.models.find((m) => isObject(m) && m.id === cols[1] && (m.type ?? "chat") === "chat") : null);
+      const override = fields(fields(p.modelOverrides)[cols[1]!]);
+      // The CLI rounds token counts. Never feed an abbreviated display value back into settings.
+      const limit = (key: string, label?: string) => {
+        const exact = model[key] ?? override[key];
+        if (typeof exact === "number") return exact;
+        return label && /^\d+$/.test(label) ? Number(label) : undefined;
       };
       out.push({
         provider: cols[0] as string,
         id: cols[1] as string,
-        contextWindow: parseK(cols[2]),
-        maxTokens: parseK(cols[3]),
+        contextWindow: limit("contextWindow", cols[2]),
+        maxTokens: limit("maxTokens", cols[3]),
         reasoning: cols[4] === "yes",
         input: cols[5] === "yes" ? ["text", "image"] : ["text"],
       });
@@ -60,21 +87,26 @@ export class ProviderService {
     return out;
   }
 
-  async list(profileDir: string): Promise<ProviderInfo[]> {
+  async list(profileDir: string, knownModels?: PiModel[]): Promise<ProviderInfo[]> {
     const auth = readCredentials(profileDir) as Record<string, { type?: string }>;
     const modelsJson = readJsonRaw<{ providers?: Record<string, unknown> }>(join(profileDir, "agent", "models.json"));
     let models: PiModel[] = [];
     try {
-      models = await this.models(profileDir);
+      models = knownModels ?? (await this.models(profileDir));
     } catch {
       models = [];
     }
-    const ids = new Set<string>([...KNOWN_PROVIDERS.map((p) => p.id), ...Object.keys(auth), ...Object.keys(modelsJson?.providers ?? {})]);
+    const ids = new Set<string>([
+      ...KNOWN_PROVIDERS.map((p) => p.id),
+      ...Object.keys(auth),
+      ...models.map((m) => m.provider),
+      ...Object.keys(modelsJson?.providers ?? {}),
+    ]);
     return [...ids]
       .map((id) => {
         const known = KNOWN_PROVIDERS.find((p) => p.id === id);
-        const a = auth[id];
-        const custom = !!modelsJson?.providers?.[id];
+        const a = Object.hasOwn(auth, id) ? auth[id] : undefined;
+        const custom = Object.hasOwn(modelsJson?.providers ?? {}, id);
         return {
           id,
           name: known?.name ?? id,
@@ -98,30 +130,5 @@ export class ProviderService {
       return next;
     });
     setConfiguredProvider(profileDir, provider, !!key);
-  }
-
-  setDefaultModel(profileDir: string, provider: string, modelId: string, thinkingLevel?: string): void {
-    const file = join(profileDir, "agent", "settings.json");
-    const s = readJsonRaw<Record<string, unknown>>(file) ?? {};
-    s.defaultProvider = provider;
-    s.defaultModel = modelId;
-    if (thinkingLevel) s.defaultThinkingLevel = thinkingLevel;
-    writeJson(file, s);
-  }
-
-  defaultModel(profileDir: string): { provider?: string; model?: string; thinking?: string } {
-    const s = readJsonRaw<{ defaultProvider?: string; defaultModel?: string; defaultThinkingLevel?: string }>(join(profileDir, "agent", "settings.json"));
-    return { provider: s?.defaultProvider, model: s?.defaultModel, thinking: s?.defaultThinkingLevel };
-  }
-
-  modelsJson(profileDir: string): string {
-    const f = join(profileDir, "agent", "models.json");
-    return readRegularText(f) ?? '{\n  "providers": {}\n}\n';
-  }
-
-  setModelsJson(profileDir: string, text: string): void {
-    const parsed = JSON.parse(text) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("models.json must be a JSON object");
-    writeText(join(profileDir, "agent", "models.json"), `${JSON.stringify(parsed, null, 2)}\n`);
   }
 }

@@ -1,3 +1,5 @@
+import { probeModels } from "../pi/model-probe";
+import { fields, stringValue, parseModels } from "@shared/model-config";
 import { TemplateStore, readTemplateFile } from "../container/templates";
 import { parseDraft } from "@shared/templates";
 import { writeJson } from "../core/json-store";
@@ -62,6 +64,10 @@ export function registerIpc(s: Services, windows: WindowManager): void {
     const d = s.sessions.activeProfileDir;
     if (!d) throw new Error("No active profile");
     return d;
+  };
+  const providerDir = (profileId: string) => {
+    if (sess().activeProfile?.id !== id(profileId, "profileId")) throw new Error("Active profile changed.");
+    return profileDir();
   };
   const access = (profileId?: string) => {
     const a = sess().access;
@@ -397,7 +403,9 @@ export function registerIpc(s: Services, windows: WindowManager): void {
 
     "providers:list": () => s.providers.list(profileDir()),
     "providers:setApiKey": async (p) => {
-      await s.providers.setApiKey(profileDir(), token(p.provider, "provider"), p.apiKey == null ? null : str(p.apiKey, "apiKey", 10_000));
+      const dir = providerDir(p.profileId);
+      await s.providers.setApiKey(dir, token(p.provider, "provider"), p.apiKey == null ? null : str(p.apiKey, "apiKey", 10_000));
+      providerDir(p.profileId);
       // The provider list feeds the LAN allowlist: re-check container networks (restrictions apply now),
       // then restart running pi processes, which keep credentials in memory.
       try {
@@ -405,31 +413,55 @@ export function registerIpc(s: Services, windows: WindowManager): void {
       } finally {
         s.sessions.restartRunning();
       }
-      return s.providers.list(profileDir());
+      return s.providers.list(providerDir(p.profileId));
     },
-    "providers:loginTerminal": (p) => s.startLoginTerminal(token(p.provider, "provider")),
+    "providers:loginTerminal": (p) => {
+      providerDir(p.profileId);
+      return s.startLoginTerminal(token(p.provider, "provider"));
+    },
     "providers:models": () => s.providers.models(profileDir()),
-    "providers:setDefaultModel": async (p) => {
-      const r = await s.providers.setDefaultModel(
-        profileDir(),
-        token(p.provider, "provider"),
-        str(p.modelId, "modelId", 300),
-        p.thinkingLevel ? token(p.thinkingLevel, "level") : undefined,
-      );
-      // The default provider feeds the LAN allowlist.
-      await s.sessions.applyContainerConfigToRunning();
-      return r;
+    "providers:inventory": (p) => s.providers.inventory(providerDir(p.profileId)),
+    "providers:config": (p) => s.providers.files.snapshot(providerDir(p.profileId)),
+    "providers:backup": (p) => s.providers.files.previous(providerDir(p.profileId)),
+    "providers:validate": (p) => {
+      providerDir(p.profileId);
+      s.providers.files.validate(str(p.text, "models.json", 2_000_000));
     },
-    "providers:getModelsJson": () => s.providers.modelsJson(profileDir()),
-    "providers:setModelsJson": async (p) => {
-      try {
-        s.providers.setModelsJson(profileDir(), str(p.text, "text", 2_000_000));
-      } catch (err) {
-        return { ok: false, message: (err as Error).message };
-      }
-      // Custom endpoints feed the LAN allowlist (a removed endpoint is a restriction).
+    "providers:save": async (p) => {
+      const dir = providerDir(p.profileId);
+      const selection = p.defaultModel;
+      const defaultModel = selection === null ? null : { provider: token(selection.provider, "provider"), model: str(selection.model, "model", 300) };
+      const changed = s.providers.files.save(
+        dir,
+        str(p.revision, "revision"),
+        { text: str(p.text, "models.json", 2_000_000), defaultModel },
+        p.reformat === true,
+      );
       await s.sessions.applyContainerConfigToRunning();
-      return { ok: true };
+      providerDir(p.profileId);
+      if (changed && p.restart === true) s.sessions.restartRunning(true);
+      return s.providers.files.snapshot(dir);
+    },
+    "providers:probe": async (p) => {
+      const dir = providerDir(p.profileId);
+      const c = sess().controller(id(p.sessionId));
+      const worker = c.toolWorker();
+      if (c.meta.runtime !== "container" || !worker || c.currentDriver === "none") throw new Error("Select an active container session first.");
+      const provider = token(p.provider, "provider");
+      const connection = obj(p.connection);
+      if (JSON.stringify(connection).length > 100_000) throw new Error("Connection settings too large.");
+      const saved = parseModels(s.providers.files.snapshot(dir).text);
+      const result = await probeModels(
+        s.podman,
+        s.ownerTag,
+        worker,
+        { ...p, provider, connection, useStoredKey: p.useStoredKey === true },
+        dir,
+        stringValue(fields(saved?.providers?.[provider]).baseUrl),
+      );
+      providerDir(p.profileId);
+      if (sess().controller(p.sessionId) !== c || c.toolWorker()?.name !== worker.name) throw new Error("The session stopped during the check.");
+      return result;
     },
 
     "metrics:query": (p) => ({

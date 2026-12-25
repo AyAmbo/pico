@@ -2,7 +2,7 @@
 
 [pico home](../README.md) · [Guides](README.md) · [FAQ](FAQ.md) · [Release history](../CHANGELOG.md)
 
-[Sessions](#sessions) · [Permissions](#permissions) · [Containers](#containers) · [Metrics](#metrics) · [Profiles and appearance](#profiles-and-appearance)
+[Sessions](#sessions) · [Providers](#providers-and-models) · [Permissions](#permissions) · [Containers](#containers) · [Metrics](#metrics) · [Profiles and appearance](#profiles-and-appearance)
 
 Open an image to see it at full size. The examples use disposable profiles, a mock model and sample data.
 
@@ -22,6 +22,12 @@ Open an image to see it at full size. The examples use disposable profiles, a mo
 | **Workspace** | **Tool calls** |
 | ![Files in a session workspace](screenshots/files.png) | ![Commands, results and answer timings in chat](screenshots/chat-tools.png) |
 | Inspect files in the workspace or a shared folder. | Open a call to check its arguments and output. |
+
+## Providers and models
+
+![Editing the context window and image input for one of two model variants](screenshots/providers.png)
+
+[Connect a provider](PROVIDERS.md), compare exact token limits and star a model for new sessions.
 
 ## Permissions
 

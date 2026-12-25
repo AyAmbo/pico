@@ -4,7 +4,7 @@
 
 ## Start here
 
-- [Set up pico](GETTING_STARTED.md) and connect a cloud or local model.
+- [Set up pico](GETTING_STARTED.md) and [connect a cloud or local model](PROVIDERS.md).
 - [Open a project](PERMISSIONS.md#share-a-folder) and choose what the agent can read or change.
 - [Move a profile](GETTING_STARTED.md#move-a-profile) or [update pico and pi](GETTING_STARTED.md#updates).
 

@@ -26,6 +26,12 @@ input[type="range"] {
   accent-color: var(--accent);
   min-width: 140px;
 }
+.login-term {
+  height: 360px;
+  padding: 8px;
+  border-radius: var(--r-md);
+  background: var(--code-bg);
+}
 .provider-row {
   display: flex;
   align-items: center;
@@ -40,23 +46,4 @@ input[type="range"] {
 }
 .provider-row > .grow {
   flex: 1 1 200px;
-}
-.prov-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--border-strong);
-  flex-shrink: 0;
-}
-.prov-dot.ok {
-  background: var(--ok);
-}
-.prov-dot.warn {
-  background: var(--warn);
-}
-.login-term {
-  height: 360px;
-  padding: 8px;
-  border-radius: var(--r-md);
-  background: var(--code-bg);
 }

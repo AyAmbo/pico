@@ -111,11 +111,28 @@ export type RenderItem =
   | { kind: "marker"; key: string; entry: SessionEntry; label: string };
 
 function siblingsOf(index: TreeIndex, entry: SessionEntry, role: string): Siblings | null {
-  const list = (index.children.get(entry.parentId && index.byId.has(entry.parentId) ? entry.parentId : null) ?? []).filter((id) => {
+  // Pi can repeat the hidden system prompt after an edit. Skip only these records
+  // when grouping variants, keeping the real transcript tree intact for navigation.
+  const system = (e?: SessionEntry) => e?.type === "message" && e.message?.role === "system";
+  let parent = entry.parentId;
+  const visited = new Set<string>();
+  while (parent && system(index.byId.get(parent))) {
+    if (visited.has(parent)) return null;
+    visited.add(parent);
+    parent = index.byId.get(parent)!.parentId;
+  }
+  visited.clear();
+  const candidates = [...(index.children.get(parent && index.byId.has(parent) ? parent : null) ?? [])];
+  const list: string[] = [];
+  for (const id of candidates) {
+    if (visited.has(id)) continue;
+    visited.add(id);
     const e = index.byId.get(id);
-    return e?.type === "message" && e.message?.role === role;
-  });
+    if (system(e)) for (const child of index.children.get(id) ?? []) candidates.push(child);
+    else if (e?.type === "message" && e.message?.role === role) list.push(id);
+  }
   if (list.length < 2) return null;
+  list.sort((a, b) => index.order.get(a)! - index.order.get(b)!);
   return { index: list.indexOf(entry.id), total: list.length, ids: list };
 }
 

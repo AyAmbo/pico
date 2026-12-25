@@ -6,12 +6,12 @@ pico runs on **Linux x86_64**. The AppImage includes Electron and pi. You need [
 
 ## Run the AppImage
 
-Download `pico-0.1.15-x86_64.AppImage` and its `.sha256` file from **Releases**. Put both in a writable folder and open a terminal there. You can also [build them from source](BUILD.md).
+Download `pico-0.1.16-x86_64.AppImage` and its `.sha256` file from **Releases**. Put both in a writable folder and open a terminal there. You can also [build them from source](BUILD.md).
 
 ```bash
-sha256sum -c pico-0.1.15-x86_64.AppImage.sha256
-chmod +x pico-0.1.15-x86_64.AppImage
-./pico-0.1.15-x86_64.AppImage
+sha256sum -c pico-0.1.16-x86_64.AppImage.sha256
+chmod +x pico-0.1.16-x86_64.AppImage
+./pico-0.1.16-x86_64.AppImage
 ```
 
 Check that `sha256sum` prints **OK** before you launch the file. A checksum helps detect a damaged download. Only use builds from a source you trust.
@@ -20,7 +20,7 @@ On first launch, pico creates a **Default** profile and installs its bundled pi 
 
 ## Connect a model
 
-Open **Settings → Providers & models**. Add your provider’s API key, use pi’s sign-in flow or configure a local OpenAI-compatible or Anthropic-compatible endpoint in the `models.json` editor.
+Open **Settings → Providers & models → Add provider**. Choose a built-in service, local preset or custom endpoint. [Connect a model](PROVIDERS.md), star it for new sessions and review your changes before saving.
 
 If the model server runs on the same computer, a container can use a URL such as `http://host.containers.internal:1234/v1` for an OpenAI-compatible server. Use your server’s port and make sure it accepts connections from Podman. See [network settings](NETWORKING.md) for LAN and VPN options.
 

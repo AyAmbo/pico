@@ -350,6 +350,11 @@ export class SessionController {
     }
   }
 
+  needsModelsRestart(): boolean {
+    this.checkModelsVersion();
+    return this.modelsRestartRequired && !this.meta.pendingMountChange;
+  }
+
   private checkModelsVersion(): void {
     if (this.driver === "none" || !this.cmdInput) return;
     try {

@@ -1,6 +1,7 @@
 // Packaged smoke test: launch the AppImage itself, check portable data + a container session.
 //   xvfb-run -a node tools/e2e/appimage-smoke.mjs "/path with spaces/pico.AppImage" <outDir>
 // Set PICO_TEST_PI_UPDATE to also install and run that pi version from npm.
+// Set PICO_TEST_FUSE=1 to require the AppImage's mounted filesystem.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, copyFileSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -15,10 +16,12 @@ const appImage = join(installation.dir, "pico.AppImage");
 copyFileSync(source, appImage);
 const { piVersion } = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).pico;
 prepareDataDir(dataDir, { mockUrl: process.env.MOCK_URL });
+if (process.env.PICO_TEST_FUSE === "1") delete installation.env.APPIMAGE_EXTRACT_AND_RUN;
+else installation.env.APPIMAGE_EXTRACT_AND_RUN = "1";
 const app = await electron.launch({
   executablePath: appImage,
   args: process.getuid() === 0 ? ["--no-sandbox"] : [],
-  env: { ...installation.env, APPIMAGE_EXTRACT_AND_RUN: "1" },
+  env: installation.env,
   timeout: 120_000,
 });
 const page = await app.firstWindow();
@@ -26,6 +29,7 @@ let ok = true;
 try {
   await page.waitForSelector(".app", { timeout: 60_000 });
   const executable = await app.evaluate(({ app }) => app.getPath("exe"));
+  if (process.env.PICO_TEST_FUSE === "1" && !executable.includes("/.mount_")) throw new Error("Expected a FUSE-mounted AppImage");
   const desktop = readFileSync(join(dirname(executable), "pico.desktop"), "utf8");
   if (!/^Exec=AppRun\s/m.test(desktop) || /^Exec=.*--no-sandbox/m.test(desktop)) throw new Error("Unexpected desktop launcher or disabled Chromium sandbox");
   const st = await page.evaluate(() => window.pico.invoke("app:state"));

@@ -3,7 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import { copyFileSync, mkdirSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, copyFileSync, mkdirSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron as electron } from "playwright-core";
@@ -25,6 +25,14 @@ export function testInstallation(parent = tmpdir()) {
     for (const row of rows.sort((a, b) => Number(!!a.Labels["pico.network-for"]) - Number(!!b.Labels["pico.network-for"]))) {
       if (row.Labels["pico.root"] !== owner) throw new Error("Unexpected container owner");
       podman("rm", "-f", "-t", "1", row.Id);
+    }
+    // Rootless layers belong to subordinate UIDs. Podman bind-mounts the overlay
+    // directory in its user namespace, so remove only its contents there.
+    if (process.getuid() !== 0) {
+      for (const driver of ["overlay", "vfs"]) {
+        const layers = join(env.XDG_DATA_HOME, "containers/storage", driver);
+        if (existsSync(layers)) podman("unshare", "find", layers, "-mindepth", "1", "-delete");
+      }
     }
     rmSync(dir, { recursive: true, force: true });
   };

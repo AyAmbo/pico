@@ -2,13 +2,14 @@
 
 [pico home](README.md) · [Guides](docs/README.md) · [Screenshots](docs/GALLERY.md)
 
-## 0.1.15 · 25 December 2026
+## 0.1.16 · 25 December 2026
 
-**Check on a running agent without stopping it.** Open [Side chat](docs/SESSIONS.md#side-chat) for a second opinion, or choose **Diagnostics only** to see tool output and resource use without sending another model request.
+**[Edit providers and models](docs/PROVIDERS.md)** in Settings. Connect a local server or a built-in provider, compare variants and choose the default for new sessions.
 
-- Organize a project into [session groups](docs/COLLABORATION.md) and mention related sessions with `@`.
-- Choose [Pi, Extensions or Pico](docs/PERMISSIONS.md#choose-tool-permissions) to find a permission. Agents start with Pico access off. You can enable a read-only guide, let agents request changes or allow selected sessions to communicate.
-- Review activity, set optional messaging limits and temporarily keep a container awake while a job runs.
+- Add models manually or import IDs from a running session’s network.
+- Edit exact token limits, capabilities and pricing. Preview changes before copying settings to several models.
+- Review changes, detect external edits and restore the previous settings. Choose when to restart pi after saving.
+- Keep chat branch controls visible when pi adds a system message before an edited prompt.
 
 ## Earlier versions
 
@@ -16,6 +17,7 @@ Dates refer to the original builds. Several versions shipped on the same day.
 
 | Version | Date | What changed |
 | --- | --- | --- |
+| **0.1.15** | 25 Dec 2026 | Added [side chats](docs/SESSIONS.md#side-chat), diagnostics, [session groups and Pico permissions](docs/COLLABORATION.md), optional messaging limits and temporary container keep-awake controls. |
 | **0.1.14** | 25 Dec 2026 | [Container templates](docs/CONTAINERS.md) added Python, image tools and custom package lists. Template sessions keep user tools and can restore selected APT packages. Model metrics adapt to narrow windows. |
 | **0.1.13** | 24 Dec 2026 | [Chat and Terminal](docs/SESSIONS.md#chat-and-terminal) share one live pi session. Switch mid-turn with **Ctrl+J** and keep separate drafts. |
 | **0.1.12** | 24 Dec 2026 | [Pi updates](docs/GETTING_STARTED.md#updates) run in a temporary Podman container and pass an offline check before activation. |
