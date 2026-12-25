@@ -1,6 +1,7 @@
 // One SDK runtime owns the transcript, extensions and queues. InteractiveMode
 // is the only extension binding. Chat commands and terminal I/O share the
 // existing private JSONL pipe through podman exec (or the approved host child).
+import { applicationTools, sideRequests } from "./app-tools.mjs";
 import { once } from "node:events";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -21,6 +22,8 @@ if (!pi.createAgentSessionRuntime || !pi.InteractiveMode || !pi.parseArgs) {
 }
 const { builtInExtensions } = await load("extensions/index.js");
 const require = createRequire(join(piDir, "package.json"));
+const appTools = applicationTools(send);
+const side = sideRequests(send);
 const { StdinBuffer } = await import(pathToFileURL(require.resolve("@earendil-works/pi-tui")).href);
 const terminal = new SessionTerminal(send, StdinBuffer);
 const flags = pi.parseArgs(args);
@@ -106,6 +109,11 @@ async function createSession({ cwd, sessionManager, sessionStartEvent }) {
     name: "pico-model",
     hidden: true,
     factory(api) {
+      appTools.install(api);
+      // A command from the terminal can open a draft. Only a user gesture in
+      // the renderer may initiate a separate inference request.
+      for (const name of ["side", "btw"])
+        api.registerCommand(name, { description: "Open a side question in pico", handler: async (args) => send({ type: "side_open", text: args ?? "" }) });
       api.on("model_select", () => {
         if (boundSession) send({ type: "model_state", ...state(boundSession) });
       });
@@ -181,6 +189,7 @@ function commands(s) {
   return [
     ...s.extensionRunner
       .getRegisteredCommands()
+      .filter((c) => c.invocationName !== "side" && c.invocationName !== "btw")
       .map(({ invocationName: name, description, sourceInfo }) => ({ name, description, sourceInfo, source: "extension" })),
     ...s.promptTemplates.map(({ name, description, sourceInfo }) => ({ name, description, sourceInfo, source: "prompt" })),
     ...s.resourceLoader.getSkills().skills.map(({ name, description, sourceInfo }) => ({ name: "skill:" + name, description, sourceInfo, source: "skill" })),
@@ -190,6 +199,38 @@ function commands(s) {
 async function handle(command) {
   const s = runtime.session;
   switch (command.type) {
+    case "side_ask":
+      return side.ask(s, command);
+    case "side_cancel":
+      return side.cancel(command.requestId);
+    case "pico_refresh":
+      return appTools.refresh(s.getActiveToolNames(), (names) => s.setActiveToolsByName(names));
+    case "pico_message": {
+      if (s.isStreaming || s.isCompacting) throw Error("Session is busy.");
+      // Wait for acceptance, not the entire reply. A failed submission
+      // before agent_start must be reported to the sending session.
+      return new Promise((resolve, reject) => {
+        let accepted = false;
+        const off = s.subscribe((e) => {
+          if (e.type === "agent_start") {
+            accepted = true;
+            off();
+            resolve();
+          }
+        });
+        s.sendCustomMessage({ customType: "pico · " + command.sender, content: command.text, display: true }, { triggerTurn: true }).then(
+          () => {
+            off();
+            resolve();
+          },
+          (e) => {
+            off();
+            if (!accepted) reject(e);
+            else send({ type: "pico_delivery_error", error: e.message });
+          },
+        );
+      });
+    }
     case "prompt":
       // Acknowledge only after pi accepts the input, without blocking abort
       // or further input on completion of the whole turn.
@@ -266,6 +307,10 @@ async function handle(command) {
 const ready = mode.init();
 async function receive(line) {
   const command = JSON.parse(line);
+  if (command.type === "pico_reply") {
+    side.reply(command);
+    return appTools.reply(command);
+  }
   if (command.type === "extension_ui_response") return ui.answer(command);
   // session_start itself can show dialogs. Deliver their answers while
   // initialization is pending, but never let a chat prompt race startup.

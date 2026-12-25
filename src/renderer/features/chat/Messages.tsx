@@ -1,3 +1,7 @@
+import { openSide } from "../session/side";
+import { MessagesSquare } from "lucide-react";
+import { useUi } from "../../stores/ui";
+import { useApp } from "../../stores/app";
 import { memo, useState } from "react";
 import {
   ScanText,
@@ -171,6 +175,11 @@ export function ToolCard({
         {result?.durationMs != null && <span className="tool-dur">{formatDuration(result.durationMs)}</span>}
         <ChevronDown size={14} className={`chev${open ? " open" : ""}`} />
       </button>
+      {running && (
+        <button className="btn xs side-tool" onClick={() => openSide("Is the " + name + " tool making progress?")}>
+          <MessagesSquare size={13} /> Ask in side chat
+        </button>
+      )}
       {showBody && (
         <div className="tool-body">
           {edits ? (
@@ -277,6 +286,30 @@ export function BranchSwitcher({ siblings, onSwitch, disabled }: { siblings: Sib
 
 // ---------------------------------------------------------------- user message
 
+function ReferenceText({ text }: { text: string }) {
+  const parts = text.split(/(@\[[^\]\n]+\]\(pico:\/\/session\/[\w-]+\))/g);
+  return (
+    <>
+      {parts.map((part, i) => {
+        const match = /^@\[(.+)\]\(pico:\/\/session\/([\w-]+)\)$/.exec(part);
+        if (!match) return part;
+        const id = match[2]!;
+        return (
+          <button
+            key={i}
+            className="session-reference"
+            title="Open referenced session"
+            onClick={() => {
+              if (useApp.getState().sessions.some((s) => s.id === id)) useUi.getState().navigate({ kind: "session", id });
+            }}
+          >
+            @{match[1]}
+          </button>
+        );
+      })}
+    </>
+  );
+}
 export const UserMessage = memo(function UserMessage({
   entry,
   text,
@@ -349,7 +382,13 @@ export const UserMessage = memo(function UserMessage({
               ))}
             </div>
           )}
-          {raw ? <pre className="raw">{text}</pre> : <div className="user-text">{text}</div>}
+          {raw ? (
+            <pre className="raw">{text}</pre>
+          ) : (
+            <div className="user-text">
+              <ReferenceText text={text} />
+            </div>
+          )}
         </div>
       )}
       {!editing && entry && (
@@ -473,6 +512,21 @@ export const AssistantMessage = memo(function AssistantMessage({
         {entry && (
           <div className="msg-actions">
             {siblings && onSwitchBranch && <BranchSwitcher siblings={siblings} onSwitch={onSwitchBranch} disabled={busy} />}
+            {text && (
+              <button
+                className="icon-btn sm"
+                title="Ask in side chat"
+                aria-label="Ask in side chat"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  const sel = window.getSelection();
+                  const quote = (sel?.anchorNode && e.currentTarget.closest(".assistant")?.contains(sel.anchorNode) && sel.toString().trim()) || text;
+                  openSide("> " + quote.slice(0, 3500).replaceAll("\n", "\n> ") + "\n\n");
+                }}
+              >
+                <MessagesSquare size={14} />
+              </button>
+            )}
             {text && <CopyButton text={text} label="Copy answer" />}
             <button
               className={`icon-btn sm${raw ? " active" : ""}`}

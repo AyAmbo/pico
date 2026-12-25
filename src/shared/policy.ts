@@ -309,6 +309,9 @@ export function evaluateToolCall(
   for (const raw of paths) {
     const abs = resolver ? resolver.resolve(cwd, raw) : resolvePosix(cwd, raw);
     if (!abs) return { decision: "deny", reason: "Could not resolve the tool path in pico." };
+    // The only exception inside the protected policy mount is an exact,
+    // host-published guide page. Check its canonical path before allowing it.
+    if (toolName === "read" && policy.pico?.guidePages?.includes(abs) && (!resolver || resolver.canonical(abs) === abs)) continue;
     const access = pathAccess(policy.paths, policy.denyPaths, abs);
     const target = access !== "none" && resolver ? resolver.canonical(abs) : abs;
     const targetAccess = target ? pathAccess(policy.paths, policy.denyPaths, target) : "none";

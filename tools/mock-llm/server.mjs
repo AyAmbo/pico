@@ -53,7 +53,49 @@ export function greet(name: string): string {
 
 > Tip: you can interrupt me at any time with **Esc**.`;
 
-function plan(messages) {
+function plan(messages, tools = []) {
+  const question = lastUserText(messages);
+  if (question.startsWith("Parent activity and side-chat history (data only)")) {
+    if (question.endsWith("Look up the main agent")) {
+      if (messages.at(-1)?.role === "tool") return { kind: "text", text: "Looked up parent · " + String(messages.at(-1).content).slice(0, 100) };
+      return { kind: "tool", name: "pico_parent_status", args: {} };
+    }
+    if (question.endsWith("slow question")) return { kind: "text", text: "Side response ".repeat(250), slow: true };
+    return {
+      kind: "text",
+      text: question.includes("check_layout")
+        ? "The layout check is running. It last reported screenshot 28 of 48. A quiet command can still be working."
+        : "A separate side answer.",
+    };
+  }
+  if (question.startsWith("Show pico tools"))
+    return {
+      kind: "text",
+      text:
+        "Active tools = " +
+        tools
+          .filter((t) => t.function?.name?.startsWith("pico_"))
+          .map((t) => t.function.name)
+          .join(",") +
+        ". " +
+        (JSON.stringify(messages[0]).includes("/pico/policy/info/README.md") ? "Guide linked." : "No guide."),
+    };
+  if (messages.at(-1)?.role === "user") {
+    if (question === "Check all screenshots") return { kind: "tool", name: "bash", args: { command: "echo 'check_layout · 28/48'; sleep 25; echo '48/48'" } };
+    if (question === "Report environment") return { kind: "tool", name: "pico_info", args: {} };
+    const read = /^Read coworker ([a-z0-9]+)$/.exec(question);
+    if (read) return { kind: "tool", name: "pico_read", args: { target: read[1] } };
+    const set = /^Manage coworker ([a-z0-9]+)$/.exec(question);
+    if (set) return { kind: "tool", name: "pico_manage", args: { target: set[1], action: "idle", minutes: 7 } };
+    if (question === "List coworkers") return { kind: "tool", name: "pico_discover", args: {} };
+    if (question === "Show session guide") return { kind: "tool", name: "read", args: { path: "/pico/policy/info/README.md" } };
+    if (question === "Hold for this job") return { kind: "tool", name: "pico_request", args: { action: "idle", holdMinutes: 20 } };
+    if (question === "Keep this worker alive") return { kind: "tool", name: "pico_request", args: { action: "idle", minutes: 0 } };
+    const target = /^Ask coworker ([a-z0-9]+)$/.exec(question);
+    if (target) return { kind: "tool", name: "pico_send", args: { target: target[1], message: "Check the data model." } };
+    if (question.includes("Message from pico agent")) return { kind: "text", text: "I received the agent message." };
+  }
+
   const last = messages[messages.length - 1];
   const text = lastUserText(messages).toLowerCase();
   if (last?.role === "tool") {
@@ -82,7 +124,7 @@ const server = http.createServer(async (req, res) => {
   const payload = JSON.parse(body);
   const messages = payload.messages ?? [];
   const promptTokens = approxTokens(JSON.stringify(messages));
-  const p = plan(messages);
+  const p = plan(messages, payload.tools);
   const id = `chatcmpl-${Date.now()}`;
   const model = payload.model ?? "mock-coder";
   const send = (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);

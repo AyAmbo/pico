@@ -36,6 +36,11 @@ import { AccessView } from "../access/AccessView";
 import { PermissionsView } from "../permissions/PermissionsView";
 import { ContainerView } from "../container/ContainerView";
 import { SessionMetrics } from "../metrics/MetricsPage";
+import { MessagesSquare } from "lucide-react";
+import { SideChat } from "./SideChat";
+import { inheritGroup } from "../../stores/collaboration";
+import { openSide, type SideOpen } from "./side";
+import { ErrorBoundary } from "../../components/ErrorBoundary";
 import "./session.css";
 
 const TABS: { id: SessionTab; label: string; icon: React.ReactNode }[] = [
@@ -112,6 +117,15 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
   const load = useChat((c) => c.load);
   const chat = useChatSession(sessionId);
   const menu = useMenu();
+  const [side, setSide] = useState<SideOpen | null>(null);
+  useEffect(() => {
+    const show = (event: Event) => {
+      setTab(sessionId, "chat");
+      setSide((event as CustomEvent<SideOpen>).detail);
+    };
+    window.addEventListener("pico-side", show);
+    return () => window.removeEventListener("pico-side", show);
+  }, [sessionId, setTab]);
   const [editingTitle, setEditingTitle] = useState(false);
   const [title, setTitle] = useState("");
 
@@ -148,16 +162,23 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
   const stopRef = useRef(stopNow);
   stopRef.current = stopNow;
   useEffect(() => {
-    if (!stoppable) return;
+    if (!stoppable && !side) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       const t = e.target as HTMLElement | null;
+      if (side && tab === "chat") {
+        if (!t?.closest("[role=dialog],.menu")) {
+          e.preventDefault();
+          setSide(null);
+        }
+        return;
+      }
       if (t?.closest("input, textarea, select, [role=dialog], .menu, .xterm")) return;
       stopRef.current();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [stoppable]);
+  }, [stoppable, side, tab]);
 
   if (!s) {
     return (
@@ -173,7 +194,10 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
       icon: <GitFork size={15} />,
       onClick: async () => {
         const c = await call("session:clone", { sessionId }, "Fork failed");
-        if (c) navigate({ kind: "session", id: c.id });
+        if (c) {
+          await inheritGroup(sessionId, c);
+          navigate({ kind: "session", id: c.id });
+        }
       },
     },
     {
@@ -196,6 +220,14 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
       onClick: () => void call("session:stop", { sessionId }, "Stop failed"),
     },
     { separator: true, label: "" },
+    {
+      label: "Side chat history…",
+      icon: <MessagesSquare size={15} />,
+      onClick: () => {
+        setTab(sessionId, "chat");
+        setSide({ text: "", submit: false, history: true });
+      },
+    },
     ...sessionMenuItems(s),
   ];
 
@@ -205,7 +237,16 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
   };
 
   return (
-    <div className="session">
+    <div
+      className="session"
+      onKeyDownCapture={(e) => {
+        if (e.key === "Escape" && side && tab === "chat" && !e.nativeEvent.isComposing && !(e.target as HTMLElement).closest("[role=dialog],.menu,select")) {
+          e.stopPropagation();
+          e.preventDefault();
+          setSide(null);
+        }
+      }}
+    >
       <header className="s-head">
         <SidebarToggle />
         <StatusIcon status={s.status} unread={false} size={18} />
@@ -274,6 +315,15 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
               },
             ]}
           />
+          <button
+            className={"icon-btn side-open" + (side && tab === "chat" ? " active" : "")}
+            title="Side chat and live activity"
+            aria-label="Side chat"
+            aria-expanded={!!side && tab === "chat"}
+            onClick={() => (side && tab === "chat" ? setSide(null) : openSide())}
+          >
+            <MessagesSquare size={17} />
+          </button>
           {s.status === "paused" ? (
             <button className="icon-btn" aria-label="Resume" title="Resume" onClick={() => void call("session:resume", { sessionId }, "Resume failed")}>
               <Play size={17} />
@@ -332,24 +382,29 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
           </button>
         </div>
       )}
-      <div className="s-body">
-        {tab === "chat" && (mode === "chat" ? <ChatView session={s} /> : <TerminalView session={s} />)}
-        {tab === "chat" && !!chat?.pendingUi.length && (
-          <div className="session-requests" aria-label="Requests from pi">
-            {chat.pendingUi.map((req) =>
-              req.method === "select" && req.title.startsWith(APPROVAL_MARKER) ? (
-                <ApprovalCard key={req.id} sessionId={sessionId} req={req} />
-              ) : (
-                <ExtensionDialog key={req.id} sessionId={sessionId} req={req} />
-              ),
-            )}
-          </div>
-        )}
-        {tab === "files" && <FilesView session={s} />}
-        {tab === "access" && <AccessView sessionId={sessionId} session={s} />}
-        {tab === "permissions" && <PermissionsView sessionId={sessionId} />}
-        {tab === "container" && <ContainerView session={s} />}
-        {tab === "metrics" && <SessionMetrics sessionId={sessionId} />}
+      <div className="session-panes">
+        <div className="s-body">
+          {tab === "chat" && (mode === "chat" ? <ChatView session={s} /> : <TerminalView session={s} />)}
+          {tab === "chat" && !!chat?.pendingUi.length && (
+            <div className="session-requests" aria-label="Requests from pi">
+              {chat.pendingUi.map((req) =>
+                req.method === "select" && req.title.startsWith(APPROVAL_MARKER) ? (
+                  <ApprovalCard key={req.id} sessionId={sessionId} req={req} />
+                ) : (
+                  <ExtensionDialog key={req.id} sessionId={sessionId} req={req} />
+                ),
+              )}
+            </div>
+          )}
+          {tab === "files" && <FilesView session={s} />}
+          {tab === "access" && <AccessView sessionId={sessionId} session={s} />}
+          {tab === "permissions" && <PermissionsView sessionId={sessionId} />}
+          {tab === "container" && <ContainerView session={s} />}
+          {tab === "metrics" && <SessionMetrics sessionId={sessionId} />}
+        </div>
+        <ErrorBoundary label="side chat">
+          <SideChat session={s} opening={tab === "chat" ? side : null} close={() => setSide(null)} />
+        </ErrorBoundary>
       </div>
     </div>
   );

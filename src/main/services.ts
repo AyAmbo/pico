@@ -32,6 +32,7 @@ import { ProfileService } from "./profiles/profile-service";
 import { containerName } from "./sessions/launch";
 import { sessionPaths } from "./sessions/layout";
 import { SessionStore } from "./sessions/session-store";
+import { SideChats } from "./sessions/side-chat";
 import { SessionService } from "./sessions/session-service";
 
 const log = logger("services");
@@ -52,6 +53,7 @@ export class Services {
   readonly policy = new PolicyService();
   readonly profiles: ProfileService;
   readonly sessions: SessionService;
+  readonly side: SideChats;
   readonly files = new FileService();
   readonly packages: PackageService;
   readonly providers: ProviderService;
@@ -118,8 +120,13 @@ export class Services {
       sessionsChanged: (list) => this.send("sessions:changed", list),
       progress: (p) => this.send("task:progress", p),
       notify: (kind, meta, message, visible) => this.notify(kind, meta, message, visible),
+      chooseFolder: async (write) => {
+        const r = await dialog.showOpenDialog({ title: "Grant " + (write ? "read and write" : "read-only") + " access", properties: ["openDirectory"] });
+        return r.canceled ? undefined : r.filePaths[0];
+      },
       trash: this.trash,
     });
+    this.side = new SideChats(this.sessions, this.podman, this.ownerTag);
   }
 
   // ------------------------------------------------------------------ lifecycle
@@ -172,7 +179,7 @@ export class Services {
   async shutdown(): Promise<void> {
     this.loginPty?.kill();
     this.profiles.dispose();
-    await Promise.all([this.sessions.disposeAll(), this.updater.shutdown().catch((err) => log.warn("Stopping pi update failed", err))]);
+    await Promise.all([this.sessions.shutdown(), this.updater.shutdown().catch((err) => log.warn("Stopping pi update failed", err))]);
   }
 
   send<E extends IpcEventChannel>(channel: E, payload: IpcEvents[E]): void {
@@ -437,12 +444,13 @@ export class Services {
     this.send("toast", { id: `${Date.now()}-${Math.random()}`, kind, title, message, sessionId });
   }
 
-  private notify(kind: "finished" | "waiting" | "error", meta: SessionMeta, message: string, visible = false): void {
+  private notify(kind: "finished" | "waiting" | "error" | "activity", meta: SessionMeta, message: string, visible = false): void {
     const focused = this.window?.isFocused() ?? false;
-    if (kind !== "finished" && !(visible && focused))
-      this.toast(kind === "error" ? "error" : "warning", meta.title, kind === "waiting" ? "Needs your input" : message, meta.id);
+    if (kind === "activity" || (kind !== "finished" && !(visible && focused)))
+      this.toast(kind === "error" ? "error" : kind === "activity" ? "info" : "warning", meta.title, kind === "waiting" ? "Needs your input" : message, meta.id);
     if (!focused && this.settings.get().notifyOnFinish && Notification.isSupported()) {
-      const title = kind === "finished" ? `✓ ${meta.title}` : kind === "waiting" ? `⏸ ${meta.title} needs input` : `⚠ ${meta.title}`;
+      const title =
+        kind === "activity" ? meta.title : kind === "finished" ? `✓ ${meta.title}` : kind === "waiting" ? `⏸ ${meta.title} needs input` : `⚠ ${meta.title}`;
       const n = new Notification({
         title,
         body: kind === "waiting" ? message.replace(/^pico:approval .*/, "Tool approval requested") : message,

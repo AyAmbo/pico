@@ -134,6 +134,10 @@ export class RpcClient extends EventEmitter {
     });
   }
 
+  picoReply(id: string, value: unknown, error?: string): void {
+    this.write({ type: "pico_reply", id, value, error });
+  }
+
   /** Terminal frames are fire-and-forget, like extension UI responses. */
   terminal(type: "terminal_input" | "terminal_resize" | "terminal_visible", params: Record<string, unknown>): void {
     this.write({ ...params, type });

@@ -1,5 +1,6 @@
 // One SDK process per session serves chat and the live terminal. Lifecycle
 // changes are serialized and stale callbacks are ignored after a restart.
+import type { Activity, Watch } from "@shared/collaboration";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, writeFileSync } from "node:fs";
@@ -39,11 +40,14 @@ import { restoreTarget, samePosition } from "./branch-restore";
 import { driverCommand, type LaunchInput, type LaunchPlan } from "./launch";
 import type { ContainerTemplate } from "@shared/templates";
 import type { SessionPaths } from "./layout";
-import { listTranscripts, trimTranscript, TranscriptTail, transcriptMetadata } from "./transcript";
+import { listTranscripts, readTranscript, trimTranscript, TranscriptTail, transcriptMetadata } from "./transcript";
 
 const log = logger("session");
 
 export interface ControllerHost {
+  pico?(c: SessionController, tool: string, args: unknown, valid: () => boolean): Promise<unknown>;
+  settled?(c: SessionController, aborted: boolean): void;
+  stopped?(c: SessionController): void;
   /** Build a fresh launch plan (policy, mounts, args) for this session. */
   plan(meta: SessionMeta): Promise<{ plan: LaunchPlan; cmdInput: LaunchInput }>;
   /** Ensure the container exists/runs (container runtime only). */
@@ -65,7 +69,7 @@ export interface ControllerHost {
   emit(sessionId: string, epoch: string, seq: number, events: SessionEventPayload[]): void;
   emitTerminal(sessionId: string, viewId: string, data: string): void;
   summaryChanged(): void;
-  notify(kind: "finished" | "waiting" | "error", meta: SessionMeta, message: string): void;
+  notify(kind: "finished" | "waiting" | "error" | "activity", meta: SessionMeta, message: string): void;
   isViewed(sessionId: string): boolean;
 }
 
@@ -118,6 +122,12 @@ export class SessionController {
   private paused = false;
   private outcome: Outcome = "none";
   private lastError: string | null = null;
+  private lastToken?: number;
+  private lastOutput?: number;
+  private retry?: string;
+  watch?: Watch;
+  private sideRequests = new Map<string, (name: string, before?: string) => Promise<unknown>>();
+  private decisions = new Map<string, (ok: boolean) => void>();
   private pendingUi = new Map<string, ExtensionUiRequest>();
   private live: LiveState = { isStreaming: false, isCompacting: false, steeringQueue: [], followUpQueue: [], statusEntries: {}, widgets: {} };
   private stream: StreamState | null = null;
@@ -142,6 +152,7 @@ export class SessionController {
   private outbox: SessionEventPayload[] = [];
   private flushTimer: NodeJS.Timeout | null = null;
   private idleTimer: NodeJS.Timeout | null = null;
+  private hold?: { until: number; pid?: number };
   private editorCapture: { text: string | null } | null = null;
   private closingDriver = false;
   private opened = false;
@@ -193,6 +204,7 @@ export class SessionController {
   summary(): SessionSummary {
     return {
       ...this.meta,
+      idleHold: this.hold,
       hostApproved: this.meta.runtime !== "host" || this.host.hostApproved(this.meta),
       status: this.status,
       driver: this.driver,
@@ -542,6 +554,7 @@ export class SessionController {
     const next = { ...this.meta, rememberedApt: packages };
     this.host.saveMeta(next);
     this.meta = next;
+    this.refreshPolicy();
     this.changed();
   }
 
@@ -788,6 +801,10 @@ export class SessionController {
     this.busy = false;
     this.stream = null;
     this.pushStream();
+    this.hold = undefined;
+    this.host.stopped?.(this);
+    this.retry = undefined;
+    this.watch = undefined;
     this.cancelAllUi();
     if (!expected) {
       if (wasBusy || (code !== 0 && code !== null)) {
@@ -884,6 +901,8 @@ export class SessionController {
   /** Stop the active driver; resolves once the pi process has exited. */
   async stopDriver(force = false): Promise<void> {
     const gen = this.generation;
+    this.host.stopped?.(this);
+    this.hold = undefined;
     this.closingDriver = true;
     let unclean = force;
     try {
@@ -917,6 +936,92 @@ export class SessionController {
     }
   }
 
+  // Inspect the active branch without opening a second view or consuming UI events.
+  activity(): Activity {
+    return {
+      status: this.status,
+      hold: this.hold,
+      model: this.live.model ? this.live.model.provider + "/" + this.live.model.id : undefined,
+      streamingText: this.stream ? textOf(this.stream.content.filter((b) => b.type === "text")).slice(-1800) : undefined,
+      isCompacting: this.live.isCompacting,
+      lastError: this.lastError ?? undefined,
+      lastOutput: this.lastOutput,
+      lastToken: this.lastToken,
+      retry: this.retry,
+      waiting: this.pendingUi.size ? "Approval or input requested" : this.live.terminalDialog ? "Terminal input requested" : undefined,
+      sampledAt: Date.now(),
+      watch: this.watch,
+      tools: (this.stream?.runningTools ?? [])
+        .slice(0, 12)
+        .map((t) => ({ ...t, args: JSON.stringify(t.args ?? {}).slice(0, 1700), partial: t.partial?.slice(-3500) })),
+    };
+  }
+  recentHistory(limit = 12, before?: string, tools = false) {
+    const file = this.transcriptFile();
+    const entries = this.tail ? this.entries : file ? readTranscript(file).entries : [];
+    const leaf = this.live.leafId === undefined ? this.meta.leafId : this.live.leafId;
+    if (leaf && !entries.some((e) => e.id === leaf)) return [];
+    const path = activePath(buildIndex(entries), leaf, entries);
+    const out: { id: string; role: string; text: string }[] = [];
+    const end = before ? path.findIndex((e) => e.id === before) : path.length;
+    for (let i = end - 1; i >= 0 && out.length < limit; i--) {
+      const e = path[i]!,
+        m = e.message;
+      if (!m || !(["user", "assistant"].includes(m.role) || (tools && m.role === "toolResult"))) continue;
+      const text =
+        textOf(m.content) + (tools && Array.isArray(m.content) ? m.content.map((b) => (b.type === "toolCall" ? " [tool " + b.name + "]" : "")).join("") : "");
+      if (text) out.unshift({ id: e.id, role: m.role, text: text.slice(-1500) });
+    }
+    return out;
+  }
+  activeCall<T>(type: string, params: Record<string, unknown>, ms = 30000): Promise<T> {
+    if (!this.rpc || this.rpc.isClosed || this.closingDriver || this.starting || this.paused || this.restoringLeaf || this.meta.archived)
+      throw Error("This session is not ready. Start or resume it first.");
+    return this.rpc.call<T>(type, params, ms);
+  }
+  async sideCall<T>(requestId: string, params: Record<string, unknown>, read: (name: string, before?: string) => Promise<unknown>) {
+    if (this.sideRequests.size) throw Error("A side question is already running. Wait or cancel it first.");
+    this.sideRequests.set(requestId, read);
+    try {
+      return await this.activeCall<T>("side_ask", { requestId, ...params }, 185000);
+    } finally {
+      this.sideRequests.delete(requestId);
+    }
+  }
+  askPico(title: string, message: string) {
+    if (this.decisions.size >= 6) throw Error("Too many pending requests");
+    const id = "pico-" + randomUUID();
+    const request: ExtensionUiRequest = { id, method: "confirm", title, message };
+    this.pendingUi.set(id, request);
+    this.push({ kind: "ui", request });
+    this.changed();
+    this.host.notify("waiting", this.meta, title);
+    return new Promise<boolean>((resolve) => this.decisions.set(id, resolve));
+  }
+  revokeDecisions() {
+    for (const id of this.decisions.keys()) this.respondUi(id, { cancelled: true });
+  }
+  notice(message: string) {
+    this.push({ kind: "notice", level: "warning", message });
+    this.host.notify("activity", this.meta, message);
+  }
+  private observed(event: Watch) {
+    if (!this.watch || (this.watch !== event && event !== "finish")) return;
+    this.watch = undefined;
+    this.notice(event === "output" ? "New tool output received." : "Tool or agent finished.");
+  }
+  refreshPico() {
+    this.refreshPolicy();
+    if (this.rpc && !this.rpc.isClosed) void this.rpc.call("pico_refresh", {}, 5000).catch(() => undefined);
+  }
+  resetIdle() {
+    this.resetIdleTimer();
+  }
+  holdIdle(hold?: { until: number; pid?: number }) {
+    this.hold = hold;
+    this.resetIdleTimer();
+    this.changed();
+  }
   // ------------------------------------------------------------------ RPC events
 
   private onRpcEvent(rec: RpcRecord): void {
@@ -928,8 +1033,47 @@ export class SessionController {
     this.resetIdleTimer();
     const now = Date.now();
     switch (rec.type) {
+      case "side_open": {
+        if (this.terminalView && typeof rec.text === "string") this.push({ kind: "sideOpen", text: rec.text.slice(0, 12000) });
+        break;
+      }
+      case "side_lookup": {
+        const rpc = this.rpc,
+          id = rec.id,
+          read = this.sideRequests.get(String(rec.requestId));
+        if (!rpc || typeof id !== "string" || !read || typeof rec.reader !== "string") return;
+        void read(rec.reader, typeof rec.before === "string" ? rec.before : undefined)
+          .then(
+            (value) => rpc.picoReply(id, value),
+            (e) => rpc.picoReply(id, null, String(e.message ?? e)),
+          )
+          .catch(() => undefined);
+        break;
+      }
+      case "pico_delivery_error":
+        this.notice("Incoming agent message failed: " + String(rec.error).slice(0, 200));
+        break;
+      case "pico_request": {
+        const rpc = this.rpc,
+          gen = this.generation,
+          id = rec.id;
+        if (!rpc || typeof id !== "string" || typeof rec.tool !== "string" || !this.host.pico) return;
+        const valid = () => gen === this.generation && rpc === this.rpc && !rpc.isClosed && this.busy && !this.meta.archived;
+        void this.host
+          .pico(this, rec.tool, rec.args, valid)
+          .then(
+            (value) => {
+              if (valid()) rpc.picoReply(id, value);
+            },
+            (e) => {
+              if (rpc === this.rpc && !rpc.isClosed) rpc.picoReply(id, null, String(e.message ?? e));
+            },
+          )
+          .catch(() => undefined);
+        break;
+      }
       case "ui_closed":
-        if (typeof rec.id === "string" && this.pendingUi.delete(rec.id)) {
+        if (typeof rec.id === "string" && !this.decisions.has(rec.id) && this.pendingUi.delete(rec.id)) {
           this.push({ kind: "uiClosed", requestId: rec.id });
           this.changed();
         }
@@ -959,6 +1103,9 @@ export class SessionController {
         });
         break;
       case "agent_start":
+        this.lastToken = undefined;
+        this.lastOutput = undefined;
+        this.retry = undefined;
         if (!this.busy) {
           this.busy = true;
           this.outcome = "none";
@@ -979,6 +1126,7 @@ export class SessionController {
         break;
       }
       case "message_update": {
+        if ((rec.assistantMessageEvent as { delta?: string })?.delta) this.lastToken = now;
         if (!this.stream) this.stream = newStream(now);
         this.stream = applyAssistantEvent(this.stream, rec.assistantMessageEvent as never, now);
         this.pushStream();
@@ -1002,7 +1150,10 @@ export class SessionController {
         const s = this.stream ?? newStream(now);
         this.stream = {
           ...s,
-          runningTools: [...s.runningTools.filter((t) => t.id !== rec.toolCallId), { id: String(rec.toolCallId), name: String(rec.toolName), args: rec.args }],
+          runningTools: [
+            ...s.runningTools.filter((t) => t.id !== rec.toolCallId),
+            { id: String(rec.toolCallId), name: String(rec.toolName), args: rec.args, startedAt: now },
+          ],
         };
         this.pushStream();
         break;
@@ -1010,11 +1161,21 @@ export class SessionController {
       case "tool_execution_update": {
         if (!this.stream) break;
         const partial = toolPartialText(rec.partialResult);
-        this.stream = { ...this.stream, runningTools: this.stream.runningTools.map((t) => (t.id === rec.toolCallId ? { ...t, partial } : t)) };
+        if (partial && this.stream.runningTools.find((t) => t.id === rec.toolCallId)?.partial !== partial) {
+          this.lastOutput = now;
+          this.observed("output");
+        }
+        this.stream = {
+          ...this.stream,
+          runningTools: this.stream.runningTools.map((t) =>
+            t.id === rec.toolCallId ? { ...t, partial, updatedAt: partial && partial !== t.partial ? now : t.updatedAt } : t,
+          ),
+        };
         this.pushStream();
         break;
       }
       case "tool_execution_end": {
+        this.observed("finish");
         if (!this.stream) break;
         const runningTools = this.stream.runningTools.filter((t) => t.id !== rec.toolCallId);
         this.stream = runningTools.length || this.stream.content.length ? { ...this.stream, runningTools } : null;
@@ -1045,6 +1206,7 @@ export class SessionController {
         break;
       }
       case "auto_retry_start":
+        this.retry = "Retry " + String(rec.attempt) + " of " + String(rec.maxAttempts);
         this.push({
           kind: "notice",
           level: "warning",
@@ -1052,6 +1214,7 @@ export class SessionController {
         });
         break;
       case "auto_retry_end":
+        this.retry = undefined;
         if (!rec.success) this.push({ kind: "notice", level: "error", message: `Retry failed: ${String(rec.finalError ?? "")}` });
         break;
       case "session_info_changed":
@@ -1080,6 +1243,9 @@ export class SessionController {
   }
 
   private finishRun(aborted: boolean): void {
+    this.observed("finish");
+    this.retry = undefined;
+    this.revokeDecisions();
     this.busy = false;
     this.stream = null;
     this.pushStream();
@@ -1091,6 +1257,7 @@ export class SessionController {
       this.meta = { ...this.meta, unread: true };
       this.host.saveMeta(this.meta);
     }
+    this.host.settled?.(this, aborted);
     if (!aborted) this.host.notify("finished", this.meta, "Finished");
     this.changed();
     this.resetIdleTimer();
@@ -1110,6 +1277,7 @@ export class SessionController {
         return;
       }
       const id = req.id;
+      if (id.startsWith("pico-")) return;
       this.pendingUi.set(id, req);
       this.push({ kind: "ui", request: req });
       this.host.notify("waiting", this.meta, req.title || "Input needed");
@@ -1160,12 +1328,17 @@ export class SessionController {
   respondUi(requestId: string, response: ExtensionUiResponse): void {
     if (!this.pendingUi.has(requestId)) return;
     this.pendingUi.delete(requestId);
-    this.rpc?.respondUi(requestId, response as Record<string, unknown>);
+    const decision = this.decisions.get(requestId);
+    if (decision) {
+      this.decisions.delete(requestId);
+      decision("confirmed" in response && response.confirmed === true);
+    } else this.rpc?.respondUi(requestId, response as Record<string, unknown>);
     this.push({ kind: "uiClosed", requestId });
     this.changed();
   }
 
   private cancelAllUi(): void {
+    this.revokeDecisions();
     for (const id of this.pendingUi.keys()) {
       try {
         this.rpc?.respondUi(id, { cancelled: true });
@@ -1476,7 +1649,16 @@ export class SessionController {
     const minutes = this.idleStopMinutes();
     if (!minutes) return;
     this.idleTimer = setTimeout(() => {
-      if (this.busy || this.paused || this.pendingUi.size || this.live.terminalDialog || this.terminalView) return this.resetIdleTimer();
+      if (
+        (this.hold && this.hold.until > Date.now()) ||
+        this.sideRequests.size ||
+        this.busy ||
+        this.paused ||
+        this.pendingUi.size ||
+        this.live.terminalDialog ||
+        this.terminalView
+      )
+        return this.resetIdleTimer();
       log.info(`idle stop ${this.meta.id}`);
       void this.stopRuntime().catch((err) => log.warn(`idle stop failed for ${this.meta.id}`, err));
     }, minutes * 60_000);
@@ -1510,6 +1692,7 @@ export class SessionController {
         if (name) await this.host.syncPorts(name, previous).catch((restore) => log.warn("could not restore port forwards", restore));
         throw err;
       }
+      this.refreshPolicy();
       this.changed();
     });
   }

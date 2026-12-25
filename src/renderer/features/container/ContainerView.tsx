@@ -8,6 +8,7 @@ import { call, invoke } from "../../lib/api";
 import { useApp } from "../../stores/app";
 import { Segmented, Spinner, Toggle } from "../../components/primitives";
 import { toast } from "../../stores/ui";
+import { confirmDialog } from "../../components/dialogs";
 import { SessionSoftware } from "./SessionSoftware";
 import { PortForwardPanel } from "./PortForwardPanel";
 import "./container.css";
@@ -76,6 +77,16 @@ export function ContainerSettings({ sessionId }: { sessionId: string | null }) {
   const [vpnProfiles, setVpnProfiles] = useState<WireGuardProfile[]>([]);
   const [lan, setLan] = useState<string[]>([]);
   const sessionOverride = useSessionOverride(sessionId);
+  const hold = useApp((s) => s.sessions.find((x) => x.id === sessionId)?.idleHold);
+  const proceed = async (keys: string[]) =>
+    !hold ||
+    keys.every((k) => k === "idleStopMinutes") ||
+    (await confirmDialog({
+      title: "Change a worker with a background task?",
+      message: "A task has requested extra running time. Replacing this container can end that task.",
+      confirmLabel: "Continue",
+      danger: true,
+    }));
 
   useEffect(() => {
     void invoke("container:getDefaults", undefined).then(setDefaults);
@@ -95,6 +106,7 @@ export function ContainerSettings({ sessionId }: { sessionId: string | null }) {
   const isOver = (k: keyof ContainerConfig) => !!sessionId && k in override;
 
   const update = async (patch: Partial<ContainerConfig>) => {
+    if (!(await proceed(Object.keys(patch)))) return;
     if (sessionId) {
       const next = { ...override, ...patch };
       setOverride(next);
@@ -106,6 +118,7 @@ export function ContainerSettings({ sessionId }: { sessionId: string | null }) {
     }
   };
   const reset = async (k: keyof ContainerConfig) => {
+    if (!(await proceed([k]))) return;
     if (k === "network") setChoosingWireGuard(false);
     const { [k]: _, ...rest } = override;
     setOverride(rest);
@@ -327,6 +340,17 @@ export function ContainerSettings({ sessionId }: { sessionId: string | null }) {
           {numField("pidsLimit", "Process limit", "max processes")}
           {numField("idleStopMinutes", "Idle stop (min)", "0 = keep running")}
         </div>
+        {hold && sessionId && (
+          <div className="banner warn row wrap">
+            <span className="grow">
+              Idle stopping is suspended until {new Date(hold.until).toLocaleTimeString()}
+              {hold.pid && " or until PID " + hold.pid + " exits"}. Replacing this worker can end a background job.
+            </span>
+            <button className="btn sm" onClick={() => void call("session:releaseHold", { sessionId })}>
+              Restore idle timer
+            </button>
+          </div>
+        )}
       </div>
       <div className={`card${isOver("env") ? " over" : ""}`}>
         <div className="row" style={{ marginBottom: 8 }}>

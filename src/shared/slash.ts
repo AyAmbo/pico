@@ -13,6 +13,8 @@ export interface BuiltinCommand {
 }
 
 export const BUILTIN_COMMANDS: BuiltinCommand[] = [
+  { name: "side", args: "[question]", description: "Ask privately beside the running session", handling: "native" },
+  { name: "btw", args: "[question]", description: "Open a side chat", handling: "native" },
   { name: "model", args: "[provider/model]", description: "Select a model", handling: "native" },
   { name: "thinking", args: "[level]", description: "Set the thinking level", handling: "native" },
   { name: "scoped-models", description: "Configure models used for cycling", handling: "terminal" },

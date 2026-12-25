@@ -78,7 +78,7 @@ export interface StreamState {
   content: StreamBlock[];
   startedAt: number;
   firstTokenAt: number | null;
-  runningTools: { id: string; name: string; args: unknown; partial?: string }[];
+  runningTools: { id: string; name: string; args: unknown; partial?: string; startedAt?: number; updatedAt?: number }[];
 }
 
 export type StreamBlock =
@@ -95,6 +95,7 @@ export type SessionEventPayload =
   | { kind: "metric"; record: MetricRecord }
   | { kind: "metricsReset" }
   | { kind: "transcripts"; transcripts: string[]; active: string | null }
+  | { kind: "sideOpen"; text: string }
   | { kind: "editorText"; text: string };
 
 export interface SessionEvent {
@@ -136,6 +137,11 @@ export interface CommandResult {
 
 /** request channel -> [payload, result] */
 export interface IpcRequests {
+  "pico:get": [void, import("./collaboration").Collaboration];
+  "pico:change": [{ profileId: string; change: import("./collaboration").PicoChange }, import("./collaboration").Collaboration];
+  "pico:preview": [{ sessionId: string | null; profileId: string }, string];
+  "side:activity": [{ sessionId: string; sample?: boolean }, import("./collaboration").Activity];
+  "side:chat": [{ sessionId: string; profileId: string; action: import("./collaboration").SideAction }, import("./collaboration").SideResult];
   "app:state": [void, AppState];
   "app:uiReady": [void, { profileId: string | null; sessionId: string | null } | null];
   "app:recoverWindow": [void, void];
@@ -168,6 +174,7 @@ export interface IpcRequests {
   "session:delete": [{ sessionId: string; permanent?: boolean }, void];
   "session:start": [{ sessionId: string }, void];
   "session:recoverBranch": [{ sessionId: string }, CommandResult];
+  "session:releaseHold": [{ sessionId: string }, void];
   "session:stop": [{ sessionId: string }, void];
   "session:prompt": [PromptInput, { disposition: string }];
   "session:abort": [{ sessionId: string }, { restored: string[] }];
@@ -176,7 +183,7 @@ export interface IpcRequests {
   "session:bash": [{ sessionId: string; command: string; excludeFromContext: boolean; requestId: string }, { exitCode: number | null; output: string }];
   "session:abortBash": [{ sessionId: string }, void];
   "session:uiResponse": [{ sessionId: string; requestId: string; response: ExtensionUiResponse }, void];
-  "session:models": [{ sessionId: string }, PiModel[]];
+  "session:models": [{ sessionId: string; liveOnly?: boolean }, PiModel[]];
   "session:setModel": [{ sessionId: string; provider: string; modelId: string }, void];
   "session:cycleModel": [{ sessionId: string }, void];
   "session:setThinking": [{ sessionId: string; level: string }, void];
@@ -316,6 +323,11 @@ export type IpcResult<C extends IpcRequestChannel> = IpcRequests[C][1];
 
 /** Runtime allowlist (kept in sync with IpcRequests by the type below). */
 export const IPC_REQUEST_CHANNELS = [
+  "pico:get",
+  "pico:change",
+  "pico:preview",
+  "side:activity",
+  "side:chat",
   "app:state",
   "app:uiReady",
   "app:recoverWindow",
@@ -345,6 +357,7 @@ export const IPC_REQUEST_CHANNELS = [
   "session:delete",
   "session:start",
   "session:recoverBranch",
+  "session:releaseHold",
   "session:stop",
   "session:prompt",
   "session:abort",

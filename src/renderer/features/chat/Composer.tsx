@@ -4,6 +4,8 @@ import type { ImageContent, PiCommand } from "@shared/types";
 import { BRIDGE_COMMAND_PREFIX, BUILTIN_COMMANDS, rankCompletions, TERMINAL_ONLY_EXTENSION_COMMANDS, type CompletionItem } from "@shared/slash";
 import { invoke, pathForFile } from "../../lib/api";
 import { toast, useUi } from "../../stores/ui";
+import { sessionRef } from "@shared/collaboration";
+import { SESSION_MIME } from "../../stores/collaboration";
 import { useApp } from "../../stores/app";
 
 const drafts = new Map<string, string>();
@@ -143,9 +145,16 @@ export function Composer(p: ComposerProps) {
     if (mention) {
       const query = mention[2] ?? "";
       const start = caret - query.length - 1;
-      setPopup({ kind: "mention", query, start, items: [] });
+      const refs = useApp
+        .getState()
+        .sessions.filter((s) => !s.archived && s.id !== p.sessionId && s.title.toLowerCase().includes(query.toLowerCase()))
+        .slice(0, 8)
+        .map((s) => sessionRef(s));
+      setPopup({ kind: "mention", query, start, items: refs });
       void invoke("files:complete", { sessionId: p.sessionId, prefix: query })
-        .then((items) => setPopup((cur) => (cur?.kind === "mention" && cur.query === query ? { ...cur, items } : cur)))
+        .then((items) =>
+          setPopup((cur) => (cur?.kind === "mention" && cur.query === query ? { ...cur, items: query ? [...refs, ...items] : [...items, ...refs] } : cur)),
+        )
         .catch(() => undefined);
       setSel(0);
       return;
@@ -161,16 +170,22 @@ export function Composer(p: ComposerProps) {
       const next = `/${item.name} `;
       setText(next);
       setPopup(null);
-      requestAnimationFrame(() => ta.current?.setSelectionRange(next.length, next.length));
+      requestAnimationFrame(() => {
+        if (ta.current?.value === next) ta.current.setSelectionRange(next.length, next.length);
+      });
     } else {
       const item = popup.items[i];
       if (!item) return;
       const caret = ta.current?.selectionStart ?? text.length;
-      const next = `${text.slice(0, popup.start)}@${item}${item.endsWith("/") ? "" : " "}${text.slice(caret)}`;
+      const isRef = item.startsWith("@[") && item.includes("](pico://session/");
+      const inserted = (isRef ? "" : "@") + item + (item.endsWith("/") ? "" : " ");
+      const next = text.slice(0, popup.start) + inserted + text.slice(caret);
       setText(next);
       setPopup(null);
-      const pos = popup.start + item.length + 2;
-      requestAnimationFrame(() => ta.current?.setSelectionRange(pos, pos));
+      const pos = popup.start + inserted.length;
+      requestAnimationFrame(() => {
+        if (ta.current?.value === next) ta.current.setSelectionRange(pos, pos);
+      });
     }
   };
 
@@ -300,13 +315,13 @@ export function Composer(p: ComposerProps) {
     ? (p.disabledReason ?? "")
     : p.busy
       ? "Steer the agent (Enter) or queue a follow-up (Alt+Enter)…"
-      : "Message pi — / commands · @ files · ! shell";
+      : "Message pi — / commands · @ files or sessions · ! shell";
 
   return (
     <div
       className={`composer${dragOver ? " drag" : ""}${p.disabled ? " disabled" : ""}`}
       onDragOver={(e) => {
-        if (e.dataTransfer.types.includes("Files")) {
+        if (e.dataTransfer.types.includes("Files") || e.dataTransfer.types.includes(SESSION_MIME)) {
           e.preventDefault();
           setDragOver(true);
         }
@@ -315,6 +330,12 @@ export function Composer(p: ComposerProps) {
       onDrop={(e) => {
         e.preventDefault();
         setDragOver(false);
+        const id = e.dataTransfer.getData(SESSION_MIME);
+        if (id) {
+          const s = useApp.getState().sessions.find((x) => x.id === id && !x.archived);
+          if (s && s.id !== p.sessionId) setText((t) => (t ? t + " " : "") + sessionRef(s) + " ");
+          return;
+        }
         void addFiles([...e.dataTransfer.files]);
       }}
     >
@@ -355,11 +376,12 @@ export function Composer(p: ComposerProps) {
                 onMouseDown={(e) => (e.preventDefault(), accept(i))}
               >
                 <AtSign size={13} className="muted" />
-                <span className="popup-name mono ellipsis">{it}</span>
+                <span className="popup-name mono ellipsis">{it.startsWith("@[") ? it.slice(2, it.indexOf("](")) : it}</span>
+                {it.startsWith("@[") && <span className="popup-src">session</span>}
               </button>
             ))
           ) : (
-            <div className="popup-empty">No matching files</div>
+            <div className="popup-empty">No matching files or sessions</div>
           )}
         </div>
       )}

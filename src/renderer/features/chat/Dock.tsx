@@ -64,6 +64,7 @@ export function ApprovalCard({ sessionId, req }: { sessionId: string; req: Extra
 
 export function ExtensionDialog({ sessionId, req }: { sessionId: string; req: ExtensionUiRequest }) {
   const [value, setValue] = useState(req.method === "editor" ? (req.prefill ?? "") : "");
+  const picoRequest = req.id.startsWith("pico-");
   const cancel = () => respond(sessionId, req.id, { cancelled: true });
   return (
     <div className="dock-card dialog" role="dialog" aria-label={req.title}>
@@ -88,11 +89,11 @@ export function ExtensionDialog({ sessionId, req }: { sessionId: string; req: Ex
       )}
       {req.method === "confirm" && (
         <div className="row" style={{ justifyContent: "flex-end" }}>
-          <button className="btn sm" onClick={() => respond(sessionId, req.id, { confirmed: false })}>
-            No
+          <button className="btn sm" autoFocus={picoRequest} onClick={() => respond(sessionId, req.id, { confirmed: false })}>
+            {picoRequest ? "Deny" : "No"}
           </button>
-          <button className="btn sm primary" autoFocus onClick={() => respond(sessionId, req.id, { confirmed: true })}>
-            Yes
+          <button className="btn sm primary" autoFocus={!picoRequest} onClick={() => respond(sessionId, req.id, { confirmed: true })}>
+            {picoRequest ? "Allow once" : "Yes"}
           </button>
         </div>
       )}

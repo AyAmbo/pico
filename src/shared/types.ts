@@ -104,6 +104,7 @@ export interface PolicyOverride {
 
 /** What the bridge reads at runtime (written by pico, mounted read-only). */
 export interface BridgePolicyFile {
+  pico?: { tools: string[]; reminder: string; instructions: string; guidePages?: string[] };
   version: 1;
   tools: Record<string, Decision>;
   /** Path rules in the coordinate system of the pi process (container or host paths) */
@@ -250,6 +251,7 @@ export interface SessionMeta {
 }
 
 export interface SessionSummary extends SessionMeta {
+  idleHold?: { until: number; pid?: number };
   /** false for a host session not approved on this computer (e.g. from an imported profile) */
   hostApproved: boolean;
   status: SessionStatus;

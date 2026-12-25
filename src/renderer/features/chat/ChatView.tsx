@@ -1,3 +1,5 @@
+import { inheritGroup } from "../../stores/collaboration";
+import { openSide } from "../session/side";
 import { ChatImageScope } from "./ChatImage";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, Box, Monitor, RefreshCw, SquareTerminal } from "lucide-react";
@@ -181,6 +183,7 @@ function ChatConversation({ session }: { session: SessionSummary }) {
     async (entryId: string, position: "before" | "at", prefill?: string) => {
       const s = await call("session:fork", { sessionId: id, entryId, position }, "Fork failed");
       if (!s) return;
+      await inheritGroup(id, s);
       if (prefill) setComposerDraft(s.id, prefill);
       navigate({ kind: "session", id: s.id });
       toast("success", "Forked into a new session");
@@ -263,7 +266,10 @@ function ChatConversation({ session }: { session: SessionSummary }) {
           return true;
         case "clone": {
           const c = await call("session:clone", { sessionId: id }, "Clone failed");
-          if (c) navigate({ kind: "session", id: c.id });
+          if (c) {
+            await inheritGroup(id, c);
+            navigate({ kind: "session", id: c.id });
+          }
           return true;
         }
         case "compact":
@@ -328,6 +334,15 @@ function ChatConversation({ session }: { session: SessionSummary }) {
 
   const onSubmit = useCallback(
     async (text: string, images: ImageContent[], delivery: "steer" | "followUp"): Promise<boolean> => {
+      const side = /^\/(?:side|btw)(?:\s+([\s\S]*))?$/.exec(text);
+      if (side) {
+        if (images.length) {
+          toast("warning", "Side questions currently accept text only.");
+          return false;
+        }
+        openSide(side[1], !!side[1]);
+        return true;
+      }
       stick.current = true;
       const bang = parseBang(text);
       if (bang && !images.length) {

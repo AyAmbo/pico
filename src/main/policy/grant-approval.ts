@@ -66,6 +66,13 @@ export function signGrant(g: { id: string; mode: AccessMode }, scope: string, ca
   return createHmac("sha256", machineKey()).update(`${scope}\n${g.id}\n${canonicalPath}\n${g.mode}`).digest("hex").slice(0, 32);
 }
 
+/** Bind the Pico grants and their group memberships to this profile and machine. */
+export function signCollaboration(profile: string, data: unknown): string {
+  return createHmac("sha256", machineKey())
+    .update("collaboration\n" + profile + "\n" + JSON.stringify(data))
+    .digest("hex");
+}
+
 /**
  * Host sessions run pi (and its extensions) directly on this computer. Like folder grants they
  * must be approved here: an imported profile cannot carry that approval.

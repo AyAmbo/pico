@@ -84,3 +84,150 @@
     flex-basis: 60%;
   }
 }
+.perm {
+  container-type: inline-size;
+}
+.perm-toolbar,
+.pico-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.perm-toolbar .input {
+  width: 12em;
+  min-width: 9em;
+}
+.perm-section,
+.perm-row,
+.pico-rule,
+.pico-add {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.perm-row .perm-desc {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.pico-section {
+  padding: 10px 12px;
+}
+.pico-heading {
+  width: 100%;
+  text-align: left;
+  padding: 5px 6px;
+  font-size: 14px;
+}
+.pico-heading[aria-expanded="true"] {
+  padding-bottom: 12px;
+}
+.pico-heading[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.pico-heading .muted {
+  margin-left: auto;
+  font-size: 12px;
+}
+.pico-rule {
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  padding: 10px 12px;
+  margin: 10px 0;
+}
+.pico-note,
+.pico-log {
+  font-size: 12px;
+  line-height: 1.55;
+  padding: 6px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.pico-log > div {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.pico-add {
+  margin: 8px;
+}
+.pico-add select,
+.perm-row select {
+  max-width: 100%;
+  width: 14em;
+  min-width: 0;
+}
+.perm-row .pico-number {
+  max-width: 10em;
+}
+.pico-section .perm-row,
+.perm-row:has(select),
+.perm-row:has(textarea) {
+  flex-wrap: wrap;
+}
+.perm-row textarea {
+  flex: 1 1 100%;
+  min-height: 64px;
+}
+@container (max-width:500px) {
+  .perm-row {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .perm-label {
+    flex-basis: 60%;
+  }
+  .perm-row .segmented {
+    margin-left: auto;
+  }
+  .perm-row.indent {
+    padding-left: 6px;
+  }
+  .perm-sub {
+    margin-left: 8px;
+  }
+  .perm-row .reset-spacer {
+    display: none;
+  }
+}
+.pico-heading {
+  background: transparent;
+  border: none;
+  border-radius: var(--r-md);
+}
+.pico-heading:hover {
+  background: var(--bg-hover);
+}
+.pico-heading strong {
+  font-weight: 600;
+}
+.pico-section .perm-row.over {
+  margin: 4px 0;
+}
+.pico-section .perm-desc {
+  color: var(--text-2);
+  margin-top: 3px;
+}
+.pico-rule summary,
+.pico-note summary {
+  cursor: pointer;
+}
+.pico-rule summary {
+  font-size: 13px;
+}
+.pico-rule[open] summary {
+  margin-bottom: 10px;
+}
+.pico-note pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  max-height: 14em;
+  overflow: auto;
+}
+.perm.filtered .perm-section:not(:has(.perm-row, .pico-rule, .pico-add)),
+.perm.filtered:has(.perm-row, .pico-rule, .pico-add) .no-match {
+  display: none;
+}
+.perm.filtered .pico-note:not(:has(+ .pico-rule, + .pico-add)) {
+  display: none;
+}

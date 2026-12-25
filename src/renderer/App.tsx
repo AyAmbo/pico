@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from "lucide-react";
 import { on, invoke, call } from "./lib/api";
 import { applyTheme } from "./lib/theme";
+import { refreshCollaboration } from "./stores/collaboration";
 import { useApp } from "./stores/app";
 import { useChat } from "./stores/chat";
 import { useUi } from "./stores/ui";
@@ -132,6 +133,7 @@ export function App() {
     let active = true;
     const start = async () => {
       await Promise.all([invoke("app:state", undefined).then(setState), invoke("sessions:list", undefined).then(setSessions)]);
+      refreshCollaboration();
       if (!active) return;
       const resume = await invoke("app:uiReady", undefined);
       if (!active || !resume) return;
@@ -151,9 +153,13 @@ export function App() {
         // Sessions of another profile must not keep their chat state.
         if (useApp.getState().state?.activeProfile?.id !== s.activeProfile?.id) useChat.getState().reset();
         setState(s);
+        refreshCollaboration();
         void invoke("sessions:list", undefined).then(setSessions);
       }),
-      on("sessions:changed", setSessions),
+      on("sessions:changed", (s) => {
+        setSessions(s);
+        refreshCollaboration();
+      }),
       on("session:event", (e) => useChat.getState().applyEvent(e)),
       on("toast", (t) => useUi.getState().pushToast(t)),
       on("task:progress", (t) => useUi.getState().upsertTask(t)),

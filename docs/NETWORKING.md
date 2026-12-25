@@ -1,0 +1,41 @@
+# Networking and port forwarding
+
+[pico home](../README.md) · [Guides](README.md) · [Screenshots](GALLERY.md) · [FAQ](FAQ.md)
+
+## Choose a network
+
+Set a default in **Settings → Containers** or open the session’s **Container** tab and choose **Network mode**. Finish running jobs before changing modes. The container may need to be [replaced](CONTAINERS.md#keep-tools-across-container-changes).
+
+| Mode | What the session can reach |
+| --- | --- |
+| **Full internet** | The internet and your local network |
+| **LAN only** | Local services, with DNS off by default |
+| **LAN + allowlist** | The LAN plus HTTP and HTTPS connections to allowed hosts. Enable provider access if you use a cloud model. |
+| **WireGuard** | The VPN, plus any direct host ports or LAN exceptions you choose |
+
+In LAN and WireGuard modes a helper sets up the network before the session starts. If setup fails, pico keeps the session stopped. [APT downloads](CONTAINERS.md#install-software-inside-a-session) follow the session rules. [Template builds](CONTAINERS.md#choose-a-container-template) and [pi updates](GETTING_STARTED.md#updates) use separate connections.
+
+## Preview a container website
+
+In a session’s **Container** tab, open **Port forwarding**. Enter the port used by the web server,
+such as `3000` or `5173`, then choose **Add forward**. Open the
+`127.0.0.1` link in your browser. The local port can be left blank to pick a free port, or set
+explicitly to keep the same URL across restarts.
+
+Adding or removing a forward takes effect while the container is running. Forwarding listens on
+localhost and is saved with the session. Leaving the local port blank can give you a new URL the
+next time the container starts.
+
+## Use a local model with WireGuard
+
+In the session’s **Container** tab, choose **WireGuard** and import a full-tunnel client `.conf` with one peer and no hooks.
+By default all traffic goes through the VPN. To reach a local model, choose the exception that fits your setup.
+
+- **On this computer**, add `1234` under **Direct host ports (TCP)** for a provider at `http://host.containers.internal:1234/v1`. Use the port your server listens on. This gives the session direct TCP access to that port.
+- **On another LAN device**, enable **Allow direct LAN access** and use the server’s local IP. An empty subnet list uses detected private networks. Enter a CIDR such as `192.168.0.10/32` to allow a single device.
+
+Set profile defaults in **Settings → Containers**. DNS stays on the VPN, including when a resolver shares a subnet with a local device. If the file omits DNS, pico uses `1.1.1.1` through the tunnel. The host resolves the VPN endpoint at startup.
+
+WireGuard needs Linux kernel support. Use a distinct client configuration for each simultaneous session. Imported files contain private keys and travel with the profile.
+
+A forward lets your browser reach a service **inside** a container. A direct host port lets the container reach a service **on your computer**. Enable only the direction you need.

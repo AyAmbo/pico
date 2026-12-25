@@ -1,3 +1,5 @@
+import { AgentAccess } from "./agent-access";
+import { updateGuide } from "./guide";
 import { TemplateStore, type TemplateImages } from "../container/templates";
 import { type SoftwareService } from "../container/software";
 import { packageList, type ContainerTemplate, type SoftwareInfo } from "@shared/templates";
@@ -55,6 +57,7 @@ import { completeTranscript, listTranscripts, readTranscript, searchTranscript }
 const log = logger("sessions");
 
 export interface SessionServiceDeps {
+  chooseFolder?: (write: boolean) => Promise<string | undefined>;
   podman: Podman;
   sandbox: Sandbox;
   containers: ContainerRuntime;
@@ -71,7 +74,7 @@ export interface SessionServiceDeps {
   emitTerminal(sessionId: string, viewId: string, data: string): void;
   sessionsChanged(list: SessionSummary[]): void;
   progress(p: TaskProgress): void;
-  notify(kind: "finished" | "waiting" | "error", meta: SessionMeta, message: string, visible: boolean): void;
+  notify(kind: "finished" | "waiting" | "error" | "activity", meta: SessionMeta, message: string, visible: boolean): void;
   trash(path: string): Promise<void>;
 }
 
@@ -113,6 +116,21 @@ interface ProfileCtx {
 }
 
 export class SessionService {
+  access?: AgentAccess;
+  runningControllers() {
+    return this.controllers.values();
+  }
+  isCurrent(c: SessionController) {
+    return !this.switching && !this.deleting.has(c.meta.id) && this.controllers.get(c.meta.id) === c;
+  }
+  saveIdle(c: SessionController, minutes: number) {
+    const next = { ...c.meta, containerOverride: { ...c.meta.containerOverride, idleStopMinutes: minutes } };
+    this.requireStore().save(next);
+    c.meta = next;
+    c.resetIdle();
+    c.refreshPolicy();
+    this.notifyChanged();
+  }
   private profile: Profile | null = null;
   private profileDir = "";
   private store: SessionStore | null = null;
@@ -137,6 +155,7 @@ export class SessionService {
       this.profile = profile;
       this.profileDir = profileDir;
       this.store = profile ? new SessionStore(profileDir) : null;
+      this.access = profile ? new AgentAccess(this, this.d, profileDir, profile.id, () => this.notifyChanged()) : undefined;
       this.visible = null;
       if (profile) {
         mkdirSync(join(profileDir, "sessions"), { recursive: true });
@@ -155,6 +174,13 @@ export class SessionService {
 
   get activeProfile(): Profile | null {
     return this.profile;
+  }
+
+  async shutdown(): Promise<void> {
+    // A renderer opening another session during quit must not start a new worker
+    // after the list of controllers to dispose has been captured.
+    this.switching = true;
+    await this.disposeAll();
   }
 
   async disposeAll(): Promise<void> {
@@ -248,6 +274,12 @@ export class SessionService {
   private host(ctx: ProfileCtx): ControllerHost {
     return {
       plan: (meta) => this.planFor(meta, ctx),
+      pico: async (c, tool, args, valid) => {
+        if (!this.access || this.store !== ctx.store) throw Error("Profile closed");
+        return this.access.request(c, tool, args, valid);
+      },
+      settled: (c, aborted) => this.access?.settled(c, aborted),
+      stopped: (c) => this.access?.stopped(c),
       prepareSoftware: (plan, user, packages, retry) => this.d.software.prepare(plan, user, packages, retry),
       ensureContainer: (plan, onLog) => this.d.containers.ensure(plan, onLog),
       syncPorts: (name, ports, strictPort) => this.d.containers.syncPorts(name, ports, strictPort),
@@ -404,6 +436,8 @@ export class SessionService {
       policyDirHost: paths.policyDir,
       resourceReads: plan.resourceReads.filter((resource) => policy[resource.kind][resource.id] !== false).map((resource) => resource.path),
     });
+    if (this.store === ctx.store && this.access)
+      updateGuide(paths, meta, this.access.store.settings(meta.id), bp, this.d.policy.containerEffective(profileDir, meta));
     this.d.policy.writeBridgePolicy(paths.policyFile, bp);
   }
 
@@ -461,6 +495,7 @@ export class SessionService {
       const dir = sessionPaths(ctx.profileDir, id).dir;
       if (permanent) await rm(dir, { recursive: true, force: true });
       else await trashOrExplain(this.d.trash, dir);
+      if (this.store === ctx.store) this.access?.store.forget(id);
     } finally {
       this.deleting.delete(id);
       this.notifyChanged();

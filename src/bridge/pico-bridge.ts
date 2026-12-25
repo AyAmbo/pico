@@ -50,6 +50,7 @@ interface Api {
   getCommands(): { name: string; description?: string; source?: string; sourceInfo?: SourceInfo }[];
 }
 
+const APP_TOOLS = new Set(["pico_info", "pico_request", "pico_discover", "pico_read", "pico_send", "pico_manage"]);
 const POLICY_FILE = process.env.PICO_POLICY_FILE ?? "";
 const STATE_DIR = process.env.PICO_STATE_DIR ?? "";
 export const APPROVAL_MARKER = "pico:approval ";
@@ -167,7 +168,10 @@ export default function picoBridge(pi: Api): void {
 
   const publishInventory = () => {
     try {
-      const tools = pi.getAllTools().map((t) => ({ name: t.name, description: t.description, sourceInfo: t.sourceInfo }));
+      const tools = pi
+        .getAllTools()
+        .filter((t) => !APP_TOOLS.has(t.name))
+        .map((t) => ({ name: t.name, description: t.description, sourceInfo: t.sourceInfo }));
       const commands = pi
         .getCommands()
         .filter((c) => !c.name.startsWith("pico-"))
@@ -178,45 +182,11 @@ export default function picoBridge(pi: Api): void {
     }
   };
 
-  if (process.env.PICO_CONTAINER === "1" && process.env.PICO_TOOLS_DIR === "/pico/tools") {
-    pi.on("before_agent_start", (event: { systemPrompt: string }) => {
-      const dirs = (process.env.PATH ?? "").split(":").filter((d) => d.startsWith("/"));
-      const tools = [
-        "python3",
-        "pip",
-        "convert",
-        "identify",
-        "magick",
-        "file",
-        "pdftoppm",
-        "pdftotext",
-        "tesseract",
-        "ffmpeg",
-        "ffprobe",
-        "gcc",
-        "cmake",
-        "make",
-        "gdb",
-        "git",
-        "rg",
-        "node",
-        "npm",
-      ].filter((n) => dirs.some((d) => existsSync(join(d, n))));
-      const libraries = ["numpy", "pandas", "matplotlib", "scipy"].filter((name) => existsSync(join("/usr/lib/python3/dist-packages", name)));
-      const packages = process.env.PICO_TEMPLATE_PACKAGES;
-      const hints = [
-        "Session software: " + tools.join(", ") + ".",
-        existsSync("/usr/lib/python3/dist-packages/PIL") ? "Pillow (PIL) is installed for Python image work." : "",
-        libraries.length ? "Python libraries: " + libraries.join(", ") + "." : "",
-        packages ? "Template extras: " + packages + "." : "",
-        "This session's /pico/tools home persists across container replacements. Use ~/.local/bin for executables and npm install -g for Node tools.",
-        tools.includes("pip") ? "Use python3 -m pip install in the active session environment." : "",
-        "System packages may reset when the container is replaced. Downloads follow session network rules.",
-      ];
-      return { systemPrompt: event.systemPrompt + "\n\n" + hints.filter(Boolean).join(" ") };
-    });
-  }
-
+  pi.on("before_agent_start", (event: { systemPrompt: string }) => {
+    const settings = loadPolicy().pico;
+    const hint = [settings?.reminder, settings?.instructions].filter(Boolean).join("\n");
+    if (hint) return { systemPrompt: event.systemPrompt + "\n\n" + hint };
+  });
   pi.on("session_start", (_e, ctx) => {
     mode = ctx.mode ?? (ctx.hasUI ? "tui" : "print");
     navigation = undefined;
@@ -262,6 +232,8 @@ export default function picoBridge(pi: Api): void {
   // ---------------------------------------------------------------- permissions
   pi.on("tool_call", async (event: { toolName: string; input: Record<string, unknown> }, ctx) => {
     const policy = loadPolicy();
+    if (APP_TOOLS.has(event.toolName))
+      return policy.pico?.tools.includes(event.toolName) ? undefined : { block: true, reason: "Disabled in pico permissions." };
     const check = evaluateToolCall(policy, ctx.cwd, event.toolName, event.input ?? {}, toolPathResolver);
     if (check.decision === "deny") return { block: true, reason: check.reason ?? "Blocked by pico permissions." };
     if (check.decision === "ask") {

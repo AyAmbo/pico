@@ -63,6 +63,11 @@ export function registerIpc(s: Services, windows: WindowManager): void {
     if (!d) throw new Error("No active profile");
     return d;
   };
+  const access = (profileId?: string) => {
+    const a = sess().access;
+    if (!a || (profileId !== undefined && a.store.data.profileId !== profileId)) throw Error("Active profile changed.");
+    return a;
+  };
   const templates = () => new TemplateStore(profileDir());
   const task = (taskId: string, title: string, fn: (log: (line: string) => void) => Promise<CommandResult>) => s.runTask(taskId, title, fn);
 
@@ -108,6 +113,14 @@ export function registerIpc(s: Services, windows: WindowManager): void {
       void shell.openPath(s.profiles.dir(id(p.id)));
     },
 
+    "pico:get": () => access().store.data,
+    "pico:preview": (p) => access(id(p.profileId)).preview(p.sessionId ? id(p.sessionId) : null),
+    "pico:change": (p) => access(id(p.profileId)).edit(p.change),
+    "side:activity": (p) => s.side.activity(sess().controller(id(p.sessionId)), p.sample === true),
+    "side:chat": (p) => {
+      access(id(p.profileId));
+      return s.side.act(sess().controller(id(p.sessionId)), p.action);
+    },
     "sessions:list": () => sess().list(),
     "sessions:create": (p) =>
       sess().create({
@@ -141,6 +154,7 @@ export function registerIpc(s: Services, windows: WindowManager): void {
       await sess().controller(id(p.sessionId)).recoverBranch();
       return { ok: true };
     },
+    "session:releaseHold": (p) => sess().controller(id(p.sessionId)).holdIdle(),
     "session:stop": (p) => sess().controller(id(p.sessionId)).stopRuntime(),
     "session:prompt": (p) => {
       const controller = sess().controller(id(p.sessionId));
@@ -170,7 +184,12 @@ export function registerIpc(s: Services, windows: WindowManager): void {
       sess()
         .controller(id(p.sessionId))
         .respondUi(str(p.requestId, "requestId", 200), obj(p.response) as ExtensionUiResponse),
-    "session:models": async (p) => (await sess().controller(id(p.sessionId)).rpcCall<{ models: never[] }>("get_available_models")).models ?? [],
+    "session:models": async (p) => {
+      const c = sess().controller(id(p.sessionId));
+      type Models = { models: never[] };
+      const result = p.liveOnly ? await c.activeCall<Models>("get_available_models", {}) : await c.rpcCall<Models>("get_available_models");
+      return result.models ?? [];
+    },
     "session:setModel": async (p) => {
       await sess()
         .controller(id(p.sessionId))

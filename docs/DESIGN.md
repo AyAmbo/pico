@@ -1,6 +1,21 @@
 # How pico works
 
+[pico home](../README.md) · [Guides](README.md) · [Build and test](BUILD.md)
+
 pico is an Electron desktop app. The main process owns profiles, files, Podman and pi. A React renderer displays session state through a typed preload API. Closing or rebuilding a renderer does not transfer ownership of a running agent.
+
+## Session architecture
+
+```
+pico (Electron main)                                     session container (podman)
+ ├─ SessionController ── podman exec -i ───────────────▶  one pi SDK session
+ │    ├─ Chat      ◀─────────────────────────────────▶  commands and streamed events
+ │    └─ Terminal  ◀─────────────────────────────────▶  pi InteractiveMode
+ ├─ pico-bridge (pi extension, loaded into every pi) ◀──  permissions · approvals · inventory · metrics
+ ├─ policy files (read-only mount)                        /workspace       ← session workspace
+ ├─ transcript tailer                                     /grants/<name>   ← granted folders (ro/rw)
+ └─ podman image + network rules                          /pico/{agent,session,state,runtime,policy}
+```
 
 ## Where to start
 
@@ -39,6 +54,14 @@ The profile library stores named revisions. Each session saves a complete copy o
 Template workers mount the managed pi versions read-only and choose the version when launching the session host. The updater stages downloads outside this mount. The worker identity includes mounts, image and effective network settings. Changing model context alone keeps the existing worker. Positive resource limits can be applied with Podman update and checked after startup. Older sessions keep their original mounts and creation labels until they opt in.
 
 The session tools directory is private to the session. After the worker’s network is ready, pico initializes its Python environment and checks selected APT packages as the session user. Inspection compares manual APT selections to the clean image and scans Python and npm metadata inside the worker. A failed restore reports missing packages and supports retry. The main process never runs the session’s installed programs on the desktop.
+
+## Agent access and side conversations
+
+A profile owns its groups, scopes and activity log. The host signs the profile ID, layout and authorization data together with a machine-local key. An unverified import keeps the group layout and starts with Pico access disabled. The main process binds a request to its controller, checks the active profile and resolves the most specific rule. Approval decisions live in the host. Pending messages are held in memory and checked again at delivery. Agent messages use a labeled pi custom message so a leading command cannot become a user slash command.
+
+The guide uses the existing read-only policy mount. The file tool accepts only exact published guide paths with matching canonical destinations. Turning it on leaves the worker mount set unchanged. The prompt preview uses the same generator as the bridge.
+
+A side question uses a separate completion and cancellation signal in the session’s existing model runtime. Its inputs are bounded visible text, live activity and the selected side conversation. Five read-only lookups are scoped to the parent for the lifetime of the request. The main process samples Podman only for the matching worker. Side history is a separate file alongside session metadata. Promotion writes a new session transcript containing only the selected side conversation.
 
 ## Data and trust
 

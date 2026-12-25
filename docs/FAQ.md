@@ -1,0 +1,69 @@
+# Frequently asked questions
+
+[pico home](../README.md) · [Guides](README.md) · [Screenshots](GALLERY.md)
+
+[Setup and updates](#setup-and-updates) · [Running tasks](#running-tasks) · [Window recovery](#window-recovery) · [Session recovery](#session-recovery)
+
+## Setup and updates
+
+### Where are my settings and sessions?
+
+By default they live in `pico-data/` beside the AppImage. See the [folder layout](GETTING_STARTED.md#data-layout) before moving or backing up profiles. Profiles can contain secrets.
+
+### Do I need to update pi when I update pico?
+
+You can update them independently. Existing data folders keep their selected pi version. [Update pi or switch back](GETTING_STARTED.md#updates) from **Settings → pi runtime**. Downloading a new version requires Podman.
+
+### Why does my local model disappear when I enable WireGuard?
+
+A full tunnel sends traffic through the VPN. Add a [direct host port or LAN exception](NETWORKING.md#use-a-local-model-with-wireguard) for the model server.
+
+### Why is the old context limit still showing?
+
+After editing `models.json`, restart pi in the affected session when prompted. Wait for active work to finish first. During a run the meter updates as messages and tool results arrive.
+
+## Running tasks
+
+### Is my agent stuck?
+
+Open **Side chat → Live details**. Check the last output, elapsed time, retries and pending approvals. Choose **Diagnostics only** to avoid another model request. A [side question](SESSIONS.md#side-chat) can queue behind a busy local model.
+
+### Why did a background job stop?
+
+The [idle timer](CONTAINERS.md#background-jobs) can stop a container even when a background process is still running. Set it to `0` to disable it for that session and keep pico open.
+
+### Why did an installed package disappear?
+
+Changing mounts, networking or the base image can replace a container. [Keep tools in the session](CONTAINERS.md#keep-tools-across-container-changes), remember APT packages or add them to a template. Check the session network if a restore fails.
+
+### Can I remove a bad turn without forking?
+
+Use **Delete from here** on the first message you want to remove. It also removes later messages and tool results on that branch. It cannot undo edits to your files. [Read about images and history](SESSIONS.md#images-and-history).
+
+## Window recovery
+
+### What if the window is black or frozen?
+
+pico automatically reopens a crashed window and reconnects to the active session. If the window crashes again within a minute, pico opens the home screen. A persistent freeze brings up a **Reopen window** prompt.
+
+If the window stays black, press **Ctrl+Shift+R** in pico. If the shortcut doesn't respond, run the same AppImage again from its folder while pico is still running.
+
+```bash
+./pico-0.1.15-x86_64.AppImage --recover-window
+```
+
+Both actions replace the window while agents and containers continue running. Pico restores saved chat history and keeps a copy of draft text in memory. You may need to reattach unsent images or reenter unsaved settings. Closing pico normally ends the app and can interrupt running work.
+
+For recurring display failures, check the `[window]` lines in `pico-data/logs/pico.log` around the time of the failure. Once your agents finish, you can quit and launch the AppImage with `--disable-gpu` to test software rendering.
+
+## Session recovery
+
+### What if pico cannot confirm the saved branch?
+
+Open the existing session in the updated AppImage. Pico tracks extension commands such as `/perma on` across chat, terminal and restarts, even before your first prompt.
+
+If an extension cancels a branch switch or a saved entry is missing, **Retry** tries the saved position again. **Open latest branch** opens the last recorded position after confirmation. It keeps all branches and sends no prompt. Check the conversation before continuing.
+
+Older retries could leave permanent context off. Check `/perma status`. To return to an earlier saved state, enter `/tree`, turn on **Show extension states** and select the intended `pi-permanent-context/state-v1 · On` entry. This moves the conversation back to that point. Extensions may update their files when you switch branches.
+
+If recovery still fails, keep the original profile intact. When reporting an issue, remove personal paths and credentials and follow the [private reporting guidance](../SECURITY.md#report-a-problem-privately).

@@ -1133,3 +1133,16 @@ button.marker:hover {
   object-fit: contain;
   pointer-events: none;
 }
+.session-reference {
+  font: inherit;
+  font-weight: 600;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  border-radius: var(--r-sm);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  padding: 1px 5px;
+}
+.side-tool {
+  margin: 6px 10px;
+}

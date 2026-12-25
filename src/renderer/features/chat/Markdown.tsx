@@ -1,6 +1,8 @@
 import { ChatImage } from "./ChatImage";
 import { memo, useState, type ReactNode } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
+import { useUi } from "../../stores/ui";
+import { useApp } from "../../stores/app";
+import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
@@ -36,6 +38,11 @@ export function CopyButton({ text, label = "Copy" }: { text: string; label?: str
   );
 }
 
+const pageLink = /^pico:\/\/open\/(container|permissions|access|files|templates)$/;
+const sessionLink = /^pico:\/\/session\/([\w-]+)$/;
+function urlTransform(url: string) {
+  return pageLink.test(url) || sessionLink.test(url) ? url : defaultUrlTransform(url);
+}
 const components: Components = {
   pre({ children }) {
     const child = Array.isArray(children) ? children[0] : children;
@@ -53,6 +60,24 @@ const components: Components = {
     );
   },
   a({ href, children }) {
+    const target = pageLink.exec(href ?? "")?.[1],
+      sessionId = sessionLink.exec(href ?? "")?.[1];
+    if (target || sessionId)
+      return (
+        <button
+          className="session-reference"
+          title={href}
+          onClick={() => {
+            const ui = useUi.getState();
+            if (sessionId && useApp.getState().sessions.some((s) => s.id === sessionId)) ui.navigate({ kind: "session", id: sessionId });
+            else if (target === "templates") ui.navigate({ kind: "page", page: "settings", section: "templates" });
+            else if (ui.route.kind === "session" && (target === "permissions" || target === "container" || target === "files" || target === "access"))
+              ui.setSessionTab(ui.route.id, target);
+          }}
+        >
+          {children}
+        </button>
+      );
     return (
       <a
         href={href}
@@ -86,7 +111,7 @@ const rehype = [rehypeKatex, [rehypeHighlight, { detect: false, ignoreMissing: t
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
   return (
     <div className="md">
-      <ReactMarkdown remarkPlugins={remark} rehypePlugins={rehype} components={components}>
+      <ReactMarkdown urlTransform={urlTransform} remarkPlugins={remark} rehypePlugins={rehype} components={components}>
         {text}
       </ReactMarkdown>
     </div>

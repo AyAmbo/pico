@@ -35,6 +35,9 @@ import { StatusIcon, statusLabel } from "../../components/StatusIcon";
 import { confirmDialog, promptDialog } from "../../components/dialogs";
 import { TemplatePicker } from "../container/TemplateSettings";
 import { newSession } from "../../App";
+import { sessionRef, groupFor } from "@shared/collaboration";
+import { inheritGroup, useCollaboration, organize, SESSION_MIME, GROUP_MIME, changePico } from "../../stores/collaboration";
+import { GroupRow, GroupDialog } from "./Groups";
 import "./sidebar.css";
 
 export async function renameSession(s: SessionSummary) {
@@ -74,6 +77,8 @@ export async function deleteSession(s: SessionSummary) {
 export function sessionMenuItems(s: SessionSummary): MenuItem[] {
   const ui = useUi.getState();
   return [
+    { label: "Copy session link", icon: <Copy size={15} />, onClick: () => void navigator.clipboard.writeText(sessionRef(s)) },
+    { label: "Move to group…", icon: <Layers3 size={15} />, onClick: () => organize(s.id), disabled: s.archived },
     { label: "Rename…", icon: <Pencil size={15} />, onClick: () => void renameSession(s) },
     {
       label: s.pinned ? "Unpin" : "Pin to top",
@@ -86,7 +91,10 @@ export function sessionMenuItems(s: SessionSummary): MenuItem[] {
       icon: <Copy size={15} />,
       onClick: async () => {
         const c = await call("session:clone", { sessionId: s.id }, "Clone failed");
-        if (c) ui.navigate({ kind: "session", id: c.id });
+        if (c) {
+          await inheritGroup(s.id, c);
+          ui.navigate({ kind: "session", id: c.id });
+        }
       },
     },
     { label: "Export HTML…", icon: <FileDown size={15} />, onClick: () => void call("session:exportHtml", { sessionId: s.id }, "Export failed") },
@@ -114,6 +122,12 @@ function SessionItem({ s, active, snippet }: { s: SessionSummary; active: boolea
     <div
       className={`s-item${active ? " active" : ""}${s.unread ? " unread" : ""}`}
       role="button"
+      data-session={s.id}
+      draggable={!s.archived}
+      onDragStart={(e) => {
+        e.dataTransfer.setData(SESSION_MIME, s.id);
+        e.dataTransfer.setData("text/plain", sessionRef(s));
+      }}
       tabIndex={0}
       aria-current={active ? "page" : undefined}
       onClick={() => {
@@ -244,20 +258,40 @@ export function Sidebar() {
     return () => clearTimeout(t);
   }, [query]);
 
+  const collaboration = useCollaboration((s) => s.data);
+  const groups = collaboration?.groups ?? [];
   const { pinned, recent, archived } = useMemo(() => {
     const q = query.trim().toLowerCase();
     const match = (s: SessionSummary) => !q || s.title.toLowerCase().includes(q) || (hits?.has(s.id) ?? false);
-    const list = sessions.filter(match);
+    const list = sessions.filter((s) => match(s) || (!!collaboration && !!groupFor(collaboration, s.id)?.name.toLowerCase().includes(q)));
     return {
       pinned: list.filter((s) => s.pinned && !s.archived),
       recent: list.filter((s) => !s.pinned && !s.archived),
       archived: list.filter((s) => s.archived),
     };
-  }, [sessions, query, hits]);
+  }, [sessions, query, hits, collaboration]);
 
   if (!settings) return null;
   const collapsed = settings.sidebarCollapsed;
   const activeId = route.kind === "session" ? route.id : null;
+  const renderItem = (s: SessionSummary) => (
+    <SessionItem key={s.id} s={s} active={s.id === activeId} snippet={hits?.get(s.id) !== s.title ? hits?.get(s.id) : undefined} />
+  );
+  const recentMap = new Map(recent.map((s) => [s.id, s]));
+  const grouped = new Set(groups.flatMap((g) => g.members));
+  const loose = recent.filter((s) => !grouped.has(s.id));
+  const groupRows = (pin: boolean) =>
+    groups
+      .filter((g) => g.pinned === pin)
+      .map((g) => {
+        const members = g.members.flatMap((id) => recentMap.get(id) ?? []);
+        if (query && !members.length) return null;
+        return (
+          <GroupRow key={g.id} g={g} members={members} activeId={activeId} searching={!!query}>
+            {renderItem}
+          </GroupRow>
+        );
+      });
   const archivedOpen = settings.archivedExpanded || (!!query.trim() && archived.length > 0);
 
   const startResize = (e: React.MouseEvent) => {
@@ -288,6 +322,7 @@ export function Sidebar() {
       aria-label="Sessions"
       aria-hidden={collapsed}
     >
+      <GroupDialog />
       <div className="sb-inner">
         <div className="sb-head">
           <Logo size={28} />
@@ -337,6 +372,7 @@ export function Sidebar() {
               align="end"
               onClose={newMenu.close}
               items={[
+                { label: "New group…", icon: <Layers3 size={15} />, onClick: () => organize() },
                 { label: "New from template…", icon: <Layers3 size={15} />, onClick: () => setChoosingTemplate(true) },
                 { label: "Container session (isolated)", icon: <Box size={15} />, onClick: () => void newSession("container") },
                 {
@@ -362,15 +398,25 @@ export function Sidebar() {
           )}
         </div>
 
-        <nav className="sb-list" aria-label="Session list">
-          {pinned.length > 0 && <div className="sb-group">Pinned</div>}
-          {pinned.map((s) => (
-            <SessionItem key={s.id} s={s} active={s.id === activeId} snippet={hits?.get(s.id) !== s.title ? hits?.get(s.id) : undefined} />
-          ))}
-          {recent.length > 0 && pinned.length > 0 && <div className="sb-group">Recent</div>}
-          {recent.map((s) => (
-            <SessionItem key={s.id} s={s} active={s.id === activeId} snippet={hits?.get(s.id) !== s.title ? hits?.get(s.id) : undefined} />
-          ))}
+        <nav
+          className="sb-list"
+          aria-label="Session list"
+          onDragOver={(e) => {
+            if ([GROUP_MIME, SESSION_MIME].some((t) => e.dataTransfer.types.includes(t))) e.preventDefault();
+          }}
+          onDrop={(e) => {
+            const sessionId = e.dataTransfer.getData(SESSION_MIME),
+              id = e.dataTransfer.getData(GROUP_MIME);
+            if (sessionId) void changePico({ kind: "move", id: null, sessionId });
+            else if (id) void changePico({ kind: "order", id });
+          }}
+        >
+          {(pinned.length > 0 || groups.some((g) => g.pinned)) && <div className="sb-group">Pinned</div>}
+          {pinned.map(renderItem)}
+          {groupRows(true)}
+          {groupRows(false)}
+          {!!loose.length && (!!pinned.length || !!groups.length) && <div className="sb-group">Recent</div>}
+          {loose.map(renderItem)}
           {!pinned.length && !recent.length && <div className="sb-empty">{query ? "No matching sessions" : "No sessions yet"}</div>}
         </nav>
 

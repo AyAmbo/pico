@@ -21,6 +21,7 @@ export function SessionSoftware({ session, refresh }: { session: SessionSummary;
   const apply = async () => {
     if (!selected) return;
     const message = [
+      session.idleHold ? "There is an active request to keep a background job running. Check it before switching." : "",
       "Switching can replace this container and stop its background jobs. The workspace, chat and persistent tools stay. You can lose system packages you haven’t marked for restore and other files inside the old container.",
       selected.ready ? "" : "The build will download packages separately from this session’s network rules.",
       "Remember any APT packages you need in Installed software first.",

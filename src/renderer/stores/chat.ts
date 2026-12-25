@@ -4,6 +4,8 @@ import type { SessionEvent, SessionEventPayload, SessionSnapshot, StreamState } 
 import type { ExtensionUiRequest, LiveState, MetricRecord, PiMessage, SessionEntry } from "@shared/types";
 import { mergeEntries } from "@shared/chat-model";
 import { invoke } from "../lib/api";
+import { openSide } from "../features/session/side";
+import { useUi } from "./ui";
 
 export interface Notice {
   id: number;
@@ -111,7 +113,7 @@ function reduce(s: ChatSession, ev: SessionEventPayload): ChatSession {
 }
 
 const loading = new Map<string, Promise<void>>();
-const TRANSIENT = new Set<SessionEventPayload["kind"]>(["notice", "bash", "editorText"]);
+const TRANSIENT = new Set<SessionEventPayload["kind"]>(["notice", "bash", "editorText", "sideOpen"]);
 /** Events that arrive while a snapshot is being fetched are buffered and replayed after it. */
 const buffered = new Map<string, SessionEvent[]>();
 
@@ -187,7 +189,13 @@ export const useChat = create<ChatStore>((set, get) => ({
       return;
     }
     let next = cur;
-    for (const ev of e.events) next = reduce(next, ev);
+    for (const ev of e.events) {
+      next = reduce(next, ev);
+      if (ev.kind === "sideOpen") {
+        const { route } = useUi.getState();
+        if (route.kind === "session" && route.id === e.sessionId) openSide(ev.text);
+      }
+    }
     if (e.seq !== -1) next = { ...next, seq: e.seq };
     set((st) => ({ sessions: { ...st.sessions, [e.sessionId]: next } }));
   },

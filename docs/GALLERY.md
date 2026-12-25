@@ -1,0 +1,66 @@
+# Screenshot gallery
+
+[pico home](../README.md) · [Guides](README.md) · [FAQ](FAQ.md) · [Release history](../CHANGELOG.md)
+
+[Sessions](#sessions) · [Permissions](#permissions) · [Containers](#containers) · [Metrics](#metrics) · [Profiles and appearance](#profiles-and-appearance)
+
+Open an image to see it at full size. The examples use disposable profiles, a mock model and sample data.
+
+## Sessions
+
+![A side conversation about a failing test case beside the main conversation](screenshots/side-chat.png)
+
+**[Side chat](SESSIONS.md#side-chat)** lets you ask a follow-up without adding it to the main conversation. Add the answer to your main draft when you want to share it with the agent.
+
+| [Markdown chat](SESSIONS.md) | [Pi terminal](SESSIONS.md#chat-and-terminal) |
+| --- | --- |
+| ![Test results and a table of missing cases](screenshots/chat.png) | ![The same test run in the interactive terminal](screenshots/terminal.png) |
+| Review tool calls and formatted answers. | Press **Ctrl+J** to switch views while a task runs. |
+| **Session list** | **Slash commands** |
+| ![Activity indicators and archived conversations in the sidebar](screenshots/sidebar-states.png) | ![Command suggestions in the chat composer](screenshots/slash-menu.png) |
+| Find active, interrupted and archived sessions. | Type `/` to see commands, skills and prompt templates. |
+| **Workspace** | **Tool calls** |
+| ![Files in a session workspace](screenshots/files.png) | ![Commands, results and answer timings in chat](screenshots/chat-tools.png) |
+| Inspect files in the workspace or a shared folder. | Open a call to check its arguments and output. |
+
+## Permissions
+
+| [Tool permissions](PERMISSIONS.md#choose-tool-permissions) | [Approvals](PERMISSIONS.md#choose-tool-permissions) |
+| --- | --- |
+| ![Built-in pi tools and their session overrides](screenshots/permissions.png) | ![An approval request in the conversation](screenshots/approval.png) |
+| Change a profile default for just this session. | Review a proposed action before it runs. |
+| **[Folder access](PERMISSIONS.md#share-a-folder)** | **[Extensions](PERMISSIONS.md#extensions)** |
+| ![Read-only and read-write folder controls](screenshots/access.png) | ![Extension packages in a profile](screenshots/extensions.png) |
+| Share a folder and revoke access later. | Manage packages from npm, Git or a local folder. |
+| **[Agent guidance](COLLABORATION.md#pico-permissions)** | **[Group rules](COLLABORATION.md#messaging)** |
+| ![Optional read-only guide and prompt controls](screenshots/pico-permissions.png) | ![Different permissions for discovering, reading and messaging sessions](screenshots/group-permissions.png) |
+| Choose how much the agent knows about pico. | Decide what agents in the group can share. |
+
+## Containers
+
+| [Overview](CONTAINERS.md#manage-containers-across-profiles) | [Session settings](NETWORKING.md) |
+| --- | --- |
+| ![Running containers and resource use across profiles](screenshots/containers.png) | ![Resource, port forwarding and network settings](screenshots/container.png) |
+| Check CPU, memory, traffic and open ports. | Preview a website or limit network access. |
+| **[Templates](CONTAINERS.md#choose-a-container-template)** | **[Installed software](CONTAINERS.md#keep-tools-across-container-changes)** |
+| ![Built-in templates and their build status](screenshots/templates.png) | ![Software and storage used by one session](screenshots/software.png) |
+| Start with a built-in template or customize one. | Choose packages to restore after a container change. |
+
+## Metrics
+
+| [Usage overview](SESSIONS.md#models-and-metrics) | [Model comparison](SESSIONS.md#models-and-metrics) |
+| --- | --- |
+| ![Daily token totals, estimated costs and latency](screenshots/metrics.png) | ![Model and tool tables below throughput charts](screenshots/models.png) |
+| Review token use, cache hits and estimated costs. | Compare response times and output speed. |
+| **Compact view** | **Light theme** |
+| ![Narrow model comparison with labeled values](screenshots/models-narrow.png) | ![Chat and per-answer metrics in the light theme](screenshots/chat-light.png) |
+| Read the same measurements in a narrow window. | Inspect token counts and timings below each answer. |
+
+## Profiles and appearance
+
+| [Profiles](GETTING_STARTED.md#move-a-profile) | Appearance |
+| --- | --- |
+| ![Profile management and import options](screenshots/profiles.png) | ![Theme, background shade and font settings](screenshots/settings-light.png) |
+| Keep projects, credentials and extensions separate. | Adjust the theme, background shade and text size. |
+
+[Back to the gallery index](#screenshot-gallery) · [Get started](GETTING_STARTED.md)

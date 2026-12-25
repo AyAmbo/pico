@@ -6,6 +6,7 @@ import { toolDecision } from "@shared/policy";
 import { call, invoke } from "../../lib/api";
 import { useApp } from "../../stores/app";
 import { Segmented, Spinner, Toggle } from "../../components/primitives";
+import { PicoPermissions } from "./PicoPermissions";
 import "./permissions.css";
 
 const DECISIONS = [
@@ -18,6 +19,10 @@ type MapKey = "tools" | "extensions" | "skills" | "prompts";
 
 export function PermissionTreeEditor({ sessionId }: { sessionId: string | null }) {
   const session = useApp((s) => (sessionId ? s.sessions.find((x) => x.id === sessionId) : undefined));
+  const [category, setCategory] = useState<"Pi" | "Extensions" | "Pico">("Pi");
+  const [query, search] = useState("");
+  const filter = query.trim().toLowerCase();
+  const [only, setOnly] = useState(false);
   const [tree, setTree] = useState<PermissionTree | null>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [needsRestart, setNeedsRestart] = useState(false);
@@ -130,11 +135,42 @@ export function PermissionTreeEditor({ sessionId }: { sessionId: string | null }
   const loosePrompts = tree.inventory.prompts.filter((x) => !ownerOf.has(x.source));
 
   const extEnabled = (e: InventoryExtension) => eff.extensions[e.id] ?? e.enabledInPi;
-  const core = toolsByExt.get("core") ?? [];
+  const match = (k: MapKey, id: string, label: string) => (!only || overridden(k, id)) && (!filter || label.toLowerCase().includes(filter));
+  const core = (toolsByExt.get("core") ?? []).filter((t) => match("tools", t.name, t.name + " " + t.description));
   const exts = tree.inventory.extensions;
 
   return (
-    <div className="perm">
+    <div className={"perm" + (only || filter ? " filtered" : "")}>
+      <div className="perm-toolbar">
+        <Segmented
+          label="Permission category"
+          value={category}
+          options={["Pi", "Extensions", "Pico"].map((value) => ({ value: value as typeof category, label: value }))}
+          onChange={(v) => {
+            setCategory(v);
+            search("");
+          }}
+        />
+        <input
+          className="input sm grow"
+          type="search"
+          aria-label="Search permissions"
+          placeholder="Search permissions"
+          value={query}
+          onChange={(e) => search(e.target.value)}
+        />
+        {!!sessionId && (
+          <label className="row">
+            <input type="checkbox" checked={only} onChange={(e) => setOnly(e.target.checked)} /> Overrides only
+          </label>
+        )}
+      </div>
+      {(only || filter) && (
+        <div className="perm-empty no-match">
+          No matching {only ? "overrides" : "permissions"} in {category}.
+        </div>
+      )}
+      {category === "Pico" && <PicoPermissions sessionId={sessionId} filter={filter} only={only} />}
       {needsRestart && (
         <div className="banner warn">
           <Info size={16} />
@@ -155,164 +191,187 @@ export function PermissionTreeEditor({ sessionId }: { sessionId: string | null }
         </div>
       )}
 
-      <section className="perm-section">
-        <div className="perm-head">
-          <Terminal size={15} />
-          <h3>Built-in tools</h3>
-        </div>
-        {core.map((t) => toolRow(t.name, t.description))}
-        <div className={`perm-row${overridden("tools", "*") ? " over" : ""}`}>
-          <Wrench size={14} className="perm-icon" />
-          <div className="perm-label">
-            <span>Any other tool</span>
-            <span className="perm-desc">Fallback for tools pico has not seen yet (new or MCP tools)</span>
+      {category === "Pi" && (
+        <section className="perm-section">
+          <div className="perm-head">
+            <Terminal size={15} />
+            <h3>Built-in tools</h3>
           </div>
-          {resetBtn("tools", "*", false)}
-          <Segmented
-            size="sm"
-            className="tri"
-            label="Fallback permission"
-            value={toolDecision(eff, "*")}
-            options={DECISIONS}
-            onChange={(v) => void set("tools", "*", v, false)}
-          />
-        </div>
-      </section>
-
-      <section className="perm-section">
-        <div className="perm-head">
-          <Puzzle size={15} />
-          <h3>Extensions</h3>
-          <span className="grow" />
-          <button
-            className="btn xs"
-            disabled={scanning}
-            onClick={async () => {
-              setScanning(true);
-              await call("policy:rescan", undefined, "Rescan failed");
-              setScanning(false);
-              load();
-            }}
-          >
-            <RefreshCw size={12} /> {scanning ? "Scanning…" : "Rescan"}
-          </button>
-        </div>
-        {!exts.length && <div className="perm-empty">No extensions installed. Install some on the Extensions page.</div>}
-        {exts.map((e) => {
-          const tools = toolsByExt.get(e.id) ?? [];
-          const cmds = commandsByExt.get(e.id) ?? [];
-          const skills = ownedSkills(e.id);
-          const prompts = ownedPrompts(e.id);
-          const on = extEnabled(e);
-          const isOpen = open[e.id] ?? false;
-          return (
-            <div key={e.id} className="perm-ext">
-              <div className={`perm-row${overridden("extensions", e.id) ? " over" : ""}`}>
-                <button
-                  className="icon-btn sm"
-                  aria-label={isOpen ? "Collapse" : "Expand"}
-                  aria-expanded={isOpen}
-                  onClick={() => setOpen({ ...open, [e.id]: !isOpen })}
-                >
-                  {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                </button>
-                <div className="perm-label">
-                  <span className="perm-ext-name">{e.label}</span>
-                  <span className="perm-desc ellipsis">
-                    {e.origin === "builtin" ? "built into pi" : e.source} · {tools.length} tool{tools.length === 1 ? "" : "s"} · {cmds.length} command
-                    {cmds.length === 1 ? "" : "s"}
-                    {skills.length ? ` · ${skills.length} skill${skills.length === 1 ? "" : "s"}` : ""}
-                    {prompts.length ? ` · ${prompts.length} template${prompts.length === 1 ? "" : "s"}` : ""}
-                  </span>
-                </div>
-                {resetBtn("extensions", e.id, true)}
-                <Toggle label={`Enable ${e.label}`} on={on} onChange={(v) => void set("extensions", e.id, v, true)} />
+          {core.map((t) => toolRow(t.name, t.description))}
+          {match("tools", "*", "Any other tool fallback") && (
+            <div className={`perm-row${overridden("tools", "*") ? " over" : ""}`}>
+              <Wrench size={14} className="perm-icon" />
+              <div className="perm-label">
+                <span>Any other tool</span>
+                <span className="perm-desc">Fallback for tools pico has not seen yet (new or MCP tools)</span>
               </div>
-              {isOpen && (
-                <div className="perm-sub">
-                  {!tools.length && !cmds.length && !skills.length && !prompts.length && (
-                    <div className="perm-empty">Nothing reported yet — run a session with this extension enabled (or press Rescan after it ran).</div>
-                  )}
-                  {tools.map((t) => toolRow(t.name, t.description, true))}
-                  {skills.map((x) => skillRow(x, true))}
-                  {prompts.map((x) => promptRow(x, true))}
-                  {cmds.map((c) => (
-                    <div key={c.name} className="perm-row indent cmd">
-                      <Terminal size={14} className="perm-icon" />
-                      <div className="perm-label">
-                        <span className="mono">/{c.name}</span>
-                        {c.description && <span className="perm-desc ellipsis">{c.description}</span>}
-                      </div>
-                      <span className="pill" title="pi dispatches extension commands before any hook, so they follow the extension's on/off switch">
-                        follows extension
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
+              {resetBtn("tools", "*", false)}
+              <Segmented
+                size="sm"
+                className="tri"
+                label="Fallback permission"
+                value={toolDecision(eff, "*")}
+                options={DECISIONS}
+                onChange={(v) => void set("tools", "*", v, false)}
+              />
             </div>
-          );
-        })}
-      </section>
+          )}
+        </section>
+      )}
 
-      <section className="perm-section">
-        <div className="perm-head">
-          <Sparkles size={15} />
-          <h3>Skills</h3>
-        </div>
-        {!looseSkills.length && (
-          <div className="perm-empty">{tree.inventory.skills.length ? "All skills belong to extensions (see above)." : "No skills found in this profile."}</div>
-        )}
-        {looseSkills.map((x) => skillRow(x))}
-      </section>
-
-      <section className="perm-section">
-        <div className="perm-head">
-          <FileText size={15} />
-          <h3>Prompt templates</h3>
-        </div>
-        {!loosePrompts.length && (
-          <div className="perm-empty">
-            {tree.inventory.prompts.length ? "All templates belong to extensions (see above)." : "No prompt templates found in this profile."}
-          </div>
-        )}
-        {loosePrompts.map((x) => promptRow(x))}
-        <div className="perm-row">
-          <FileText size={14} className="perm-icon" />
-          <div className="perm-label">
-            <span>Context files</span>
-            <span className="perm-desc">Load AGENTS.md / CLAUDE.md from the workspace</span>
-          </div>
-          {sessionId && o.contextFiles !== undefined ? (
+      {category === "Extensions" && (
+        <section className="perm-section">
+          <div className="perm-head">
+            <Puzzle size={15} />
+            <h3>Extensions</h3>
+            <span className="grow" />
             <button
-              className="icon-btn sm"
-              aria-label="Reset to profile default"
+              className="btn xs"
+              disabled={scanning}
               onClick={async () => {
-                const { contextFiles: _c, ...rest } = o;
-                const t = await call("policy:setOverride", { sessionId, override: rest });
-                if (t) setTree(t);
-                else load();
+                setScanning(true);
+                await call("policy:rescan", undefined, "Rescan failed");
+                setScanning(false);
+                load();
               }}
             >
-              <RotateCcw size={13} />
+              <RefreshCw size={12} /> {scanning ? "Scanning…" : "Rescan"}
             </button>
-          ) : (
-            <span className="reset-spacer" />
-          )}
-          <Toggle
-            label="Load context files"
-            on={eff.contextFiles}
-            onChange={async (v) => {
-              const t = sessionId
-                ? await call("policy:setOverride", { sessionId, override: { ...o, contextFiles: v } })
-                : await call("policy:setDefault", { patch: { contextFiles: v } });
-              if (t) setTree(t);
-              else load();
-              if (live) setNeedsRestart(true);
-            }}
-          />
-        </div>
-      </section>
+          </div>
+          {!exts.length && <div className="perm-empty">No extensions installed. Install some on the Extensions page.</div>}
+          {exts.map((e) => {
+            const all = match("extensions", e.id, e.label + " " + e.source) && !only;
+            const tools = (toolsByExt.get(e.id) ?? []).filter((t) => all || match("tools", t.name, t.name + " " + t.description));
+            const cmds = (commandsByExt.get(e.id) ?? []).filter((t) => all || (!only && t.name.toLowerCase().includes(filter)));
+            const skills = ownedSkills(e.id).filter((t) => all || match("skills", t.id, t.name));
+            const prompts = ownedPrompts(e.id).filter((t) => all || match("prompts", t.id, t.name));
+            const on = extEnabled(e);
+            const isOpen = !!filter || only || (open[e.id] ?? false);
+            if (
+              !match("extensions", e.id, e.label + " " + e.source) &&
+              !tools.some((t) => match("tools", t.name, t.name + " " + t.description)) &&
+              !skills.some((x) => match("skills", x.id, x.name)) &&
+              !prompts.some((x) => match("prompts", x.id, x.name)) &&
+              (only || !cmds.some((x) => x.name.toLowerCase().includes(filter)))
+            )
+              return null;
+            return (
+              <div key={e.id} className="perm-ext">
+                <div className={`perm-row${overridden("extensions", e.id) ? " over" : ""}`}>
+                  <button
+                    className="icon-btn sm"
+                    aria-label={isOpen ? "Collapse" : "Expand"}
+                    aria-expanded={isOpen}
+                    onClick={() => setOpen({ ...open, [e.id]: !isOpen })}
+                  >
+                    {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                  </button>
+                  <div className="perm-label">
+                    <span className="perm-ext-name">{e.label}</span>
+                    <span className="perm-desc ellipsis">
+                      {e.origin === "builtin" ? "built into pi" : e.source} · {tools.length} tool{tools.length === 1 ? "" : "s"} · {cmds.length} command
+                      {cmds.length === 1 ? "" : "s"}
+                      {skills.length ? ` · ${skills.length} skill${skills.length === 1 ? "" : "s"}` : ""}
+                      {prompts.length ? ` · ${prompts.length} template${prompts.length === 1 ? "" : "s"}` : ""}
+                    </span>
+                  </div>
+                  {resetBtn("extensions", e.id, true)}
+                  <Toggle label={`Enable ${e.label}`} on={on} onChange={(v) => void set("extensions", e.id, v, true)} />
+                </div>
+                {isOpen && (
+                  <div className="perm-sub">
+                    {!tools.length && !cmds.length && !skills.length && !prompts.length && (
+                      <div className="perm-empty">Nothing reported yet — run a session with this extension enabled (or press Rescan after it ran).</div>
+                    )}
+                    {tools.map((t) => toolRow(t.name, t.description, true))}
+                    {skills.map((x) => skillRow(x, true))}
+                    {prompts.map((x) => promptRow(x, true))}
+                    {cmds.map((c) => (
+                      <div key={c.name} className="perm-row indent cmd">
+                        <Terminal size={14} className="perm-icon" />
+                        <div className="perm-label">
+                          <span className="mono">/{c.name}</span>
+                          {c.description && <span className="perm-desc ellipsis">{c.description}</span>}
+                        </div>
+                        <span className="pill" title="pi dispatches extension commands before any hook, so they follow the extension's on/off switch">
+                          follows extension
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </section>
+      )}
+
+      {category === "Pi" && (
+        <>
+          <section className="perm-section">
+            <div className="perm-head">
+              <Sparkles size={15} />
+              <h3>Skills</h3>
+            </div>
+            {!looseSkills.length && (
+              <div className="perm-empty">
+                {tree.inventory.skills.length ? "All skills belong to extensions (see above)." : "No skills found in this profile."}
+              </div>
+            )}
+            {looseSkills.filter((x) => match("skills", x.id, x.name + " " + x.description)).map((x) => skillRow(x))}
+          </section>
+
+          <section className="perm-section">
+            <div className="perm-head">
+              <FileText size={15} />
+              <h3>Prompt templates</h3>
+            </div>
+            {!loosePrompts.length && (
+              <div className="perm-empty">
+                {tree.inventory.prompts.length ? "All templates belong to extensions (see above)." : "No prompt templates found in this profile."}
+              </div>
+            )}
+            {loosePrompts.filter((x) => match("prompts", x.id, x.name)).map((x) => promptRow(x))}
+            {(!only || o.contextFiles !== undefined) && "context files agents.md claude.md".includes(filter) && (
+              <div className="perm-row">
+                <FileText size={14} className="perm-icon" />
+                <div className="perm-label">
+                  <span>Context files</span>
+                  <span className="perm-desc">Load AGENTS.md / CLAUDE.md from the workspace</span>
+                </div>
+                {sessionId && o.contextFiles !== undefined ? (
+                  <button
+                    className="icon-btn sm"
+                    aria-label="Reset to profile default"
+                    onClick={async () => {
+                      const { contextFiles: _c, ...rest } = o;
+                      const t = await call("policy:setOverride", { sessionId, override: rest });
+                      if (t) setTree(t);
+                      else load();
+                    }}
+                  >
+                    <RotateCcw size={13} />
+                  </button>
+                ) : (
+                  <span className="reset-spacer" />
+                )}
+                <Toggle
+                  label="Load context files"
+                  on={eff.contextFiles}
+                  onChange={async (v) => {
+                    const t = sessionId
+                      ? await call("policy:setOverride", { sessionId, override: { ...o, contextFiles: v } })
+                      : await call("policy:setDefault", { patch: { contextFiles: v } });
+                    if (t) setTree(t);
+                    else load();
+                    if (live) setNeedsRestart(true);
+                  }}
+                />
+              </div>
+            )}
+          </section>
+        </>
+      )}
     </div>
   );
 }

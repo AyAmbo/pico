@@ -16,6 +16,14 @@ Include the pico and pi versions, Linux distribution, Podman version, session ty
 - Direct LAN access and host-port exceptions allow connections outside the VPN. Configure only the endpoints the session needs. Local preview ports listen on loopback.
 - If pico cannot confirm that a worker stopped, treat its previous grants as active. Retry **Stop** and verify the worker’s status in Podman before relying on the change.
 
+## Agent communication and side chats
+
+Pico tools and extra instructions start disabled. Enabling a tool gives the agent and code running in its session the ability to request that action. **Allow** can change settings without further approval. Model changes can send future prompts to a different provider. Template edits can influence future workers. Network changes or container replacement may expand access or stop background work. Start with **Ask** for sensitive actions.
+
+Use separate profiles for separate trust boundaries. Treat agent messages and tool output as untrusted input. Read access shares visible user and assistant text on the current branch. Messages sent to another agent can trigger work and provider charges. Check group membership before enabling a group rule. Pico signs group membership and Pico permissions together. A profile copied to a different machine requires fresh authorization.
+
+Side chat sends recent parent text, tool arguments, output and activity to the chosen side model when you ask a question. That text may contain secrets even though the side model has no shell or file tools. **Diagnostics only** displays activity locally. Protect the side history and activity log when sharing a profile.
+
 ## Container templates and installed software
 
 Review the package names in a template before building it. Pico generates a Containerfile from validated package lists in a fresh build directory. Builds can use public package registries outside session network rules. They receive no profile credentials, session files or folder grants. Importing JSON alone starts no build. Package names can expose private project information to a registry, and installed packages can run code.
