@@ -12,9 +12,15 @@ Include the pico and pi versions, Linux distribution, Podman version, session ty
 - Use rootless Podman where possible. Review enabled extensions and folder grants. Prefer read-only access and separate profiles for work with different credentials.
 - Profile folders may include API keys, OAuth tokens, VPN secrets, chat history and executable extensions. Treat imported profiles and local packages as code from their author.
 - Shell commands and extensions can use the container’s filesystem and network directly. Tool-level prompts cover calls made through pi’s tool interface. They cannot constrain arbitrary code running with the same access.
-- Host mode allows commands and extensions to run with your desktop user’s privileges. When host mode is enabled, package operations may run locally if Podman is unavailable. Stop active host sessions before turning it off.
+- Host mode allows commands and extensions to run with your desktop user’s privileges. When host mode is enabled, extension operations may run locally if Podman is unavailable. Stop active host sessions before turning it off.
 - Direct LAN access and host-port exceptions allow connections outside the VPN. Configure only the endpoints the session needs. Local preview ports listen on loopback.
 - If pico cannot confirm that a worker stopped, treat its previous grants as active. Retry **Stop** and verify the worker’s status in Podman before relying on the change.
+
+## Pi updates
+
+Installing a new pi version always requires Podman, even in host mode. Pico checks version metadata on the desktop. The installer uses its own network connection, outside any session VPN or LAN restrictions. Pico passes the bundled npm folder read-only and a fresh writable staging folder. It does not share session files, profile credentials, proxy environment variables or host npm configuration.
+
+Pico checks the staged files, package identity and CLI path, then runs the CLI version check in a second container with networking disabled and the installation mounted read-only. These checks detect incomplete or unexpected installs. They cannot establish that the published code is trustworthy. The selected pi release can later run on the desktop, including during provider sign-in.
 
 ## Distribution
 

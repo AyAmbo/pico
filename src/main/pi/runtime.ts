@@ -1,4 +1,5 @@
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import type { RuntimeInfo } from "@shared/ipc";
@@ -9,6 +10,10 @@ import { run, type RunResult } from "../core/proc";
 
 const log = logger("runtime");
 export const PI_PACKAGE = "@earendil-works/pi-coding-agent";
+
+export function isPiVersion(v: unknown): v is string {
+  return typeof v === "string" && v.length <= 50 && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.test(v);
+}
 
 function compareVersions(a: string, b: string): number {
   const pa = a.split(/[.-]/).map((x) => Number.parseInt(x, 10) || 0);
@@ -36,6 +41,8 @@ export interface PiRuntimeOptions {
  *   runtime/bin/{node,npm}  shims running Electron as node
  */
 export class PiRuntime {
+  // Keep runtime trees handed out to sessions intact for the rest of this app run.
+  private readonly mounted = new Set<string>();
   private latestCache: { at: number; version: string | null } | null = null;
 
   constructor(private readonly o: PiRuntimeOptions) {
@@ -87,10 +94,11 @@ export class PiRuntime {
     chmodSync(this.npmBin, 0o755);
   }
 
-  private findNpmCli(): string | null {
+  findNpmCli(): string | null {
     // Packaged npm lives outside ASAR with its own vendored dependencies.
     const bundled = join(this.o.resourcesDir, "npm", "bin", "npm-cli.js");
     if (existsSync(bundled)) return bundled;
+    if (process.env.APPIMAGE) return null;
     try {
       // npm exports its manifest, but it does not export its CLI as a module subpath.
       const manifest = createRequire(import.meta.url).resolve("npm/package.json");
@@ -104,7 +112,7 @@ export class PiRuntime {
   installedVersions(): string[] {
     try {
       return readdirSync(this.versionsDir)
-        .filter((v) => !v.endsWith(".staging") && existsSync(this.packageDirFor(v)))
+        .filter((v) => isPiVersion(v) && existsSync(this.packageDirFor(v)))
         .sort(compareVersions)
         .reverse();
     } catch {
@@ -144,6 +152,7 @@ export class PiRuntime {
     }
     const v = this.activeVersion();
     if (!v) return null;
+    this.mounted.add(v);
     return { hostRoot: this.versionRoot(v), packageRel: join("node_modules", ...PI_PACKAGE.split("/")), version: v };
   }
 
@@ -207,7 +216,7 @@ export class PiRuntime {
       const res = await fetch(`https://registry.npmjs.org/${PI_PACKAGE.replace("/", "%2f")}/latest`, { signal: AbortSignal.timeout(10_000) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const body = (await res.json()) as { version?: string };
-      this.latestCache = { at: Date.now(), version: body.version ?? null };
+      this.latestCache = { at: Date.now(), version: isPiVersion(body.version) ? body.version : null };
     } catch (err) {
       log.warn("latest version check failed", err);
       this.latestCache = { at: Date.now(), version: null };
@@ -215,44 +224,23 @@ export class PiRuntime {
     return this.latestCache.version;
   }
 
-  /** Install a version into an immutable dir (staged), then activate it. */
-  async install(version: string, onLog: (line: string) => void): Promise<RunResult> {
-    if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(version) || version.length > 50) throw new Error("Invalid pi version");
-    const dest = join(this.versionsDir, version);
-    if (existsSync(this.packageDirFor(version))) {
+  /** Both renames are local to the portable runtime. Undo publication if the active pointer cannot be written. */
+  publish(stage: string, version: string): void {
+    const dest = this.versionRoot(version);
+    renameSync(stage, dest);
+    try {
       this.activate(version);
-      return { code: 0, stdout: "already installed", stderr: "", timedOut: false };
+    } catch (error) {
+      renameSync(dest, stage);
+      throw error;
     }
-    const staging = `${dest}.staging`;
-    rmSync(staging, { recursive: true, force: true });
-    mkdirSync(staging, { recursive: true });
-    writeFileSync(join(staging, "package.json"), JSON.stringify({ name: "pico-pi-runtime", private: true }));
-    const res = await run(
-      this.npmBin,
-      ["install", "--prefix", staging, "--ignore-scripts", "--no-audit", "--no-fund", "--omit=dev", `${PI_PACKAGE}@${version}`],
-      {
-        env: this.nodeEnv({ npm_config_update_notifier: "false" }),
-        timeoutMs: 15 * 60_000,
-        onStdout: onLog,
-        onStderr: onLog,
-      },
-    );
-    if (res.code !== 0 || !existsSync(join(staging, "node_modules", ...PI_PACKAGE.split("/")))) {
-      rmSync(staging, { recursive: true, force: true });
-      return { ...res, code: res.code || 1 };
-    }
-    renameSync(staging, dest);
-    this.activate(version);
-    return res;
   }
 
-  /** Remove old versions, keeping the active one and the previous one (rollback). */
-  prune(keep = 2): void {
-    const active = this.activeVersion();
+  /** Preserve rollback even after an update from an older, manually selected version. */
+  async prune(previous: string | null): Promise<void> {
     const versions = this.installedVersions();
-    const keepSet = new Set(versions.slice(0, keep));
-    if (active) keepSet.add(active);
-    for (const v of versions) if (!keepSet.has(v)) rmSync(join(this.versionsDir, v), { recursive: true, force: true });
+    const keep = new Set([...versions.slice(0, 3), this.activeVersion(), previous, ...this.mounted]);
+    for (const v of versions) if (!keep.has(v)) await rm(this.versionRoot(v), { recursive: true, force: true });
   }
 
   changelog(): string {

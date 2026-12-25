@@ -24,6 +24,7 @@ import { ensureCredentials, setConfiguredProvider, updateCredentials } from "./p
 import { scopesFor } from "./policy/grant-approval";
 import { assertContainedDir, copyDescriptorAtomic, copyPrivateFile, openNoFollow, readNoFollow } from "./core/safe-fs";
 import { PiRuntime } from "./pi/runtime";
+import { PiUpdater } from "./pi/updater";
 import { PolicyService } from "./policy/policy-service";
 import { ProfileService } from "./profiles/profile-service";
 import { containerName } from "./sessions/launch";
@@ -40,6 +41,7 @@ export class Services {
   readonly containers: ContainerRuntime;
   private readonly containerOverview = new ContainerOverview(this.podman);
   readonly runtime: PiRuntime;
+  readonly updater: PiUpdater;
   readonly resources: ResourceService;
   readonly sandbox: Sandbox;
   /** Profile activation is serialized: overlapping switches complete in order. */
@@ -84,6 +86,12 @@ export class Services {
       (p) => this.send("task:progress", p),
       dirs.tmp,
     );
+    this.updater = new PiUpdater(
+      this.runtime,
+      this.podman,
+      () => this.sandbox.ensureImage(),
+      () => this.settings.get().networkBackend,
+    );
     this.resources = new ResourceService(this.sandbox);
     this.profiles = new ProfileService(dirs.profiles, (profiles) => this.onProfilesChanged(profiles));
     this.packages = new PackageService(this.sandbox, this.resources);
@@ -120,6 +128,7 @@ export class Services {
       }
     }
     this.runtime.writeShims();
+    await this.updater.cleanInterrupted().catch((err) => log.warn("Could not clean interrupted pi update", err));
     try {
       this.runtime.seedIfNeeded();
     } catch (err) {
@@ -158,7 +167,7 @@ export class Services {
   async shutdown(): Promise<void> {
     this.loginPty?.kill();
     this.profiles.dispose();
-    await this.sessions.disposeAll();
+    await Promise.all([this.sessions.disposeAll(), this.updater.shutdown().catch((err) => log.warn("Stopping pi update failed", err))]);
   }
 
   send<E extends IpcEventChannel>(channel: E, payload: IpcEvents[E]): void {
@@ -553,14 +562,17 @@ export class Services {
   async updateRuntime(version?: string): Promise<CommandResult> {
     const target = version ?? (await this.runtime.latestVersion(true));
     if (!target) return { ok: false, message: "Could not determine the latest pi version (offline?)." };
+    if (this.updater.busy) return { ok: false, message: "A pi update is already running." };
     const r = await this.runTask("pi-update", `Installing pi ${target}`, async (logLine) => {
-      const res = await this.runtime.install(target, logLine);
+      await this.updater.install(target, logLine);
       return {
-        ok: res.code === 0,
-        message: res.code === 0 ? `pi ${target} is active. Running sessions keep their version until restarted.` : res.stderr.slice(-1500),
+        ok: true,
+        message:
+          this.runtime.info().source === "custom"
+            ? `Installed pi ${target}. Your custom pi path still takes precedence.`
+            : `pi ${target} is active. Running sessions keep their version until restarted.`,
       };
     });
-    if (r.ok) this.runtime.prune(3);
     void this.broadcastState();
     return r;
   }

@@ -44,7 +44,10 @@ try {
     if (runtime.activeVersion !== target || !runtime.installedVersions.includes(st.runtime.activeVersion)) {
       throw new Error(`Expected pi ${target} to be active and pi ${st.runtime.activeVersion} to remain available for rollback`);
     }
-    console.log("installed and activated pi", runtime.activeVersion);
+    const switchTo = (version) => page.evaluate((v) => window.pico.invoke("runtime:activate", { version: v }), version);
+    if ((await switchTo(st.runtime.activeVersion)).activeVersion !== st.runtime.activeVersion) throw new Error("Could not roll back pi");
+    if ((await switchTo(target)).activeVersion !== target) throw new Error("Could not reselect the installed pi version");
+    console.log("installed pi", runtime.activeVersion, "and verified rollback to", st.runtime.activeVersion);
   }
   const s = await page.evaluate(() => window.pico.invoke("sessions:create", { title: "AppImage smoke test" }));
   await page.click(".s-item >> nth=0");

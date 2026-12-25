@@ -35,7 +35,7 @@ xvfb-run -a node tools/e2e/window-recovery.mjs "$image"
 (cd dist && sha256sum -c *.AppImage.sha256)
 ```
 
-The packaged test copies the AppImage into a separate temporary installation. Set `PICO_TEST_PI_UPDATE` to another published pi version to exercise version installation and rollback availability. The window test deliberately crashes and freezes its own renderer.
+The packaged test copies the AppImage into a separate temporary installation. Set `PICO_TEST_PI_UPDATE` to another published pi version to install it with Podman, switch back to the bundled version, reselect the download and start a session. Include a rootless run on a FUSE-mounted AppImage to verify that Podman can read bundled npm. The window test deliberately crashes and freezes its own renderer.
 
 Inspect chat, terminal, grants, profiles, containers and settings in the captured images. Check small windows, zoom, light and dark themes. Only copy reviewed screenshots into `docs/screenshots`. The dashboard may contain resource measurements from the test machine.
 

@@ -8,6 +8,7 @@ pico is an Electron desktop app. The main process owns profiles, files, Podman a
 | --- | --- |
 | [Main process](../src/main/index.ts) and [services](../src/main/services.ts) | Portable data location, windows, app lifecycle and profile operations |
 | [Preload](../src/preload/index.ts) and [IPC contracts](../src/shared/ipc.ts) | Allowed requests, results and events |
+| [Pi updater](../src/main/pi/updater.ts) | Isolated npm installation, offline verification and activation in the portable runtime |
 | [Session service](../src/main/sessions/session-service.ts) | Profile-scoped sessions, grants, forks, imports and deletion |
 | [Controller](../src/main/sessions/controller.ts) | A single session’s driver, streaming, approvals and serialized transitions |
 | [Transcript reader](../src/main/sessions/transcript.ts) | Incremental JSONL reads, message validation, metadata and lazy images |

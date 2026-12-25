@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
-import type { ProviderInfo, RuntimeInfo } from "@shared/ipc";
+import type { ProviderInfo } from "@shared/ipc";
 import type { PiModel } from "@shared/types";
 import { call, invoke, on } from "../../lib/api";
 import { useApp } from "../../stores/app";
@@ -396,14 +396,14 @@ function Providers() {
 }
 
 function Runtime() {
-  const state = useApp((s) => s.state);
-  const [info, setInfo] = useState<RuntimeInfo | null>(state?.runtime ?? null);
+  const info = useApp((s) => s.state?.runtime);
+  const updating = useUi((s) => s.tasks.some((task) => task.id === "pi-update" && task.state === "running"));
   const [checking, setChecking] = useState(false);
   const [log, setLog] = useState(false);
   const check = async () => {
     setChecking(true);
     try {
-      setInfo(await invoke("runtime:check", undefined));
+      await call("runtime:check", undefined, "Could not check for pi updates");
     } finally {
       setChecking(false);
     }
@@ -411,10 +411,6 @@ function Runtime() {
   useEffect(() => {
     void check();
   }, []);
-  const update = async (version?: string) => {
-    await call("runtime:update", { version }, "Update failed");
-    setInfo(await invoke("runtime:check", undefined));
-  };
   const newer = info?.latestVersion && info.activeVersion && info.latestVersion !== info.activeVersion;
   return (
     <>
@@ -430,19 +426,19 @@ function Runtime() {
           ) : null}
         </div>
         <p className="sub" style={{ marginTop: 6 }}>
-          pico keeps its own copy of pi inside the portable data folder. Updates install side by side; running sessions keep their version until restarted, and
-          you can roll back.
+          pico installs updates in temporary Podman containers using a separate network connection. Session VPNs and network rules do not apply. Running
+          sessions keep their version until restarted. You can switch back to an installed version offline.
         </p>
         <div className="row wrap">
-          <button className="btn sm" disabled={checking} onClick={() => void check()}>
+          <button className="btn sm" disabled={checking || updating} onClick={() => void check()}>
             {checking ? <Spinner /> : <RefreshCw size={14} />} Check for updates
           </button>
           <button
             className="btn sm primary"
-            disabled={!info?.latestVersion || (!newer && !!info.activeVersion)}
-            onClick={() => void update(info?.latestVersion ?? undefined)}
+            disabled={checking || updating || !info?.latestVersion || (!newer && !!info.activeVersion)}
+            onClick={() => void call("runtime:update", { version: info?.latestVersion ?? undefined }, "Update failed")}
           >
-            <Download size={14} /> {info?.activeVersion ? "Update pi" : "Install pi"}
+            {updating ? <Spinner /> : <Download size={14} />} {updating ? "Installing…" : info?.activeVersion ? "Update pi" : "Install pi"}
           </button>
           <button className="btn sm" onClick={() => setLog(true)}>
             Changelog
@@ -459,10 +455,7 @@ function Runtime() {
                 {v === info.activeVersion ? (
                   <span className="pill ok">active</span>
                 ) : (
-                  <button
-                    className="btn sm"
-                    onClick={async () => setInfo((await call("runtime:activate", { version: v }, "Could not switch version")) ?? info)}
-                  >
+                  <button className="btn sm" disabled={updating} onClick={() => void call("runtime:activate", { version: v }, "Could not switch version")}>
                     Use this version
                   </button>
                 )}
@@ -551,7 +544,7 @@ function Sessions() {
     <div className="card">
       <Row
         title="Allow host sessions"
-        desc="Host sessions run commands and extensions directly on this computer. When Podman is unavailable, package installs and other pi tools can also run here. Turning this off leaves existing sessions running until you stop them."
+        desc="Host sessions run commands and extensions directly on this computer. Without Podman, extension installs can also run here. Pi updates always require Podman. Turning this off leaves existing sessions running until you stop them."
       >
         <Toggle label="Allow host sessions" on={s.allowHostSessions} onChange={(v) => void update({ allowHostSessions: v })} />
       </Row>

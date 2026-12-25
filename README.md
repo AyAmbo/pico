@@ -62,8 +62,8 @@ These views use a mock model and disposable profiles. Local paths and storage id
 ## Requirements
 
 - Linux x86_64 (the AppImage bundles Electron and a pinned pi release).
-- [Podman](https://podman.io) for container sessions. Rootless Podman is recommended. Review [host mode](#security-notes) before enabling it.
-- Internet access once, to build the container image (based on `node:22-bookworm-slim`).
+- [Podman](https://podman.io) for container sessions and downloading pi updates. Rootless Podman is recommended. Review [host mode](#security-notes) before enabling it.
+- Internet access for the initial container image build (based on `node:22-bookworm-slim`) and for online updates.
 - A model provider: an API key, a subscription sign-in (via pi's own login flow) or any
   OpenAI/Anthropic-compatible endpoint on your LAN (`models.json` editor in *Settings → Providers*).
 
@@ -72,9 +72,9 @@ These views use a mock model and disposable profiles. Local paths and storage id
 Place the Linux AppImage and its checksum in a writable folder. You can also [build both from source](#building-from-source).
 
 ```bash
-sha256sum -c pico-0.1.11-x86_64.AppImage.sha256
-chmod +x pico-0.1.11-x86_64.AppImage
-./pico-0.1.11-x86_64.AppImage
+sha256sum -c pico-0.1.12-x86_64.AppImage.sha256
+chmod +x pico-0.1.12-x86_64.AppImage
+./pico-0.1.12-x86_64.AppImage
 ```
 
 On first start pico creates `pico-data/` next to the AppImage, installs its bundled pi into
@@ -83,6 +83,12 @@ On first start pico creates `pico-data/` next to the AppImage, installs its bund
 
 > If the AppImage's folder is not writable, pico asks where to keep its data (any folder, or
 > `~/.local/share/pico`) and remembers the choice. Set `PICO_DATA_DIR` to use any other location.
+
+## Updating pi
+
+Choose **Settings → pi runtime → Update pi**. Pico downloads the new version in a temporary Podman container and tests it offline before switching. The download uses its own connection, independent of session VPNs and LAN restrictions. The first update may need to build the pico container image.
+
+Running sessions keep their version until you restart them. If installation fails, your current version stays active. Use **Installed versions → Use this version** to switch back. Bundled startup and switching between installed versions work offline without Podman.
 
 ## Working with sessions
 
@@ -103,7 +109,7 @@ pico automatically reopens a crashed window and reconnects to the active session
 If the window stays black, press **Ctrl+Shift+R** in pico. If the shortcut doesn't respond, run the same AppImage again from its folder while pico is still running.
 
 ```bash
-./pico-0.1.11-x86_64.AppImage --recover-window
+./pico-0.1.12-x86_64.AppImage --recover-window
 ```
 
 Both actions replace the window while agents and containers continue running. Pico restores saved chat history and keeps a copy of draft text in memory. You may need to reattach unsent images or reenter unsaved settings. Closing pico normally ends the app and can interrupt running work.
@@ -303,7 +309,7 @@ Use Terminal for extension commands that require a custom terminal interface.
 
 - **Container sessions** use Podman mounts and network rules. Tool permissions add checks for pi commands. A shell or extension can use other interfaces within the container. Run only trusted extensions and choose the narrowest folder grants you need.
 - **Credentials** are available to pi for provider access and token refresh. Other code in that container may also read them. Treat profile folders, WireGuard files, exports and chat attachments as private.
-- **Host mode** is off by default. Enabling it in **Settings → Sessions** allows sessions, shell commands and extensions to run directly on the desktop. If Podman is unavailable, package operations and other pi tooling may also run on the host. Turning the setting off leaves existing drivers running. Stop them explicitly.
+- **Host mode** is off by default. Enabling it in **Settings → Sessions** allows sessions, shell commands and extensions to run directly on the desktop. If Podman is unavailable, extension operations and other profile tools may also run on the host. Turning the setting off leaves existing drivers running. Stop them explicitly.
 - **Local approvals** use a machine-local key outside the portable folder. Imported host sessions and folder grants require approval on this computer.
 - **Revoking access** interrupts active work. A failed container stop leaves access unconfirmed. Use **Stop** again and verify the worker has stopped before continuing. Deleting a profile or session requires successful container cleanup.
 

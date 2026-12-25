@@ -6,6 +6,7 @@ import { IPC_REQUEST_CHANNELS, type CommandResult, type IpcPayload, type IpcRequ
 import type { ExtensionUiResponse, ImageContent } from "@shared/types";
 import { importWireGuard, listWireGuard } from "../container/wireguard";
 import { logger } from "../core/log";
+import { isPiVersion } from "../pi/runtime";
 import type { Services } from "../services";
 
 const log = logger("ipc");
@@ -31,9 +32,8 @@ function token(v: unknown, name: string): string {
   return s;
 }
 function version(v: unknown): string {
-  const s = str(v, "version", 50);
-  if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(s)) throw new Error("Invalid version");
-  return s;
+  if (!isPiVersion(v)) throw new Error("Invalid version");
+  return v;
 }
 function obj(v: unknown): Record<string, unknown> {
   if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("Invalid payload");
@@ -321,11 +321,14 @@ export function registerIpc(s: Services, windows: WindowManager): void {
 
     "runtime:check": async () => {
       await s.runtime.latestVersion(true);
+      void s.broadcastState();
       return s.runtime.info();
     },
     "runtime:update": (p) => s.updateRuntime(p?.version ? version(p.version) : undefined),
     "runtime:activate": (p) => {
+      if (s.updater.busy) throw new Error("Wait for the current pi update to finish.");
       s.runtime.activate(version(p.version));
+      void s.broadcastState();
       return s.runtime.info();
     },
     "runtime:changelog": () => s.runtime.changelog(),
