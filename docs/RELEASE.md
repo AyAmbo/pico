@@ -55,7 +55,21 @@ Check that a pre-template session keeps its container on upgrade. Verify a templ
 
 ## Record a version
 
-1. Update the version, lockfile, examples in the [setup guide](GETTING_STARTED.md) and [FAQ](FAQ.md), and add a dated entry to the [release history](../CHANGELOG.md). Check the gallery against the packaged app.
-2. Review `git status`, `git diff --cached` and the author and committer identities. Commit the intended files for this version. Exclude local data, generated builds and private development history from the publication repository.
-3. After the checks above, tag the exact tested commit with `v` followed by the version in `package.json`. Push only the intended branch and that tag. Verify the commit, tag and file checksums in a fresh clone.
-4. Attach the AppImage and checksum to a release for that tag. Test the download and installation steps before announcing it. Keep published tags fixed and use a new version for corrections.
+Every new version needs a commit and a verified tag in both private Forgejo repositories. `npm run dist` only produces local build artifacts. Complete each version on `main` with the release command.
+
+1. Update the version and lockfile, the examples in the [setup guide](GETTING_STARTED.md) and [FAQ](FAQ.md), and add a dated heading such as `## 1.2.3 · 15 January 2027` to the [release history](../CHANGELOG.md). Check the gallery against the packaged app.
+2. Stage only the intended files. Review `git status`, `git diff --cached`, the commits ahead of `origin/main` and the author and committer identities. Check for missing new files and private data.
+3. After testing, run `npm run release -- "Short description of the changes"`. It commits the staged files, tags the version and pushes the development branch first. The preview gets the same files on its own history with a neutral author. The command verifies both remote branches and tags. Each repository updates atomically. If one push fails, resolve the error and retry the same command with the same files.
+4. Verify the release from a fresh clone. Attach the AppImage and checksum to the release for that tag and test the download before announcing it. Keep published tags fixed and use a new version for corrections.
+
+### Configure a maintainer checkout
+
+The command requires two existing Forgejo repositories with separate histories. Check the fetch and push addresses with `git remote -v` first. Use `origin` for private development and `preview` for the publication preview. Both use `main`. Store the verified destinations once in the checkout’s local Git configuration.
+
+```bash
+git config --local remote.preview.tagOpt --no-tags
+git config --local pico.forgejoOrigin "$(git remote get-url origin)"
+git config --local pico.forgejoPreview "$(git remote get-url preview)"
+```
+
+Changing the destination stops the release. Review any change before updating those settings. The preview branch is tracked locally as `publication`, with its tags under `refs/pico-preview/tags/`. Keep the two histories separate when publishing elsewhere.
