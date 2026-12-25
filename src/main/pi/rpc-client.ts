@@ -22,7 +22,7 @@ interface Pending {
 export class RpcError extends Error {}
 
 /**
- * JSONL RPC client for `pi --mode rpc` running behind any child process
+ * JSONL client for the shared SDK session in a child process
  * (local node or `podman exec -i`).
  *
  * Events:
@@ -132,6 +132,11 @@ export class RpcClient extends EventEmitter {
         reject(err as Error);
       }
     });
+  }
+
+  /** Terminal frames are fire-and-forget, like extension UI responses. */
+  terminal(type: "terminal_input" | "terminal_resize" | "terminal_visible", params: Record<string, unknown>): void {
+    this.write({ ...params, type });
   }
 
   /** Answer an extension UI dialog. */

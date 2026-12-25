@@ -98,9 +98,8 @@ require("node:http").createServer((_, response) => {
   await page.fill(".composer textarea", "please run something");
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => document.querySelectorAll(".metrics-line").length >= 2, null, { timeout: 120_000 });
-  // terminal (node-pty inside the AppImage)
+  // terminal (interactive pi SDK inside the AppImage)
   await page.click('.segmented button:has-text("Terminal")');
-  await page.click('button:has-text("Open in terminal")');
   await page.waitForSelector(".xterm-rows", { timeout: 60_000 });
   await sleep(4000);
   const text = await page.locator(".xterm-rows").innerText();

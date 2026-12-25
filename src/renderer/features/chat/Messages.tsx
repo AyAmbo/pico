@@ -434,6 +434,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   entry,
   message,
   toolResults,
+  runningTools,
   metric,
   estTtft,
   onFork,
@@ -445,6 +446,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   entry?: SessionEntry;
   message: PiMessage;
   toolResults: Record<string, PiMessage>;
+  runningTools?: StreamState["runningTools"];
   metric?: AssistantMetric;
   /** Estimated TTFT for this answer's input size (per-model fit) */
   estTtft?: number | null;
@@ -460,7 +462,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   const errored = message.stopReason === "error" || message.stopReason === "aborted";
   return (
     <div className="msg assistant">
-      {raw ? <pre className="raw">{rawMessageText(message)}</pre> : <AssistantBody content={content} toolResults={toolResults} />}
+      {raw ? <pre className="raw">{rawMessageText(message)}</pre> : <AssistantBody content={content} toolResults={toolResults} runningTools={runningTools} />}
       {errored && (
         <div className={`msg-error${message.stopReason === "aborted" ? " aborted" : ""}`}>
           <AlertCircle size={14} /> {message.stopReason === "aborted" ? "Interrupted" : message.errorMessage || "The model returned an error"}

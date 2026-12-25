@@ -272,17 +272,16 @@ try {
   await sleep(800);
   await shot("container");
 
-  // ------------------------------------------------------------ terminal handoff
+  // ------------------------------------------------------------ live terminal
   await page.click('.tab:has-text("Conversation")');
   await page.click('.segmented button:has-text("Terminal")');
-  await page.click('button:has-text("Open in terminal")');
   await page.waitForSelector(".xterm", { timeout: 60_000 });
   await sleep(5000);
-  check("terminal driver active", (await status(s2.id)).driver === "tty");
+  check("terminal shares the session", (await status(s2.id)).driver === "shared");
   await shot("terminal");
-  await page.click('button:has-text("Back to chat control")');
+  await page.click('.segmented button:has-text("Chat")');
   await sleep(3000);
-  check("chat retakes control", (await status(s2.id)).driver === "rpc");
+  check("chat shares the session", (await status(s2.id)).driver === "shared");
 
   // ------------------------------------------------------------ interrupt & pause states
   const s3 = await inv("sessions:create", { title: "Long running analysis" });

@@ -193,7 +193,7 @@ export interface IpcRequests {
   "session:stats": [{ sessionId: string }, Partial<LiveState>];
   "session:switchTranscript": [{ sessionId: string; transcript: string }, void];
   "session:clearQueue": [{ sessionId: string }, { restored: string[] }];
-  "session:takeControl": [{ sessionId: string; driver: "rpc" | "tty"; initialInput?: string }, CommandResult];
+  "session:terminalCommand": [{ sessionId: string; text: string }, CommandResult];
   "session:restartRuntime": [{ sessionId: string }, CommandResult];
   "session:approveHost": [{ sessionId: string }, SessionSummary];
   "session:applyMounts": [{ sessionId: string; interrupt: boolean }, CommandResult];
@@ -202,10 +202,10 @@ export interface IpcRequests {
   "containers:manage": [{ containerId: string; action: "stop" | "delete" }, void];
   "session:containerInfo": [{ sessionId: string }, ContainerInfo];
 
-  "pty:write": [{ sessionId: string; data: string }, void];
-  "pty:history": [{ sessionId: string }, { data: string; end: number }];
+  "terminal:input": [{ sessionId: string; viewId: string; data: string }, void];
+  "terminal:visible": [{ sessionId: string; viewId: string; visible: boolean }, void];
   "sessions:restartRunning": [void, void];
-  "pty:resize": [{ sessionId: string; cols: number; rows: number }, void];
+  "terminal:resize": [{ sessionId: string; viewId: string; cols: number; rows: number }, void];
 
   "files:roots": [{ sessionId: string }, FileRoot[]];
   "files:list": [{ sessionId: string; rootId: string; rel: string }, FileNode[]];
@@ -288,8 +288,7 @@ export interface IpcEvents {
   "app:state": AppState;
   "sessions:changed": SessionSummary[];
   "session:event": SessionEvent;
-  "pty:data": { sessionId: string; data: string; end: number };
-  "pty:exit": { sessionId: string; code: number | null };
+  "terminal:data": { sessionId: string; viewId: string; data: string };
   "login:data": { data: string };
   "login:exit": { code: number | null; error?: string };
   "task:progress": TaskProgress;
@@ -359,7 +358,7 @@ export const IPC_REQUEST_CHANNELS = [
   "session:stats",
   "session:switchTranscript",
   "session:clearQueue",
-  "session:takeControl",
+  "session:terminalCommand",
   "session:restartRuntime",
   "session:approveHost",
   "session:applyMounts",
@@ -367,10 +366,10 @@ export const IPC_REQUEST_CHANNELS = [
   "containers:list",
   "containers:manage",
   "session:containerInfo",
-  "pty:write",
-  "pty:history",
+  "terminal:input",
+  "terminal:visible",
   "sessions:restartRunning",
-  "pty:resize",
+  "terminal:resize",
   "files:roots",
   "files:list",
   "files:read",
@@ -423,8 +422,7 @@ export const IPC_EVENT_CHANNELS = [
   "app:state",
   "sessions:changed",
   "session:event",
-  "pty:data",
-  "pty:exit",
+  "terminal:data",
   "login:data",
   "login:exit",
   "task:progress",

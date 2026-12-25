@@ -62,7 +62,6 @@ function input(over: Partial<LaunchInput> = {}): LaunchInput {
     resources,
     piRoot: "/data/runtime/pi/1.11.0",
     piPackageRel: "node_modules/@earendil-works/pi-coding-agent",
-    piCliRel: "dist/bundle/cli.js",
     bridgeDirHost: "/app/resources/bridge",
     image: "localhost/pico-runtime:abc",
     networkBackend: "slirp4netns",
@@ -127,12 +126,12 @@ describe("launch plan", () => {
         const resourcesDir = join(root, version);
         const bundled = join(resourcesDir, "bridge");
         mkdirSync(bundled, { recursive: true });
-        writeFileSync(join(bundled, "pico-bridge.js"), version);
+        for (const file of ["pico-bridge.js", "session.mjs", "session-ui.mjs"]) writeFileSync(join(bundled, file), version);
         const runtimeDir = join(root, "data", "runtime");
         const runtime = new PiRuntime({ runtimeDir, resourcesDir, binDir: join(runtimeDir, "bin"), execPath: "/app/pico", customPiPath: () => null });
         expect(runtime.bridgeDir(false)).toBe(bundled);
         const bridgeDirHost = runtime.bridgeDir(true);
-        expect(readFileSync(join(bridgeDirHost, "pico-bridge.js"), "utf8")).toBe(version);
+        for (const file of ["pico-bridge.js", "session.mjs", "session-ui.mjs"]) expect(readFileSync(join(bridgeDirHost, file), "utf8")).toBe(version);
         return buildLaunchPlan(input({ bridgeDirHost }), []).configHash;
       };
       expect(mount("first")).toBe(mount("second"));
@@ -208,23 +207,29 @@ describe("launch plan", () => {
     expect(buildLaunchPlan(input({ ownerTag: "def456" }), []).containerName).not.toBe(plan.containerName);
   });
 
-  it("builds RPC and TTY driver commands", () => {
+  it("starts one shared pi SDK process through the restricted launcher", () => {
     const plan = buildLaunchPlan(input(), []);
-    const rpc = driverCommand(plan, input(), "rpc", { transcriptAgentPath: "/pico/session/t.jsonl", sessionId: "s1" }, "podman");
+    const rpc = driverCommand(plan, input(), { transcriptAgentPath: "/pico/session/t.jsonl" }, "podman");
     expect(rpc.args.slice(0, 2)).toEqual(["exec", "-i"]);
     expect(rpc.args).toContain("/usr/local/bin/pico-run");
     expect(rpc.args.indexOf("/usr/bin/env")).toBe(rpc.args.indexOf("/usr/local/bin/pico-run") + 1);
-    expect(rpc.args).toEqual(expect.arrayContaining(["--mode", "rpc", "--session", "/pico/session/t.jsonl"]));
-    const tty = driverCommand(plan, input(), "tty", { transcriptAgentPath: null, sessionId: "s1" }, "podman");
-    expect(tty.args[1]).toBe("-it");
-    expect(tty.args).toEqual(expect.arrayContaining(["--session-id", "s1"]));
+    expect(rpc.args).toEqual(
+      expect.arrayContaining([
+        "/pico/bridge/session.mjs",
+        "/pico/runtime/node_modules/@earendil-works/pi-coding-agent",
+        "--session",
+        "/pico/session/t.jsonl",
+        "--no-approve",
+      ]),
+    );
+    expect(rpc.args).not.toContain("--mode");
   });
 
   it("uses identity paths in host mode", () => {
     const plan = buildLaunchPlan(input({ runtime: "host" }), []);
     expect(plan.mounts).toEqual([]);
     expect(plan.cwd).toBe("/data/profiles/p/sessions/s1/workspace");
-    const cmd = driverCommand(plan, input({ runtime: "host" }), "rpc", { transcriptAgentPath: null, sessionId: "s1" }, "podman");
+    const cmd = driverCommand(plan, input({ runtime: "host" }), { transcriptAgentPath: "/tmp/example.jsonl" }, "podman");
     expect(cmd.cmd).toBe("/app/pico");
     expect(cmd.env.ELECTRON_RUN_AS_NODE).toBe("1");
   });

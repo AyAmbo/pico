@@ -1,5 +1,5 @@
 // npm run build && xvfb-run -a node tools/e2e/branch-restore.mjs
-// A real Podman session and pi drivers, with no model requests or external extensions.
+// A real Podman session and the shared pi SDK runtime, with no model requests or external extensions.
 import assert from "node:assert/strict";
 import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -95,26 +95,26 @@ try {
   }
   console.log("Forks before and at the first prompt contain complete transcripts");
   assert.ok((await session("commands", { start: true })).some((c) => c.name === "remember"));
-  await session("takeControl", { driver: "tty", initialInput: "/remember\r" });
+  await session("terminalCommand", { text: "/remember" });
   await waitFor(async () => last().customType === "test.memory" && (await summary()).leafId === last().id, "Missed idle terminal command");
   const memory = last();
   const original = transcript();
-  await session("takeControl", { driver: "rpc" });
+  assert.equal((await summary()).driver, "shared");
   await session("restartRuntime");
   assert.equal((await summary()).leafId, memory.id);
   assert.equal(transcript(), original);
   console.log("Idle extension state survived chat, terminal and a restart");
 
-  for (const driver of ["tty", "rpc"]) {
+  for (const driver of ["first", "second"]) {
     await session("stop");
     const saved = last();
     appendFileSync(file, line(message("other" + driver, "u1", "assistant", "Other branch")));
-    await session("takeControl", { driver });
+    await session("start");
     assert.equal(last().customType, "test.tree");
     assert.equal(last().parentId, saved.type === "custom_message" ? saved.parentId : saved.id);
     assert.equal((await summary()).leafId, last().id);
   }
-  console.log("Both drivers waited for the final leaf after session_tree");
+  console.log("Repeated starts waited for the final leaf after session_tree");
 
   writeFileSync(join(dir, "workspace/veto"), "");
   await assert.rejects(session("branch", { entryId: "u1" }), /cancelled/);
@@ -159,11 +159,11 @@ try {
 
   const blank = await call("sessions:create", { title: "Before first message" });
   const blankSession = { sessionId: blank.id };
-  await call("session:takeControl", { ...blankSession, driver: "tty", initialInput: "/remember\r" });
+  await call("session:terminalCommand", { ...blankSession, text: "/remember" });
   const blankFile = () => call("session:open", blankSession);
   await waitFor(async () => (await blankFile()).entries.at(-1)?.customType === "test.memory", "Command before first prompt was lost");
   const entry = (await blankFile()).entries.at(-1);
-  await call("session:takeControl", { ...blankSession, driver: "rpc" });
+  await call("session:restartRuntime", blankSession);
   assert.equal((await blankFile()).live.leafId, entry.id);
   console.log("Extension checkpoints can be selected and commands survive even before the first prompt");
 } finally {

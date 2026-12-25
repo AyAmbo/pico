@@ -1,5 +1,5 @@
 // Builds everything needed to start pi for a session: container spec, mounts,
-// path map and the pi argv/env for RPC (chat) or TTY (terminal) drivers.
+// path map and the arguments and environment for the shared pi process.
 import { createHash } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import { isInside } from "../core/safe-fs";
@@ -28,7 +28,6 @@ export interface LaunchInput {
   /** pi runtime mount spec */
   piRoot: string;
   piPackageRel: string;
-  piCliRel: string;
   bridgeDirHost: string;
   image: string;
   networkBackend: string;
@@ -58,7 +57,7 @@ export interface LaunchPlan {
   stateDirAgent: string;
   loadedExtensionIds: string[];
   resourceReads: { kind: "extensions" | "skills" | "prompts"; id: string; path: string }[];
-  /** pi arguments without the driver-specific mode flag */
+  /** Explicit resource allow-list parsed by the SDK session host */
   piArgs: string[];
   env: Record<string, string>;
 }
@@ -279,33 +278,35 @@ export function buildLaunchPlan(input: LaunchInput, knownExtensionTools: string[
 /** Full command line for a driver. */
 export function driverCommand(
   plan: LaunchPlan,
-  input: Pick<LaunchInput, "piCliRel" | "piRoot" | "piPackageRel" | "hostExecPath" | "execUser">,
-  driver: "rpc" | "tty",
-  session: { transcriptAgentPath: string | null; sessionId: string; name?: string },
+  input: Pick<LaunchInput, "piRoot" | "piPackageRel" | "bridgeDirHost" | "hostExecPath" | "execUser">,
+  session: { transcriptAgentPath: string; name?: string },
   podmanBin: string,
 ): { cmd: string; args: string[]; env: Record<string, string> } {
-  const sessionArgs = ["--session-dir", plan.sessionDirAgent];
-  if (session.transcriptAgentPath) sessionArgs.push("--session", session.transcriptAgentPath);
-  else sessionArgs.push("--session-id", session.sessionId);
-  if (session.name && !session.transcriptAgentPath) sessionArgs.push("--name", session.name);
-  const modeArgs = driver === "rpc" ? ["--mode", "rpc"] : [];
-  const pi = [...modeArgs, ...sessionArgs, ...plan.piArgs];
+  const sessionArgs = ["--session-dir", plan.sessionDirAgent, "--session", session.transcriptAgentPath];
+  if (session.name) sessionArgs.push("--name", session.name);
+  const pi = [...sessionArgs, ...plan.piArgs];
+  const terminal = { TERM: "xterm-256color", COLORTERM: "truecolor", FORCE_COLOR: "3" };
   if (plan.runtime === "container") {
-    const cli = `${AGENT.runtime}/${input.piPackageRel}/${input.piCliRel}`.replace(/\/\.\//g, "/");
-    // The capability-dropping wrapper starts with a fixed environment and by absolute path; the
-    // session's own variables (incl. user-configured ones) only apply to pi, after the drop.
-    const args = ["exec", driver === "tty" ? "-it" : "-i", "-w", AGENT.workspace, "-e", `PATH=${SAFE_PATH}`];
+    const args = ["exec", "-i", "-w", AGENT.workspace, "-e", `PATH=${SAFE_PATH}`];
     if (input.execUser) args.push("--user", input.execUser, "-e", "HOME=/tmp/pico-home");
-    const env: Record<string, string> = { ...plan.env, ...(driver === "tty" ? { TERM: "xterm-256color", COLORTERM: "truecolor" } : {}) };
+    const env: Record<string, string> = { ...plan.env, ...terminal };
     if (input.execUser) env.HOME = "/tmp/pico-home";
     const envArgs = Object.entries(env).map(([k, v]) => `${k}=${v}`);
-    args.push(plan.containerName, "/usr/local/bin/pico-run", "/usr/bin/env", ...envArgs, "/usr/local/bin/node", cli, ...pi);
+    args.push(
+      plan.containerName,
+      "/usr/local/bin/pico-run",
+      "/usr/bin/env",
+      ...envArgs,
+      "/usr/local/bin/node",
+      join(AGENT.bridge, "session.mjs"),
+      join(AGENT.runtime, input.piPackageRel),
+      ...pi,
+    );
     return { cmd: podmanBin, args, env: {} };
   }
-  const cli = join(input.piRoot, input.piPackageRel, input.piCliRel);
   return {
     cmd: input.hostExecPath,
-    args: [cli, ...pi],
-    env: { ...plan.env, ELECTRON_RUN_AS_NODE: "1", ...(driver === "tty" ? { TERM: "xterm-256color", COLORTERM: "truecolor" } : {}) },
+    args: [join(input.bridgeDirHost, "session.mjs"), join(input.piRoot, input.piPackageRel), ...pi],
+    env: { ...plan.env, ELECTRON_RUN_AS_NODE: "1", ...terminal },
   };
 }

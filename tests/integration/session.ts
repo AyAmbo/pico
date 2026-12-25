@@ -44,7 +44,6 @@ export async function testSession() {
         container: DEFAULT_CONTAINER,
         resources: { extensions: [], skills: [], prompts: [], installFailures: [], scannedAt: "test" },
         piPackageRel: ".",
-        piCliRel: "cli.js",
         image: image.tag(),
         networkBackend: "slirp4netns",
         lanSubnets: [],

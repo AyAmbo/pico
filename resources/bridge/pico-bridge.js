@@ -314,8 +314,8 @@ function picoBridge(pi) {
 				summary: summary.slice(0, 4e3),
 				input
 			})}`;
-			let title = ctx.mode === "rpc" ? encode(event.input) : `pico: allow tool "${event.toolName}"?\n\n  ${summary}`;
-			if (ctx.mode === "rpc") {
+			let title = encode(event.input);
+			if (title.length > 491520) {
 				const full = JSON.stringify(event.input ?? {});
 				for (let n = 131072; title.length > 491520 && n >= 256; n = Math.floor(n / 2)) title = encode(`${full.slice(0, n)}… (truncated)`);
 			}
@@ -394,10 +394,7 @@ function picoBridge(pi) {
 					status = "cancelled";
 					return;
 				}
-				const toParent = entry?.type === "custom_message" || entry?.type === "message" && entry.message?.role === "user";
-				if (flag === "--restore") {
-					if (toParent && ctx.mode === "tui") ctx.ui.setEditorText?.("");
-				} else if (entry?.type === "message" && entry.message?.role === "user") {
+				if (flag !== "--restore" && entry?.type === "message" && entry.message?.role === "user") {
 					const content = entry.message.content;
 					const text = typeof content === "string" ? content : Array.isArray(content) ? content.filter((c) => c?.type === "text").map((c) => c.text).join("\n") : "";
 					ctx.ui.setEditorText?.(text);

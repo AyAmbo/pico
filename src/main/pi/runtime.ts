@@ -62,7 +62,9 @@ export class PiRuntime {
     const dir = join(this.o.runtimeDir, "bridge");
     mkdirSync(dir, { recursive: true });
     assertContainedDir(dir, this.o.runtimeDir);
-    writeText(join(dir, "pico-bridge.js"), readFileSync(join(bundled, "pico-bridge.js"), "utf8"));
+    for (const file of ["pico-bridge.js", "session.mjs", "session-ui.mjs"]) {
+      writeText(join(dir, file), readFileSync(join(bundled, file), "utf8"));
+    }
     return dir;
   }
 

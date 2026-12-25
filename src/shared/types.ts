@@ -48,7 +48,7 @@ export interface Profile {
 export type SessionStatus = "stopped" | "starting" | "idle" | "running" | "waiting" | "paused" | "finished" | "interrupted" | "error";
 
 export type RuntimeKind = "container" | "host";
-export type Driver = "rpc" | "tty" | "none";
+export type Driver = "shared" | "none";
 
 // ---------------------------------------------------------------- policy
 
@@ -376,6 +376,7 @@ export interface TreeNavigation {
 }
 
 export interface LiveState {
+  terminalDialog?: boolean;
   model?: PiModel;
   thinkingLevel?: string;
   availableThinkingLevels?: string[];

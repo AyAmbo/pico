@@ -34,12 +34,12 @@ function activeSession() {
     readBridgeState(): void;
     restoreLeaf(send: () => Promise<void>): Promise<void>;
   };
-  state.driver = "rpc";
+  state.driver = "shared";
   state.busy = true;
   state.plan = { runtime: "container", containerName: "worker" };
   state.refreshStats = async () => {};
   const start = vi.fn(async () => {
-    state.driver = "rpc";
+    state.driver = "shared";
     state.rpc = {};
   });
   const realStart = state.startDriver.bind(controller);

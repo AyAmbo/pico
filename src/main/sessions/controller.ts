@@ -1,14 +1,11 @@
-// SessionController — owns one session's runtime: container, the pi driver
-// (RPC for chat, PTY for the real TUI), live streaming state, approvals,
-// transcript tailing and metrics. Exactly one driver owns pi at a time; every
-// driver instance carries a generation number and stale callbacks are ignored.
+// One SDK process per session serves chat and the live terminal. Lifecycle
+// changes are serialized and stale callbacks are ignored after a restart.
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { sanitizeUiRequest, sanitizeWidgetLines } from "@shared/ui-request";
 import { MAX_PORT_FORWARDS } from "@shared/ports";
-import type { IPty } from "node-pty";
 import type { SessionEventPayload, SessionSnapshot, StreamState } from "@shared/ipc";
 import { autoTitle } from "@shared/format";
 import { applyAssistantEvent, newStream, toolPartialText } from "@shared/stream";
@@ -64,8 +61,7 @@ export interface ControllerHost {
   recordInventory(plan: LaunchPlan, report: unknown): void;
   saveMeta(meta: SessionMeta): void;
   emit(sessionId: string, epoch: string, seq: number, events: SessionEventPayload[]): void;
-  emitPty(sessionId: string, data: string, end: number): void;
-  emitPtyExit(sessionId: string, code: number | null): void;
+  emitTerminal(sessionId: string, viewId: string, data: string): void;
   summaryChanged(): void;
   notify(kind: "finished" | "waiting" | "error", meta: SessionMeta, message: string): void;
   isViewed(sessionId: string): boolean;
@@ -112,7 +108,7 @@ export class SessionController {
   private driver: Driver = "none";
   private rpc: RpcClient | null = null;
   private child: ChildProcess | null = null;
-  private pty: IPty | null = null;
+  private terminalView: string | null = null;
   private plan: LaunchPlan | null = null;
   private starting: Promise<void> | null = null;
   private busy = false;
@@ -136,10 +132,6 @@ export class SessionController {
   private branchRecoveryAvailable = false;
   /** Set by Stop while a driver is starting (before pi runs). */
   private cancelStart = false;
-  /** Recent terminal output, replayed when the terminal view is reopened. */
-  private ptyBuffer = "";
-  /** Total characters emitted by the current PTY (orders live chunks against the history). */
-  private ptyTotal = 0;
   readonly epoch = randomUUID();
   private bridgeWatch: NodeJS.Timeout | null = null;
   private bridgeStamp = "";
@@ -150,19 +142,15 @@ export class SessionController {
   private idleTimer: NodeJS.Timeout | null = null;
   private editorCapture: { text: string | null } | null = null;
   private closingDriver = false;
-  private ptySize = { cols: 120, rows: 32 };
   private opened = false;
   /** Volatile UI backup only. Never written to the transcript or sent to pi. */
   draft = "";
-  /** Lifecycle operations (start, stop, switch driver, recreate) run strictly one after another. */
+  /** Lifecycle operations (start, stop, recreate) run strictly one after another. */
   private ops: Promise<unknown> = Promise.resolve();
   private opsPending = 0;
-  private bridgeAborted = false;
   /** A stopped driver can leave a perfectly valid but obsolete bridge.json behind. */
   private driverId = "";
   private bridgeReport: { leafId: string | null; navigation?: TreeNavigation } | null = null;
-  /** TTY input is accepted only once pi's TUI is up and back on the saved branch. */
-  private ptyAccepting = false;
   /** Counts explicit stops (user, archive, idle, teardown) so queued restarts can yield to them. */
   private stopRequests = 0;
   private applyingChanges = 0;
@@ -187,7 +175,7 @@ export class SessionController {
   get status(): SessionStatus {
     if (this.starting) return "starting";
     if (this.paused) return "paused";
-    if (this.pendingUi.size > 0) return "waiting";
+    if (this.pendingUi.size > 0 || this.live.terminalDialog) return "waiting";
     if (this.busy) return "running";
     if (this.outcome === "error" && this.driver === "none") return "error";
     if (this.outcome === "interrupted") return "interrupted";
@@ -298,7 +286,7 @@ export class SessionController {
 
   private onEntries(entries: SessionEntry[], reset: boolean, replay: boolean): void {
     this.entries = reset ? entries : mergeEntries(this.entries, entries);
-    if (!replay && !this.restoringLeaf && this.driver === "rpc" && this.busy) {
+    if (!replay && !this.restoringLeaf && this.driver === "shared" && this.busy) {
       // The persisted entry can reach the renderer before the bridge publishes its new leaf.
       const last = [...entries].reverse().find(isTreeEntry);
       if (last) this.updateLeaf(last.id);
@@ -380,7 +368,7 @@ export class SessionController {
         mode?: unknown;
         contextUsage?: LiveState["contextUsage"];
       };
-      if (!b || b.driverId !== this.driverId || b.mode !== (this.driver === "tty" ? "tui" : "rpc")) return;
+      if (!b || b.driverId !== this.driverId || b.mode !== "tui") return;
       if (typeof b.sessionFile !== "string" || (typeof b.leafId !== "string" && b.leafId !== null)) return;
       const host = this.plan.map.toHost(b.sessionFile);
       if (!this.validTranscript(host)) return;
@@ -389,17 +377,10 @@ export class SessionController {
       this.tail?.check();
       this.bridgeStamp = stamp;
       this.bridgeReport = { leafId: b.leafId, navigation: b.navigation };
-      if (!this.restoringLeaf && (this.driver === "tty" || !this.busy)) this.updateLeaf(b.leafId);
+      if (!this.restoringLeaf && !this.busy) this.updateLeaf(b.leafId);
       const ctx = b.contextUsage;
       if (ctx && num(ctx.contextWindow) && ctx.contextWindow > 0 && (ctx.tokens === null || num(ctx.tokens)) && (ctx.percent === null || num(ctx.percent))) {
         this.pushLive({ contextUsage: ctx });
-      }
-      this.bridgeAborted = b.aborted === true;
-      if (this.driver === "tty" && typeof b.busy === "boolean" && b.busy !== this.busy) {
-        this.busy = b.busy;
-        if (b.busy) this.outcome = "none";
-        else this.finishRun(this.bridgeAborted);
-        this.changed();
       }
     } catch {
       /* not yet written */
@@ -507,16 +488,15 @@ export class SessionController {
     return run;
   }
 
-  /** Start the RPC driver if needed. Rejects when the terminal owns pi. */
+  /** Both views attach to this process. Opening a view never replaces it. */
   async ensureRpc(): Promise<RpcClient> {
-    if (this.opsPending === 0 && this.driver === "rpc" && this.rpc && !this.rpc.isClosed) return this.rpc;
+    if (this.opsPending === 0 && this.driver === "shared" && this.rpc && !this.rpc.isClosed) return this.rpc;
     return this.serial(() => this.ensureRpcNow());
   }
 
   private async ensureRpcNow(openLatest = false): Promise<RpcClient> {
-    if (this.driver === "rpc" && this.rpc && !this.rpc.isClosed) return this.rpc;
-    if (this.driver === "tty") throw new Error("The terminal view currently controls this session. Take control in the chat to continue here.");
-    this.starting = this.startDriver("rpc", openLatest);
+    if (this.driver === "shared" && this.rpc && !this.rpc.isClosed) return this.rpc;
+    this.starting = this.startDriver(openLatest);
     this.changed();
     try {
       await this.starting;
@@ -600,20 +580,19 @@ export class SessionController {
     const sessionId = this.meta.id;
     if (file) {
       this.attachTail(file);
-      return { transcriptAgentPath: plan.map.toAgent(file) ?? file, sessionId };
+      return { transcriptAgentPath: plan.map.toAgent(file) ?? file };
     }
     // Pi normally keeps setup entries in memory until the first user message.
-    // Give --session-id a v3 header to open so even an extension command run
-    // before that first message is durable across the very first handoff.
+    // Open a durable header so initial extension commands are persisted too.
     const timestamp = new Date().toISOString();
     const path = join(this.paths.pi, `${timestamp.replace(/[:.]/g, "-")}_${sessionId}.jsonl`);
     const header = { type: "session", version: 3, id: sessionId, timestamp, cwd: plan.cwd };
     writeFileSync(path, JSON.stringify(header) + "\n", { flag: "wx", mode: 0o600 });
     this.attachTail(path);
-    return { transcriptAgentPath: null, sessionId, name: this.meta.titleIsAuto ? undefined : this.meta.title };
+    return { transcriptAgentPath: plan.map.toAgent(path) ?? path, name: this.meta.titleIsAuto ? undefined : this.meta.title };
   }
 
-  private async startDriver(kind: "rpc" | "tty", openLatest = false): Promise<void> {
+  private async startDriver(openLatest = false): Promise<void> {
     if (this.stopFailed) throw new Error("The previous stop failed. Retry Stop before starting pi.");
     this.lastError = null;
     if (this.outcome === "error") this.outcome = "none";
@@ -646,13 +625,11 @@ export class SessionController {
       const cmd = driverCommand(
         { ...plan, env: { ...plan.env, PICO_DRIVER_ID: this.driverId } },
         this.cmdInput as NonNullable<typeof this.cmdInput>,
-        kind,
         this.driverSession(plan),
         podmanBin,
       );
-      log.info(`start ${kind} driver for ${this.meta.id} (gen ${gen})`);
-      if (kind === "rpc") await this.startRpc(gen, cmd, plan, openLatest);
-      else await this.startPty(gen, cmd, plan);
+      log.info(`start shared pi session ${this.meta.id} (gen ${gen})`);
+      await this.startRpc(gen, cmd, plan, openLatest);
     } catch (err) {
       if (gen === this.generation) this.fail(err);
     } finally {
@@ -669,7 +646,7 @@ export class SessionController {
     const rpc = new RpcClient(child);
     this.child = child;
     this.rpc = rpc;
-    this.driver = "rpc";
+    this.driver = "shared";
     rpc.on("event", (rec: RpcRecord) => gen === this.generation && this.onRpcEvent(rec));
     rpc.on("ui", (rec: RpcRecord) => gen === this.generation && this.onUiRequest(rec));
     rpc.on("stderr", (s: string) => log.debug(`[${this.meta.id} stderr] ${s.trim()}`));
@@ -705,62 +682,28 @@ export class SessionController {
     }
   }
 
-  private async startPty(gen: number, cmd: { cmd: string; args: string[]; env: Record<string, string> }, plan: LaunchPlan): Promise<void> {
-    let ptyMod: typeof import("node-pty");
-    try {
-      ptyMod = await import("node-pty");
-    } catch (err) {
-      this.fail(new Error(`Terminal support unavailable: ${(err as Error).message}`));
-      return;
-    }
-    const term = ptyMod.spawn(cmd.cmd, cmd.args, {
-      name: "xterm-256color",
-      cols: this.ptySize.cols,
-      rows: this.ptySize.rows,
-      cwd: plan.runtime === "host" ? plan.cwd : process.cwd(),
-      env: { ...process.env, ...cmd.env, TERM: "xterm-256color", COLORTERM: "truecolor" } as Record<string, string>,
-    });
-    this.pty = term;
-    this.driver = "tty";
-    this.ptyAccepting = false;
-    this.ptyBuffer = "";
-    this.ptyTotal = 0;
-    term.onData((d) => {
-      if (gen !== this.generation) return;
-      this.ptyBuffer = (this.ptyBuffer + d).slice(-256 * 1024);
-      this.ptyTotal += d.length;
-      this.host.emitPty(this.meta.id, d, this.ptyTotal);
-    });
-    term.onExit(({ exitCode }) => {
-      if (gen !== this.generation) return;
-      this.host.emitPtyExit(this.meta.id, exitCode);
-      this.onDriverExit(exitCode, null, "");
-    });
-    this.changed();
-    // Wait until pi's TUI is up (the bridge reports from session_start), then return to the
-    // branch the user was on. Callers send their own input only after this resolves.
-    try {
-      await this.waitForBridge(gen, 18_000);
-      await new Promise((r) => setTimeout(r, 300));
-      if (gen !== this.generation || this.pty !== term) return;
-      await this.restoreLeaf(async (message) => term.write(`${message}\r`));
-    } catch (err) {
-      // Never hand the user a terminal on the wrong branch.
-      if (gen === this.generation) {
-        this.fail(err);
-        await this.stopDriver(true).catch(() => undefined);
-      }
-      return;
-    }
-    if (gen === this.generation && this.pty === term) {
-      this.ptyAccepting = true;
-      this.changed();
-    }
+  /** xterm is disposable. Ask pi to paint the current screen on each attach. */
+  showTerminal(viewId: string, visible: boolean): void {
+    if (!visible && this.terminalView !== viewId) return;
+    this.terminalView = visible ? viewId : null;
+    this.rpc?.terminal("terminal_visible", { visible, viewId });
+    this.resetIdleTimer();
   }
 
-  /** Recent terminal output (for re-attaching the terminal view). */
-  ptyHistory(): { data: string; end: number } {
-    return this.driver === "tty" ? { data: this.ptyBuffer, end: this.ptyTotal } : { data: "", end: 0 };
+  terminalInput(viewId: string, data: string): void {
+    if (this.terminalView !== viewId || this.paused || (this.restoringLeaf && !this.live.terminalDialog) || this.pendingUi.size) return;
+    this.rpc?.terminal("terminal_input", { data });
+    this.resetIdleTimer();
+  }
+
+  terminalResize(viewId: string, cols: number, rows: number): void {
+    if (this.terminalView !== viewId || !Number.isInteger(cols) || !Number.isInteger(rows)) return;
+    this.rpc?.terminal("terminal_resize", { cols: Math.min(1000, Math.max(20, cols)), rows: Math.min(500, Math.max(5, rows)) });
+  }
+
+  async terminalCommand(text: string): Promise<void> {
+    if (this.paused || this.branchRecoveryAvailable) throw new Error("Resume this session before running a terminal command.");
+    await this.rpcCall("terminal_command", { text });
   }
 
   private onDriverExit(code: number | null, signal: string | null, stderr: string): void {
@@ -771,9 +714,8 @@ export class SessionController {
     const wasBusy = this.busy;
     this.rpc = null;
     this.child = null;
-    this.pty = null;
+    this.terminalView = null;
     this.driver = "none";
-    this.ptyAccepting = false;
     this.busy = false;
     this.stream = null;
     this.pushStream();
@@ -787,7 +729,7 @@ export class SessionController {
         this.host.notify("error", this.meta, this.lastError);
       }
     }
-    this.pushLive({ isStreaming: false });
+    this.pushLive({ isStreaming: false, isCompacting: false, terminalDialog: false, steeringQueue: [], followUpQueue: [] });
     this.tail?.check();
     this.changed();
   }
@@ -887,15 +829,6 @@ export class SessionController {
           child.kill("SIGKILL");
           await Promise.race([exited, new Promise((r) => setTimeout(r, 2000))]);
         }
-      } else if (this.pty) {
-        const term = this.pty;
-        const exited = new Promise<void>((res) => term.onExit(() => res()));
-        term.kill("SIGHUP");
-        const ok = await Promise.race([exited.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), 4000))]);
-        if (!ok) {
-          unclean = true;
-          term.kill("SIGKILL");
-        }
       }
       // A killed `podman exec` client can leave pi running inside the container.
       if (unclean && this.plan?.runtime === "container") await this.host.killPiInContainer(this.plan.containerName);
@@ -906,9 +839,8 @@ export class SessionController {
         this.generation++;
         this.rpc = null;
         this.child = null;
-        this.pty = null;
+        this.terminalView = null;
         this.driver = "none";
-        this.ptyAccepting = false;
         this.busy = false;
         this.cancelAllUi();
       }
@@ -916,60 +848,47 @@ export class SessionController {
     }
   }
 
-  /** Switch which driver owns pi. Refuses while a run is active. */
-  takeControl(kind: "rpc" | "tty", opts: { initialInput?: string } = {}): Promise<void> {
-    return this.serial(() => this.takeControlNow(kind, opts));
-  }
-
-  private async takeControlNow(kind: "rpc" | "tty", opts: { initialInput?: string } = {}): Promise<void> {
-    if (this.driver === kind) {
-      if (kind === "tty" && opts.initialInput && this.ptyAccepting) this.pty?.write(opts.initialInput);
-      return;
-    }
-    // Right after an abort the run may take a moment to settle: wait briefly for confirmed idle.
-    for (let i = 0; i < 40 && this.busy; i++) await new Promise((r) => setTimeout(r, 250));
-    if (this.busy) throw new Error("The agent is running. Wait for it to finish or stop it before switching control.");
-    if (this.paused) throw new Error("The session is paused. Resume it first.");
-    await this.stopDriver();
-    if (kind === "rpc") {
-      await this.ensureRpcNow();
-    } else {
-      this.starting = this.startDriver("tty");
-      this.changed();
-      try {
-        await this.starting;
-      } finally {
-        this.starting = null;
-        this.changed();
-      }
-      if (!this.pty || !this.ptyAccepting) throw new Error(this.lastError ?? "The terminal could not be started.");
-      // startPty resolved only after the TUI came up and the branch was restored.
-      if (opts.initialInput) this.pty.write(opts.initialInput);
-    }
-  }
-
-  ptyWrite(data: string): void {
-    // Input typed before the TUI is up and back on the saved branch is dropped.
-    if (!this.ptyAccepting) return;
-    this.pty?.write(data);
-    this.resetIdleTimer();
-  }
-
-  ptyResize(cols: number, rows: number): void {
-    this.ptySize = { cols: Math.max(20, Math.floor(cols)), rows: Math.max(5, Math.floor(rows)) };
-    try {
-      this.pty?.resize(this.ptySize.cols, this.ptySize.rows);
-    } catch {
-      /* pty closed */
-    }
-  }
-
   // ------------------------------------------------------------------ RPC events
 
   private onRpcEvent(rec: RpcRecord): void {
+    if (rec.type === "terminal_data") {
+      if (this.terminalView && rec.viewId === this.terminalView && typeof rec.data === "string")
+        this.host.emitTerminal(this.meta.id, this.terminalView, rec.data);
+      return;
+    }
     this.resetIdleTimer();
     const now = Date.now();
     switch (rec.type) {
+      case "ui_closed":
+        if (typeof rec.id === "string" && this.pendingUi.delete(rec.id)) {
+          this.push({ kind: "uiClosed", requestId: rec.id });
+          this.changed();
+        }
+        break;
+      case "terminal_dialog":
+        this.pushLive({ terminalDialog: rec.open === true });
+        if (rec.open) this.host.notify("waiting", this.meta, "An extension needs input in Terminal");
+        this.changed();
+        break;
+      case "session_changed":
+      case "model_state":
+        if (rec.type === "session_changed") {
+          this.pending = [];
+          this.stream = null;
+          this.pushStream();
+          this.pushLive({ statusEntries: {}, widgets: {}, steeringQueue: [], followUpQueue: [], terminalDialog: false });
+          this.readBridgeState();
+          void this.refreshStats();
+        }
+        this.pushLive({
+          model: rec.model as PiModel,
+          thinkingLevel: rec.thinkingLevel as string,
+          availableThinkingLevels: rec.availableThinkingLevels as string[],
+          sessionName: rec.sessionName as string,
+          sessionFile: rec.sessionFile as string,
+          autoCompactionEnabled: rec.autoCompactionEnabled === true,
+        });
+        break;
       case "agent_start":
         if (!this.busy) {
           this.busy = true;
@@ -1250,21 +1169,11 @@ export class SessionController {
   /** Interrupt: clear queues, abort, cancel dialogs; kill pi if it does not settle. */
   async abort(): Promise<{ restored: string[] }> {
     if (this.paused) await this.resume();
-    if (this.driver === "tty") {
-      // The TUI interrupts on Escape; escalate when it does not settle.
-      const term = this.pty;
-      term?.write("\x1b");
-      for (let i = 0; i < 30 && this.busy && this.pty === term; i++) {
-        await new Promise((r) => setTimeout(r, 250));
-        this.readBridgeState();
-        if (i === 12) term?.write("\x1b");
-      }
-      if (this.busy && this.pty === term) {
-        log.warn(`TUI did not settle for ${this.meta.id}; stopping pi`);
-        await this.stopDriver(true);
-        this.outcome = "interrupted";
-        this.changed();
-      }
+    if (this.starting && this.rpc) {
+      this.cancelAllUi();
+      await this.stopDriver(true);
+      this.outcome = "interrupted";
+      this.changed();
       return { restored: [] };
     }
     if (this.starting && !this.rpc) {
@@ -1304,8 +1213,6 @@ export class SessionController {
       if (!(await this.host.pauseContainer(this.plan.containerName))) throw new Error("Could not pause the container");
     } else if (this.child?.pid) {
       process.kill(this.child.pid, "SIGSTOP");
-    } else if (this.pty?.pid) {
-      process.kill(this.pty.pid, "SIGSTOP");
     } else {
       throw new Error("Nothing is running");
     }
@@ -1318,7 +1225,6 @@ export class SessionController {
     if (this.plan?.runtime === "container") {
       if (!(await this.host.unpauseContainer(this.plan.containerName))) throw new Error("Could not resume the container");
     } else if (this.child?.pid) process.kill(this.child.pid, "SIGCONT");
-    else if (this.pty?.pid) process.kill(this.pty.pid, "SIGCONT");
     this.paused = false;
     this.changed();
   }
@@ -1354,7 +1260,7 @@ export class SessionController {
       // Ask the pi that is running right now, and only if nothing (a stop, a restart) is queued:
       // never via ensureRpc, which would start pi again after a stop.
       const rpc = this.rpc;
-      if (this.driver !== "rpc" || !rpc || rpc.isClosed || this.opsPending > 0) return this.lastCommands;
+      if (this.driver !== "shared" || !rpc || rpc.isClosed || this.opsPending > 0) return this.lastCommands;
       data = await rpc.call<{ commands?: unknown }>("get_commands", {}, 15_000).catch(() => ({ commands: this.lastCommands }));
     }
     this.lastCommands = Array.isArray(data.commands) ? (data.commands as PiCommand[]) : [];
@@ -1406,7 +1312,7 @@ export class SessionController {
       this.stream = null;
       this.pushStream();
       this.pushLive({ contextUsage: undefined, tokens: undefined, cost: undefined });
-      if (prev === "rpc") await this.ensureRpcNow().catch((err) => log.warn("could not resume after deleting messages", err));
+      if (prev === "shared") await this.ensureRpcNow().catch((err) => log.warn("could not resume after deleting messages", err));
       this.changed();
     });
   }
@@ -1424,7 +1330,7 @@ export class SessionController {
       this.pushLive({ leafId: undefined });
       this.host.saveMeta(this.meta);
       this.attachTail(file);
-      if (prev === "rpc") await this.ensureRpcNow();
+      if (prev === "shared") await this.ensureRpcNow();
       this.changed();
     });
   }
@@ -1476,8 +1382,7 @@ export class SessionController {
         if (prev === "none" || this.applyingChanges > 1 || this.stopRequests !== stops || this.meta.archived || this.stopFailed) return;
         try {
           if (!interrupt) await this.stopDriver();
-          if (prev === "tty") await this.takeControlNow("tty");
-          else await this.ensureRpcNow();
+          await this.ensureRpcNow();
         } catch (err) {
           this.fail(err);
         }
@@ -1500,7 +1405,7 @@ export class SessionController {
     const minutes = this.idleStopMinutes();
     if (!minutes) return;
     this.idleTimer = setTimeout(() => {
-      if (this.busy || this.paused || this.pendingUi.size || this.driver === "tty") return this.resetIdleTimer();
+      if (this.busy || this.paused || this.pendingUi.size || this.live.terminalDialog || this.terminalView) return this.resetIdleTimer();
       log.info(`idle stop ${this.meta.id}`);
       void this.stopRuntime().catch((err) => log.warn(`idle stop failed for ${this.meta.id}`, err));
     }, minutes * 60_000);
@@ -1589,6 +1494,7 @@ export class SessionController {
   }
 
   close(): void {
+    if (this.terminalView) this.showTerminal(this.terminalView, false);
     this.opened = false;
   }
 

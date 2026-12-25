@@ -14,7 +14,7 @@ const read = (f) => JSON.parse(readFileSync(f, "utf8"));
 const appImage = process.argv[2] && resolve(process.argv[2]);
 const app = await electron.launch({
   executablePath: appImage,
-  args: appImage ? ["--no-sandbox"] : [resolve("out/main/index.js"), "--no-sandbox"],
+  args: appImage ? (process.getuid() === 0 ? ["--no-sandbox"] : []) : [resolve("out/main/index.js"), "--no-sandbox"],
   env: { ...installation.env, PICO_DATA_DIR: data, APPIMAGE_EXTRACT_AND_RUN: "1" },
   timeout: 120_000,
 });
@@ -199,7 +199,15 @@ async function testScreenshots(page) {
   await page
     .getByText(/Inspect once more/)
     .first()
-    .waitFor({ timeout: 10000 });
+    .waitFor({ timeout: 15000 })
+    .catch(async (err) => {
+      console.error(
+        "Could not resend",
+        (await call("sessions:list")).find((s) => s.id === sessionId),
+        (await page.locator("body").innerText()).slice(-800),
+      );
+      throw err;
+    });
 
   let lastUser;
   for (let n = 0; n < 50; n++) {

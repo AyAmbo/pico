@@ -10,7 +10,8 @@ pico is an Electron desktop app. The main process owns profiles, files, Podman a
 | [Preload](../src/preload/index.ts) and [IPC contracts](../src/shared/ipc.ts) | Allowed requests, results and events |
 | [Pi updater](../src/main/pi/updater.ts) | Isolated npm installation, offline verification and activation in the portable runtime |
 | [Session service](../src/main/sessions/session-service.ts) | Profile-scoped sessions, grants, forks, imports and deletion |
-| [Controller](../src/main/sessions/controller.ts) | A single session’s driver, streaming, approvals and serialized transitions |
+| [Controller](../src/main/sessions/controller.ts) | Session process lifecycle, streaming, approvals and branch recovery |
+| [Session host](../resources/bridge/session.mjs) and [UI adapter](../resources/bridge/session-ui.mjs) | One pi SDK session with structured commands, interactive terminal input and shared dialogs |
 | [Transcript reader](../src/main/sessions/transcript.ts) | Incremental JSONL reads, message validation, metadata and lazy images |
 | [Launch plan](../src/main/sessions/launch.ts) and [container runtime](../src/main/container/runtime.ts) | Mounts, environment, networking and ownership checks |
 | [Permission rules](../src/shared/policy.ts) and [bridge](../src/bridge/pico-bridge.ts) | Tool decisions, interactive approvals, inventory, metrics and branch state |
@@ -20,9 +21,15 @@ pico is an Electron desktop app. The main process owns profiles, files, Podman a
 
 1. The session service reads profile defaults and session overrides. The launch plan resolves approved grants, enabled resources and network settings.
 2. The runtime verifies container ownership. It reuses a matching worker or creates one with the new configuration. Restricted networking starts in a separate helper before the worker joins its network namespace.
-3. One pi process controls the session. Chat uses JSONL RPC. Terminal uses a pseudo-terminal. A handoff waits for idle and checks the requested branch before accepting new input.
+3. The controller starts a single pi SDK host and checks its saved branch before accepting input. Chat subscribes to structured SDK events. Terminal connects xterm to pi’s InteractiveMode through the same JSONL pipe. A new terminal view receives a fresh render of the live component tree. An identifier on every frame prevents delayed input or output from reaching a later view.
 4. The bridge records the active leaf and reports progress. JSONL remains the source of persisted history. Historical batches can restore a preview without replacing a manual title or marking the session active. Large tool images are read on demand.
-5. The controller serializes driver changes. A restriction interrupts the run and confirms that the old container stopped. Cleanup failure keeps the session available for retry. A concurrent user stop takes precedence over an automatic restart.
+5. The controller serializes runtime changes. A restriction interrupts the run and confirms that the old container stopped. Cleanup failure keeps the session available for retry. A concurrent user stop takes precedence over an automatic restart.
+
+## Live session behavior
+
+Switching views leaves the process, transcript, queued input and extension instances in place. The SDK host binds the extension UI once. Both views use the same pending requests, and a response or cancellation settles each request exactly once. Custom terminal components stay in pi. A genuine session change such as `/new` or `/resume` replaces the SDK session and its event subscriptions.
+
+The session host and SDK run together inside the existing container or an explicitly approved host session. Neither view opens a network listener. The host checks pi’s resource restrictions before loading extensions. After a pi upgrade, verify the interactive rendering and extension binding interfaces with the shared-session test.
 
 ## Data and trust
 

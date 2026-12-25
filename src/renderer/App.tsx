@@ -139,7 +139,6 @@ export function App() {
       const ui = useUi.getState();
       const session = app.sessions.find((s) => s.id === resume.sessionId);
       if (session && resume.profileId === app.state?.activeProfile?.id && ui.route.kind === "home") {
-        if (session.driver === "tty") ui.setViewMode(session.id, "terminal");
         ui.navigate({ kind: "session", id: session.id, reattaching: true });
       }
       ui.pushToast({ id: "window-recovered", kind: "info", title: "Window restored" });

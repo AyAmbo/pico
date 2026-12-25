@@ -16,7 +16,7 @@ import { newSession } from "../../App";
 import { BranchRecovery } from "../session/BranchRecovery";
 import { renameSession } from "../sidebar/Sidebar";
 import { AssistantMessage, BashItem, BranchSummaryItem, CompactionItem, CustomItem, Marker, StreamingMessage, ToolCard, UserMessage } from "./Messages";
-import { APPROVAL_MARKER, ApprovalCard, ExtensionDialog, Notices, QueueChips, StatusBar, Widgets } from "./Dock";
+import { Notices, QueueChips, StatusBar, Widgets } from "./Dock";
 import { Composer, setComposerDraft } from "./Composer";
 import { ChangelogModal, ForkModal, HotkeysModal, ModelModal, SessionInfoModal, TreeModal, type ChatModal } from "./ChatModals";
 import { useAllMetrics } from "./useAllMetrics";
@@ -39,10 +39,9 @@ function ChatConversation({ session }: { session: SessionSummary }) {
   const stick = useRef(true);
 
   const busy = session.status === "running" || session.status === "waiting";
-  const ttyDriving = session.driver === "tty";
   // The composer reads commands only from a running pi: refresh them once it is up.
   useEffect(() => {
-    if (session.driver === "rpc") setCommandsVersion((v) => v + 1);
+    if (session.driver === "shared") setCommandsVersion((v) => v + 1);
   }, [session.driver]);
 
   // ---------------------------------------------------------------- render model
@@ -97,6 +96,20 @@ function ChatConversation({ session }: { session: SessionSummary }) {
     }
     return { pendingItems: out, extraResults: extra };
   }, [chat?.pending, path]);
+
+  // A tool often starts after pi has already persisted the calling message.
+  // Show its live progress on that card, including when returning from Terminal.
+  const toolOwners = useMemo(() => {
+    const owners = new Map<string, PiMessage>();
+    for (const entry of [...items, ...pendingItems]) {
+      if (entry.kind !== "assistant" || !Array.isArray(entry.message.content)) continue;
+      for (const block of entry.message.content) if (block.type === "toolCall") owners.set(block.id, entry.message);
+    }
+    return owners;
+  }, [items, pendingItems]);
+  const stream = chat?.stream;
+  const runningFor = (message: PiMessage) => (stream?.runningTools.some((t) => toolOwners.get(t.id) === message) ? stream.runningTools : undefined);
+  const unplaced = stream?.runningTools.filter((t) => !toolOwners.has(t.id));
 
   const withExtra = (results: Record<string, PiMessage>, message: PiMessage) => {
     if (!Array.isArray(message.content)) return results;
@@ -178,7 +191,7 @@ function ChatConversation({ session }: { session: SessionSummary }) {
   const openTerminalWith = useCallback(
     async (input: string): Promise<boolean> => {
       // Switch the view only once the terminal accepted the command, so a failure keeps the draft.
-      const r = await call("session:takeControl", { sessionId: id, driver: "tty", initialInput: `${input}\r` }, "Could not open the terminal");
+      const r = await call("session:terminalCommand", { sessionId: id, text: input }, "Could not open the terminal");
       if (r?.ok) setViewMode(id, "terminal");
       return !!r?.ok;
     },
@@ -361,8 +374,6 @@ function ChatConversation({ session }: { session: SessionSummary }) {
     );
   }
 
-  const approvals = chat.pendingUi.filter((r) => r.method === "select" && r.title.startsWith(APPROVAL_MARKER));
-  const dialogs = chat.pendingUi.filter((r) => !(r.method === "select" && r.title.startsWith(APPROVAL_MARKER)));
   const empty = !showSending && !items.length && !pendingItems.length && !chat.stream && !chat.bash.length;
   const noRuntime = !runtime?.activeVersion;
 
@@ -388,7 +399,7 @@ function ChatConversation({ session }: { session: SessionSummary }) {
                 </p>
                 <div className="chat-suggest">
                   {["Explain what's in the workspace", "Create a small Python CLI with tests", "/hotkeys"].map((s) => (
-                    <button key={s} className="btn sm" onClick={() => void onSubmit(s, [], "steer")} disabled={ttyDriving || noRuntime}>
+                    <button key={s} className="btn sm" onClick={() => void onSubmit(s, [], "steer")} disabled={noRuntime}>
                       {s}
                     </button>
                   ))}
@@ -407,7 +418,7 @@ function ChatConversation({ session }: { session: SessionSummary }) {
                           text={it.text}
                           images={it.images}
                           siblings={it.siblings}
-                          busy={busy || ttyDriving}
+                          busy={busy}
                           onEdit={editMessage}
                           onFork={forkBefore}
                           onTrim={trimFrom}
@@ -421,11 +432,12 @@ function ChatConversation({ session }: { session: SessionSummary }) {
                           entry={it.entry}
                           message={it.message}
                           toolResults={withExtra(it.toolResults, it.message)}
+                          runningTools={runningFor(it.message)}
                           metric={it.message.timestamp ? metricsByTs.get(it.message.timestamp) : undefined}
                           estTtft={estFor(it.message.timestamp ? metricsByTs.get(it.message.timestamp) : undefined)}
                           siblings={it.siblings}
                           onSwitchBranch={switchSibling}
-                          busy={busy || ttyDriving}
+                          busy={busy}
                           onFork={forkAfter}
                           onTrim={trimFrom}
                         />
@@ -456,6 +468,7 @@ function ChatConversation({ session }: { session: SessionSummary }) {
                   key={`p${i}`}
                   message={p.message}
                   toolResults={p.toolResults}
+                  runningTools={runningFor(p.message)}
                   metric={p.message.timestamp ? metricsByTs.get(p.message.timestamp) : undefined}
                   busy
                 />
@@ -476,7 +489,10 @@ function ChatConversation({ session }: { session: SessionSummary }) {
                   />
                 </div>
               ))}
-            {chat.stream && <StreamingMessage stream={chat.stream} />}
+            {stream &&
+              (stream.content.length || !stream.runningTools.length || unplaced?.length ? (
+                <StreamingMessage stream={{ ...stream, runningTools: unplaced ?? [] }} />
+              ) : null)}
             {busy && !chat.stream && !pendingItems.some((p) => p.kind === "assistant") && (
               <div className="msg assistant streaming">
                 <div className="typing" aria-label="Working">
@@ -497,19 +513,12 @@ function ChatConversation({ session }: { session: SessionSummary }) {
       <div className="dock">
         <div className="dock-inner">
           <div className="dock-stack">
-            {ttyDriving && (
+            {chat.live.terminalDialog && (
               <div className="banner">
                 <SquareTerminal size={16} />
-                <span className="grow">The terminal view controls this session — the chat mirrors the transcript read-only.</span>
-                <button className="btn sm" onClick={() => setViewMode(id, "terminal")}>
-                  Open terminal
-                </button>
-                <button
-                  className="btn sm primary"
-                  disabled={busy}
-                  onClick={() => void call("session:takeControl", { sessionId: id, driver: "rpc" }, "Could not take control")}
-                >
-                  Take control here
+                <span className="grow">An extension needs input in the terminal.</span>
+                <button className="btn sm primary" onClick={() => setViewMode(id, "terminal")}>
+                  Show terminal
                 </button>
               </div>
             )}
@@ -556,10 +565,6 @@ function ChatConversation({ session }: { session: SessionSummary }) {
               </div>
             )}
             <Notices sessionId={id} chat={chat} />
-            {approvals.map((r) => r.method === "select" && <ApprovalCard key={r.id} sessionId={id} req={r} />)}
-            {dialogs.map((r) => (
-              <ExtensionDialog key={r.id} sessionId={id} req={r} />
-            ))}
           </div>
           <QueueChips
             chat={chat}
@@ -593,15 +598,13 @@ function ChatConversation({ session }: { session: SessionSummary }) {
             initialDraft={chat.draft}
             busy={busy}
             interruptible={busy || !!chat.live.isCompacting || chat.bash.some((b) => !b.done)}
-            disabled={ttyDriving || noRuntime || session.status === "paused" || !!session.branchRecoveryAvailable}
+            disabled={noRuntime || session.status === "paused" || !!session.branchRecoveryAvailable}
             disabledReason={
               session.branchRecoveryAvailable
                 ? "Choose a branch to continue."
                 : session.status === "paused"
                   ? "Session is paused — resume it to continue."
-                  : ttyDriving
-                    ? "The terminal controls this session."
-                    : "Install the pi runtime first."
+                  : "Install the pi runtime first."
             }
             editorText={chat.editorText}
             editorMode={chat.editorMode}

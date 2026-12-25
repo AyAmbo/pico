@@ -233,8 +233,8 @@ export default function picoBridge(pi: Api): void {
       // pico accepts approval titles up to 512 KB: shrink the input preview until the encoded JSON
       // (escapes included) fits, so the card always receives a complete record.
       const encode = (input: unknown) => `${APPROVAL_MARKER}${JSON.stringify({ tool: event.toolName, summary: summary.slice(0, 4000), input })}`;
-      let title = ctx.mode === "rpc" ? encode(event.input) : `pico: allow tool "${event.toolName}"?\n\n  ${summary}`;
-      if (ctx.mode === "rpc") {
+      let title = encode(event.input);
+      if (title.length > 480 * 1024) {
         const full = JSON.stringify(event.input ?? {});
         for (let n = 128 * 1024; title.length > 480 * 1024 && n >= 256; n = Math.floor(n / 2)) title = encode(`${full.slice(0, n)}… (truncated)`);
       }
@@ -308,11 +308,7 @@ export default function picoBridge(pi: Api): void {
           status = "cancelled";
           return;
         }
-        const toParent = entry?.type === "custom_message" || (entry?.type === "message" && entry.message?.role === "user");
-        if (flag === "--restore") {
-          // pi's TUI fills its (empty) editor with the message navigated away from: undo that.
-          if (toParent && ctx.mode === "tui") ctx.ui.setEditorText?.("");
-        } else if (entry?.type === "message" && entry.message?.role === "user") {
+        if (flag !== "--restore" && entry?.type === "message" && entry.message?.role === "user") {
           const content = entry.message.content;
           const text =
             typeof content === "string"

@@ -1,14 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
-import { MessageSquare, SquareTerminal } from "lucide-react";
+import { Spinner } from "../../components/primitives";
 import type { SessionSummary } from "@shared/types";
 import { call, invoke, on } from "../../lib/api";
 import { useApp } from "../../stores/app";
 import { useUi } from "../../stores/ui";
-import { useChat } from "../../stores/chat";
+import { useChatSession } from "../../stores/chat";
 import { BranchRecovery } from "../session/BranchRecovery";
 import "./terminal.css";
 
@@ -45,7 +45,7 @@ function XTerm({ sessionId }: { sessionId: string }) {
   const host = useRef<HTMLDivElement>(null);
   const settings = useApp((s) => s.state?.settings);
   const termRef = useRef<Terminal | null>(null);
-  const [exited, setExited] = useState<number | null | undefined>(undefined);
+  const pending = useChatSession(sessionId)?.pendingUi.length ?? 0;
 
   useEffect(() => {
     const el = host.current;
@@ -65,49 +65,34 @@ function XTerm({ sessionId }: { sessionId: string }) {
     term.loadAddon(new WebLinksAddon((_e, url) => void invoke("app:openExternal", { url })));
     term.open(el);
     termRef.current = term;
-    const doFit = () => {
-      try {
-        fit.fit();
-        void invoke("pty:resize", { sessionId, cols: term.cols, rows: term.rows });
-      } catch {
-        /* hidden */
-      }
-    };
-    // Force a full redraw of pi's TUI after (re)mounting: wiggle the size.
-    requestAnimationFrame(() => {
-      doFit();
-      void invoke("pty:resize", { sessionId, cols: Math.max(20, term.cols - 1), rows: term.rows }).then(() => setTimeout(doFit, 60));
+    const viewId = crypto.randomUUID();
+    const dispatch = { sessionId, viewId };
+    // Ctrl+J belongs to pico. Passing it to xterm would also submit the
+    // unfinished prompt when leaving the terminal.
+    term.attachCustomKeyEventHandler((e) => !((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "j"));
+    const offData = on("terminal:data", (frame) => {
+      if (frame.sessionId === sessionId && frame.viewId === viewId) term.write(frame.data);
     });
-    const ro = new ResizeObserver(() => doFit());
+    const input = term.onData((data) => void invoke("terminal:input", { ...dispatch, data }).catch(() => undefined));
+    const resize = term.onResize(({ cols, rows }) => void invoke("terminal:resize", { ...dispatch, cols, rows }).catch(() => undefined));
+    void invoke("terminal:visible", { ...dispatch, visible: true }).catch(() => undefined);
+    const ro = new ResizeObserver(() => fit.fit());
     ro.observe(el);
-    // Replay recent output, then live chunks after the history's end offset (no gaps, no duplicates).
-    let historyEnd: number | null = null;
-    const early: { data: string; end: number }[] = [];
-    const writeChunk = (c: { data: string; end: number }) => {
-      if (historyEnd == null) return void early.push(c);
-      const start = c.end - c.data.length;
-      if (c.end <= historyEnd) return;
-      term.write(start < historyEnd ? c.data.slice(historyEnd - start) : c.data);
-    };
-    const offData = on("pty:data", (d) => d.sessionId === sessionId && writeChunk(d));
-    void invoke("pty:history", { sessionId }).then((h) => {
-      if (termRef.current !== term) return;
-      if (h.data) term.write(h.data);
-      historyEnd = h.end;
-      for (const c of early.splice(0)) writeChunk(c);
-    });
-    const offExit = on("pty:exit", (d) => d.sessionId === sessionId && setExited(d.code));
-    const disp = term.onData((data) => void invoke("pty:write", { sessionId, data }));
-    term.focus();
+    fit.fit();
     return () => {
       ro.disconnect();
       offData();
-      offExit();
-      disp.dispose();
+      input.dispose();
+      resize.dispose();
       term.dispose();
       termRef.current = null;
+      void invoke("terminal:visible", { ...dispatch, visible: false }).catch(() => undefined);
     };
   }, [sessionId]);
+
+  useEffect(() => {
+    if (!pending) termRef.current?.focus();
+  }, [pending, sessionId]);
 
   useEffect(() => {
     const t = termRef.current;
@@ -117,78 +102,55 @@ function XTerm({ sessionId }: { sessionId: string }) {
   return (
     <div className="term-wrap">
       <div className="term-host" ref={host} />
-      {exited !== undefined && <div className="term-exit">pi exited{exited != null ? ` (code ${exited})` : ""}.</div>}
     </div>
   );
 }
 
 export function TerminalView({ session }: { session: SessionSummary }) {
   const setViewMode = useUi((u) => u.setViewMode);
-  const busy = session.status === "running" || session.status === "waiting";
-  if (session.branchRecoveryAvailable && session.hostApproved) {
+  const sessionId = session.id;
+  const chat = useChatSession(sessionId);
+  const initializing = session.status === "starting";
+  if (session.status === "paused")
     return (
-      <div className="terminal-view">
-        <div className="term-placeholder">
-          <h3>Choose how to reopen this session</h3>
-          <BranchRecovery session={session} />
-          <button className="btn" onClick={() => setViewMode(session.id, "chat")}>
-            View chat history
-          </button>
-        </div>
+      <div className="term-placeholder">
+        <p>Resume pi to see the live terminal.</p>
+        <button className="btn primary" onClick={() => void call("session:resume", { sessionId }, "Could not resume pi")}>
+          Resume
+        </button>
       </div>
     );
-  }
-  if (session.driver === "tty") {
+  if (session.driver === "shared" && (!initializing || chat?.live.terminalDialog)) {
     return (
       <div className="terminal-view">
-        <XTerm key={session.id} sessionId={session.id} />
-        <div className="term-bar">
-          <SquareTerminal size={14} />
-          <span className="grow">Original pi terminal UI · same transcript as the chat</span>
-          <button
-            className="btn xs"
-            disabled={busy}
-            title={busy ? "Wait for the agent to finish (or stop it)" : undefined}
-            onClick={async () => {
-              const r = await call("session:takeControl", { sessionId: session.id, driver: "rpc" }, "Could not switch");
-              if (r?.ok) setViewMode(session.id, "chat");
-            }}
-          >
-            <MessageSquare size={13} /> Back to chat control
-          </button>
-        </div>
+        <XTerm key={sessionId} sessionId={sessionId} />
       </div>
     );
   }
   return (
     <div className="terminal-view">
       <div className="term-placeholder">
-        <SquareTerminal size={36} className="muted" />
-        <h3>Open the original pi terminal</h3>
-        <p className="muted">
-          The terminal runs the real pi TUI on this session&apos;s transcript{session.runtime === "container" ? " inside the session container" : ""}. While the
-          terminal is in control, the chat shows a read-only mirror.
-        </p>
-        {busy && <p className="warn-text">The agent is working in the chat. Opening the terminal interrupts the current run (the transcript is kept).</p>}
-        <div className="row" style={{ justifyContent: "center" }}>
-          <button className="btn" onClick={() => setViewMode(session.id, "chat")}>
-            Stay in chat
-          </button>
-          <button
-            className="btn primary"
-            disabled={session.status === "paused"}
-            onClick={async () => {
-              if (busy) {
-                // One driver owns pi at a time: stop the chat run, keep queued text in the composer.
-                const r = await call("session:abort", { sessionId: session.id }, "Stop failed");
-                if (r?.restored.length) useChat.getState().appendToEditor(session.id, r.restored.join("\n"));
-              }
-              await call("session:takeControl", { sessionId: session.id, driver: "tty" }, "Could not start the terminal");
-            }}
-          >
-            <SquareTerminal size={15} /> {busy ? "Interrupt & open in terminal" : "Open in terminal"}
-          </button>
-        </div>
+        {session.branchRecoveryAvailable && session.hostApproved ? (
+          <BranchRecovery session={session} />
+        ) : initializing ? (
+          <>
+            <Spinner />
+            <span>Starting pi…</span>
+          </>
+        ) : session.hostApproved ? (
+          <>
+            <h3>{session.status === "error" ? "Could not open pi" : "pi is stopped"}</h3>
+            {session.statusDetail && <p className="muted">{session.statusDetail}</p>}
+            <button className="btn primary" onClick={() => void call("session:start", { sessionId }, "Could not start pi")}>
+              Start pi
+            </button>
+          </>
+        ) : (
+          <p>Approve this host session in Chat before starting pi.</p>
+        )}
+        <button className="btn" onClick={() => setViewMode(sessionId, "chat")}>
+          View chat
+        </button>
       </div>
     </div>
   );

@@ -63,8 +63,7 @@ export interface SessionServiceDeps {
   execPath: string;
   ownerTag: string;
   emit(sessionId: string, epoch: string, seq: number, events: SessionEventPayload[]): void;
-  emitPty(sessionId: string, data: string, end: number): void;
-  emitPtyExit(sessionId: string, code: number | null): void;
+  emitTerminal(sessionId: string, viewId: string, data: string): void;
   sessionsChanged(list: SessionSummary[]): void;
   progress(p: TaskProgress): void;
   notify(kind: "finished" | "waiting" | "error", meta: SessionMeta, message: string, visible: boolean): void;
@@ -260,8 +259,7 @@ export class SessionService {
         ctx.store.save(meta);
       },
       emit: (id, epoch, seq, events) => this.d.emit(id, epoch, seq, events),
-      emitPty: (id, data, end) => this.d.emitPty(id, data, end),
-      emitPtyExit: (id, code) => this.d.emitPtyExit(id, code),
+      emitTerminal: (id, viewId, data) => this.d.emitTerminal(id, viewId, data),
       summaryChanged: () => this.notifyChanged(),
       notify: (kind, meta, message) => {
         const visible = this.visible === meta.id;
@@ -313,7 +311,6 @@ export class SessionService {
     if (!resources.scannedAt) resources = await this.d.resources.refresh(profileDir);
     const mount = this.d.runtime.mountSpec();
     if (!mount) throw new Error("The pi runtime is not installed. Open Settings → pi runtime to install it.");
-    const cliRel = (this.d.runtime.cliPath() ?? "").slice((this.d.runtime.packageDir() ?? "").length + 1) || "dist/bundle/cli.js";
     let image = "";
     let networkBackend = "";
     let execUser: string | null = null;
@@ -361,7 +358,6 @@ export class SessionService {
       resources,
       piRoot: mount.hostRoot,
       piPackageRel: mount.packageRel,
-      piCliRel: cliRel,
       bridgeDirHost: this.d.runtime.bridgeDir(meta.runtime === "container"),
       image,
       networkBackend,
@@ -423,7 +419,7 @@ export class SessionService {
     c.meta = next;
     this.store?.save(next);
     if (patch.archived) void c.stopRuntime().catch((err) => log.warn("stop on archive failed", err));
-    if (patch.title !== undefined && c.currentDriver === "rpc") void c.rpcCall("set_session_name", { name: next.title }).catch(() => undefined);
+    if (patch.title !== undefined && c.currentDriver === "shared") void c.rpcCall("set_session_name", { name: next.title }).catch(() => undefined);
     this.notifyChanged();
     return c.summary();
   }

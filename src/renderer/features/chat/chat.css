@@ -656,10 +656,6 @@ button.marker:hover {
 .dock-stack:empty {
   display: none;
 }
-/* Under pressure the stack shrinks, but a pending approval/dialog stays in view (it scrolls). */
-.dock-stack:has(> .dock-card) {
-  min-height: min(6.5rem, 28vh);
-}
 .transcripts {
   display: flex;
   align-items: center;

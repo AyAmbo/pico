@@ -144,6 +144,20 @@
   border-radius: 50%;
   background: var(--warn);
 }
+.session-requests {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: auto;
+  flex: 0 1 auto;
+  max-height: 50%;
+  width: min(100%, 880px);
+  align-self: center;
+  padding: 0 20px 12px;
+}
+.session-requests > * {
+  flex-shrink: 0;
+}
 .s-body {
   flex: 1 1 auto;
   min-height: 0;

@@ -28,6 +28,7 @@ import { useUi, type SessionTab } from "../../stores/ui";
 import { Menu, Segmented, Spinner, useMenu, type MenuItem } from "../../components/primitives";
 import { StatusIcon, statusLabel } from "../../components/StatusIcon";
 import { SidebarToggle, sessionMenuItems } from "../sidebar/Sidebar";
+import { ApprovalCard, APPROVAL_MARKER, ExtensionDialog } from "../chat/Dock";
 import { ChatView } from "../chat/ChatView";
 import { TerminalView } from "../terminal/TerminalView";
 import { FilesView } from "../files/FilesView";
@@ -89,7 +90,7 @@ function ModelPicker({ s }: { s: SessionSummary }) {
         className="model-pill"
         onClick={(e) => void open(e.currentTarget)}
         title="Model & thinking level (Ctrl+P cycles models, Shift+Tab cycles thinking)"
-        disabled={s.driver === "tty"}
+        disabled={s.status === "paused"}
       >
         <span className="ellipsis">{label}</span>
         {live?.thinkingLevel && live.thinkingLevel !== "off" && <span className="model-think">{live.thinkingLevel}</span>}
@@ -124,7 +125,7 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
   // Auto-start pi when the conversation is shown (warm container & model info).
   useEffect(() => {
     // Host sessions from elsewhere (imported profiles) never start without the user's approval.
-    if (!reattaching && s && !s.archived && s.hostApproved && s.status === "stopped" && tab === "chat" && mode === "chat" && state?.runtime.activeVersion) {
+    if (!reattaching && s && !s.archived && s.hostApproved && s.status === "stopped" && tab === "chat" && state?.runtime.activeVersion) {
       void invoke("session:start", { sessionId }).catch(() => undefined);
     }
     // only on first view of a session
@@ -178,13 +179,13 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
     {
       label: "Reload extensions & skills",
       icon: <RefreshCw size={15} />,
-      disabled: s.driver !== "rpc",
+      disabled: s.driver !== "shared",
       onClick: () => void call("session:reload", { sessionId }, "Reload failed"),
     },
     {
       label: "Compact context",
       icon: <Layers size={15} />,
-      disabled: s.driver !== "rpc" || running,
+      disabled: s.driver !== "shared" || running,
       onClick: () => void call("session:compact", { sessionId }, "Compaction failed"),
     },
     { label: "Restart pi", icon: <RefreshCw size={15} />, onClick: () => void call("session:restartRuntime", { sessionId }, "Restart failed") },
@@ -241,11 +242,6 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
               {container ? "container" : "host"}
             </span>
             {container && <NetworkBadge sessionId={sessionId} />}
-            {s.driver === "tty" && (
-              <span className="s-head-badge accent">
-                <SquareTerminal size={12} /> terminal in control
-              </span>
-            )}
           </div>
         </div>
         <div className="s-head-actions">
@@ -338,6 +334,17 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
       )}
       <div className="s-body">
         {tab === "chat" && (mode === "chat" ? <ChatView session={s} /> : <TerminalView session={s} />)}
+        {tab === "chat" && !!chat?.pendingUi.length && (
+          <div className="session-requests" aria-label="Requests from pi">
+            {chat.pendingUi.map((req) =>
+              req.method === "select" && req.title.startsWith(APPROVAL_MARKER) ? (
+                <ApprovalCard key={req.id} sessionId={sessionId} req={req} />
+              ) : (
+                <ExtensionDialog key={req.id} sessionId={sessionId} req={req} />
+              ),
+            )}
+          </div>
+        )}
         {tab === "files" && <FilesView session={s} />}
         {tab === "access" && <AccessView sessionId={sessionId} session={s} />}
         {tab === "permissions" && <PermissionsView sessionId={sessionId} />}

@@ -19,7 +19,7 @@
 ## What you can do
 
 - **Move a profile between computers.** Each profile keeps its own provider settings, credentials, extensions, sessions and workspaces. Close pico before moving the folder. Approve local access again on the destination computer.
-- **Switch between chat and terminal.** Review Markdown, code, images and tool results in chat. Hand the same session to pi’s terminal when an extension needs a terminal interface.
+- **Switch between chat and terminal.** Use **Ctrl+J** even while pi is writing or running a tool. Each view keeps its own draft. Both views share the same running conversation, queue and approvals.
 - **Control agent access.** Set defaults per profile and override them in a session. Choose which tools can run, grant folders read-only or read-write, and restrict network access with LAN rules or WireGuard.
 - **Keep track of work.** Pin, search and archive sessions. Inspect running containers and compare token usage, response speed and estimated costs.
 - **Manage pi and extensions.** Install a local extension, update pi, or switch back to another installed version.
@@ -35,7 +35,7 @@ These views use a mock model and disposable profiles. Local paths and storage id
 </tr>
 <tr>
 <td><img src="docs/screenshots/approval.png" alt="Tool approval"><br><sub><b>Approvals.</b> Tools set to <i>Ask</i> pause the agent with an inline approval card — allow once, for the session, or deny.</sub></td>
-<td><img src="docs/screenshots/terminal.png" alt="Terminal view"><br><sub><b>Terminal view.</b> The original pi TUI running in the session container, on the same transcript as the chat.</sub></td>
+<td><img src="docs/screenshots/terminal.png" alt="Terminal view"><br><sub><b>Terminal view.</b> The original pi interface follows the live conversation. Switch back to Chat at any time.</sub></td>
 </tr>
 <tr>
 <td><img src="docs/screenshots/permissions.png" alt="Permissions"><br><sub><b>Permissions.</b> Built-in tools, extensions and the tools/commands they provide, skills and prompt templates. Overridden rows are highlighted and can be reset.</sub></td>
@@ -72,9 +72,9 @@ These views use a mock model and disposable profiles. Local paths and storage id
 Place the Linux AppImage and its checksum in a writable folder. You can also [build both from source](#building-from-source).
 
 ```bash
-sha256sum -c pico-0.1.12-x86_64.AppImage.sha256
-chmod +x pico-0.1.12-x86_64.AppImage
-./pico-0.1.12-x86_64.AppImage
+sha256sum -c pico-0.1.13-x86_64.AppImage.sha256
+chmod +x pico-0.1.13-x86_64.AppImage
+./pico-0.1.13-x86_64.AppImage
 ```
 
 On first start pico creates `pico-data/` next to the AppImage, installs its bundled pi into
@@ -109,7 +109,7 @@ pico automatically reopens a crashed window and reconnects to the active session
 If the window stays black, press **Ctrl+Shift+R** in pico. If the shortcut doesn't respond, run the same AppImage again from its folder while pico is still running.
 
 ```bash
-./pico-0.1.12-x86_64.AppImage --recover-window
+./pico-0.1.13-x86_64.AppImage --recover-window
 ```
 
 Both actions replace the window while agents and containers continue running. Pico restores saved chat history and keeps a copy of draft text in memory. You may need to reattach unsent images or reenter unsaved settings. Closing pico normally ends the app and can interrupt running work.
@@ -177,8 +177,9 @@ next time the container starts.
 
 ```
 pico (Electron main)                                     session container (podman)
- ├─ SessionController ── podman exec -i ───────────────▶  pi --mode rpc      (chat view)
- │                     └ podman exec -it (node-pty) ───▶  pi (TUI)           (terminal view)
+ ├─ SessionController ── podman exec -i ───────────────▶  one pi SDK session
+ │    ├─ Chat      ◀─────────────────────────────────▶  commands and streamed events
+ │    └─ Terminal  ◀─────────────────────────────────▶  pi InteractiveMode
  ├─ pico-bridge (pi extension, loaded into every pi) ◀──  permissions · approvals · inventory · metrics
  ├─ policy files (read-only mount)                        /workspace       ← session workspace
  ├─ transcript tailer                                     /grants/<name>   ← granted folders (ro/rw)
@@ -186,8 +187,8 @@ pico (Electron main)                                     session container (podm
 ```
 
 - A default session runs pi, tools, `!` commands and extensions inside its container.
-- Exactly one *driver* (RPC chat or TUI terminal) owns pi at a time. Switching control waits until the
-  agent is idle, then hands the same transcript to the other driver.
+- One pi process owns each running session. Changing views keeps the same branch, extension state,
+  queued prompts and active tool calls. The session file is used for history and startup recovery.
 - The bundled `pico-bridge` extension enforces tool permissions and path rules on every tool call
   (changes apply instantly), reports what each extension provides, records per-answer metrics and
   publishes the active transcript/branch.
@@ -220,6 +221,14 @@ See [the architecture guide](docs/DESIGN.md) for the session lifecycle, permissi
 
 ## Chat ↔ terminal parity
 
+Click **Chat** or **Terminal**, or press **Ctrl+J**. You can start a prompt in one view, switch while
+the answer streams and steer the same turn from the other view. Approvals and standard extension
+dialogs remain available in either view. If an extension opens a custom terminal screen, choose
+**Show terminal** to interact with it. Switching views never requires a sync command.
+
+The embedded terminal uses pi’s interactive SDK with xterm. External programs that need their own
+operating-system terminal, such as a separate full-screen editor, can behave differently here.
+
 | In the terminal | In pico's chat |
 |---|---|
 | Prompts, multi-line, images | Composer with paste / drag & drop of images and files |
@@ -233,7 +242,7 @@ See [the architecture guide](docs/DESIGN.md) for the session lifecycle, permissi
 | `/compact`, `/reload`, `/export`, `/import`, `/copy`, `/name`, `/session`, `/new`, `/resume`, `/hotkeys`, `/changelog`, `/quit` | Native |
 | `/login`, `/logout`, `/settings` | Settings → Providers (API keys natively, OAuth via pi's login flow) |
 | Extension dialogs, notifications, status, widgets | Native cards, toasts, status bar and widget strips |
-| `/mcp`, `/llama`, `/share`, `/bug`, `/trust`, `/scoped-models`, custom TUI components | pico switches to the terminal view and runs them there |
+| `/mcp`, `/llama`, `/share`, `/bug`, `/trust`, `/scoped-models`, custom TUI components | Built-in terminal commands open Terminal. Custom extension screens offer **Show terminal**. |
 
 ## Keyboard shortcuts
 
@@ -279,6 +288,11 @@ After building and seeding, run the Electron tests against the included mock pro
   mock_pid=$!
   trap 'kill "$mock_pid" || true' EXIT
   curl -fsS --retry 5 --retry-connrefused "$MOCK_URL/models" >/dev/null
+  # With rootless Podman and pasta, the host's LAN address can belong to
+  # the container too. Use Podman's host address for the container requests.
+  if [ "$(podman info --format '{{.Host.Security.Rootless}}')" = true ]; then
+    export MOCK_URL="http://host.containers.internal:18080/v1"
+  fi
   xvfb-run -a npm run e2e
 )
 ```

@@ -1,0 +1,308 @@
+// One SDK runtime owns the transcript, extensions and queues. InteractiveMode
+// is the only extension binding. Chat commands and terminal I/O share the
+// existing private JSONL pipe through podman exec (or the approved host child).
+import { once } from "node:events";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { pathToFileURL } from "node:url";
+import { SessionTerminal, SessionUi } from "./session-ui.mjs";
+
+const [, , piDir, ...args] = process.argv;
+const write = process.stdout.write.bind(process.stdout);
+// Console output from extensions must never be parsed as protocol records.
+process.stdout.write = process.stderr.write.bind(process.stderr);
+const send = (record) => write(JSON.stringify(record) + "\n");
+const ui = new SessionUi(send);
+const load = (name) => import(pathToFileURL(join(piDir, "dist", name)).href);
+const pi = await load("index.js");
+if (!pi.createAgentSessionRuntime || !pi.InteractiveMode || !pi.parseArgs) {
+  throw new Error("This pi version lacks the shared session API. Update pi under Settings → Runtime.");
+}
+const { builtInExtensions } = await load("extensions/index.js");
+const require = createRequire(join(piDir, "package.json"));
+const { StdinBuffer } = await import(pathToFileURL(require.resolve("@earendil-works/pi-tui")).href);
+const terminal = new SessionTerminal(send, StdinBuffer);
+const flags = pi.parseArgs(args);
+if (!flags.session || !flags.sessionDir || !flags.noExtensions || !flags.noSkills || !flags.noPromptTemplates || flags.projectTrustOverride !== false) {
+  throw new Error("Cannot verify pico's session and resource restrictions with this pi version.");
+}
+const agentDir = pi.getAgentDir();
+const cwd = process.cwd();
+const sessionManager = pi.SessionManager.open(flags.session, flags.sessionDir, cwd);
+if (flags.name) sessionManager.appendSessionInfo(flags.name);
+let subscribed;
+
+function state(session) {
+  return {
+    sessionFile: session.sessionFile,
+    sessionName: session.sessionName,
+    model: session.model,
+    thinkingLevel: session.thinkingLevel,
+    availableThinkingLevels: session.getAvailableThinkingLevels(),
+    autoCompactionEnabled: session.autoCompactionEnabled,
+  };
+}
+
+// A growing partial answer and screenshots must not be sent over the pipe
+// once per token. The transcript supplies full image data on demand.
+function forward(event) {
+  const { type } = event;
+  switch (type) {
+    case "message_update": {
+      const { partial, message, ...delta } = event.assistantMessageEvent;
+      send({ type, assistantMessageEvent: delta });
+      break;
+    }
+    case "message_start":
+    case "message_end": {
+      const { details, content, ...message } = event.message;
+      message.content = Array.isArray(content) ? content.filter((part) => part.type !== "image") : content;
+      send({ type, message });
+      break;
+    }
+    case "tool_execution_update":
+      send({ type, toolCallId: event.toolCallId, partialResult: { content: event.partialResult?.content?.filter((part) => part.type === "text") } });
+      break;
+    case "tool_execution_end":
+    case "turn_end":
+    case "agent_end":
+      send({ type, toolCallId: event.toolCallId });
+      break;
+    case "tool_execution_start":
+    case "queue_update":
+    case "agent_start":
+    case "agent_settled":
+    case "compaction_start":
+    case "compaction_end":
+    case "auto_retry_start":
+    case "auto_retry_end":
+    case "session_info_changed":
+    case "thinking_level_changed":
+    case "bash_execution_update":
+      send(event);
+  }
+}
+
+// Imported and older transcripts can omit usage. The interactive footer reads
+// it unconditionally on every branch. Supply neutral values in memory only.
+function normalizeUsage(manager) {
+  const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  for (const entry of manager.getEntries()) {
+    const record = entry.type === "message" ? entry.message : entry;
+    if (record.role !== "assistant" && record.type !== "usage" && !record.usage) continue;
+    const u = record.usage;
+    if (u?.cost?.total != null && Object.keys(tokens).every((key) => u[key] != null)) continue;
+    record.usage = { ...tokens, totalTokens: 0, ...u, cost: { ...tokens, total: 0, ...u?.cost } };
+  }
+}
+
+async function createSession({ cwd, sessionManager, sessionStartEvent }) {
+  normalizeUsage(sessionManager);
+  // The same allow-list is reapplied to every /new, /resume and /fork.
+  const settingsManager = pi.SettingsManager.create(cwd, agentDir, { projectTrusted: false });
+  let boundSession;
+  const observeModel = {
+    name: "pico-model",
+    hidden: true,
+    factory(api) {
+      api.on("model_select", () => {
+        if (boundSession) send({ type: "model_state", ...state(boundSession) });
+      });
+    },
+  };
+  const services = await pi.createAgentSessionServices({
+    cwd,
+    agentDir,
+    settingsManager,
+    modelRuntimeSignal: AbortSignal.timeout(15000),
+    resourceLoaderOptions: {
+      noExtensions: true,
+      noSkills: true,
+      noPromptTemplates: true,
+      noContextFiles: flags.noContextFiles,
+      additionalExtensionPaths: flags.extensions,
+      additionalSkillPaths: flags.skills,
+      additionalPromptTemplatePaths: flags.promptTemplates,
+      packageCommandOutput: "capture",
+      extensionFactories: [...builtInExtensions, observeModel],
+    },
+  });
+  const errors = [
+    ...services.diagnostics.filter((d) => d.type === "error").map((d) => d.message),
+    ...services.resourceLoader.getExtensions().errors.map((e) => e.path + ": " + e.error),
+  ];
+  if (errors.length) throw new Error(errors.join("\n"));
+  const patterns = settingsManager.getEnabledModels();
+  const { scopedModels } = patterns?.length
+    ? await pi.resolveModelScopeWithDiagnostics(patterns, services.modelRuntime, { signal: AbortSignal.timeout(15000) })
+    : {};
+  const initial =
+    scopedModels?.length && !sessionManager.buildSessionContext().messages.length
+      ? (scopedModels.find(({ model }) => model.provider === settingsManager.getDefaultProvider() && model.id === settingsManager.getDefaultModel()) ??
+        scopedModels[0])
+      : undefined;
+  const created = await pi.createAgentSessionFromServices({
+    services,
+    sessionManager,
+    sessionStartEvent,
+    scopedModels,
+    model: initial?.model,
+    thinkingLevel: initial?.thinkingLevel,
+    tools: flags.tools,
+    excludeTools: flags.excludeTools,
+  });
+  subscribed?.();
+  ui.cancel();
+  const { session } = created;
+  boundSession = session;
+  ui.bind(session);
+  const unsubscribe = session.subscribe(forward);
+  const release = session.agent.subscribe(async () => {
+    if (process.stdout.writableNeedDrain) await once(process.stdout, "drain");
+  });
+  subscribed = () => {
+    unsubscribe();
+    release();
+  };
+  if (sessionStartEvent) send({ type: "session_changed", ...state(session) });
+  return { ...created, services, diagnostics: services.diagnostics };
+}
+
+const runtime = await pi.createAgentSessionRuntime(createSession, { cwd, agentDir, sessionManager });
+pi.initTheme(runtime.services.settingsManager.getTheme(), true);
+const mode = new pi.InteractiveMode(runtime, {
+  terminal,
+  startupDiagnostics: runtime.takeUnreportedDiagnostics(),
+  modelFallbackMessage: runtime.modelFallbackMessage,
+});
+
+function commands(s) {
+  return [
+    ...s.extensionRunner
+      .getRegisteredCommands()
+      .map(({ invocationName: name, description, sourceInfo }) => ({ name, description, sourceInfo, source: "extension" })),
+    ...s.promptTemplates.map(({ name, description, sourceInfo }) => ({ name, description, sourceInfo, source: "prompt" })),
+    ...s.resourceLoader.getSkills().skills.map(({ name, description, sourceInfo }) => ({ name: "skill:" + name, description, sourceInfo, source: "skill" })),
+  ];
+}
+
+async function handle(command) {
+  const s = runtime.session;
+  switch (command.type) {
+    case "prompt":
+      // Acknowledge only after pi accepts the input, without blocking abort
+      // or further input on completion of the whole turn.
+      return ui.chatInput.run(
+        true,
+        () =>
+          new Promise((resolve, reject) => {
+            s.prompt(command.message, {
+              source: "rpc",
+              images: command.images,
+              streamingBehavior: command.streamingBehavior,
+              preflightResult: (disposition) => resolve({ disposition }),
+            }).then(() => resolve({ disposition: "handled" }), reject);
+          }),
+      );
+    case "abort":
+      ui.cancel();
+      if (ui.customDialogs.size) terminal.input("\x1b");
+      s.abortCompaction();
+      s.abortRetry();
+      return s.abort();
+    case "clear_queue":
+      return s.clearQueue();
+    case "get_state":
+      return state(s);
+    case "get_commands":
+      return { commands: commands(s) };
+    case "get_session_stats":
+      return s.getSessionStats();
+    case "get_available_models":
+      return { models: s.modelRuntime.getAvailableSnapshot() };
+    case "get_available_thinking_levels":
+      return { levels: s.getAvailableThinkingLevels() };
+    case "set_model": {
+      const model = s.modelRuntime.getAvailableSnapshot().find((m) => m.provider === command.provider && m.id === command.modelId);
+      if (!model) throw new Error("The selected model is no longer available.");
+      return s.setModel(model);
+    }
+    case "cycle_model":
+      return s.cycleModel();
+    case "set_thinking_level":
+      return s.setThinkingLevel(command.level);
+    case "cycle_thinking_level":
+      return s.cycleThinkingLevel();
+    case "compact":
+      return s.compact(command.customInstructions);
+    case "set_auto_compaction":
+      return s.setAutoCompactionEnabled(command.enabled);
+    case "set_session_name":
+      return s.setSessionName(command.name);
+    case "bash": {
+      const { excludeFromContext, command: text, id } = command;
+      const hook = await s.extensionRunner.emitUserBash({ type: "user_bash", command: text, excludeFromContext, cwd: s.sessionManager.getCwd() });
+      if (hook?.result) {
+        s.recordBashResult(text, hook.result, { excludeFromContext });
+        return hook.result;
+      }
+      return s.executeBash(text, undefined, { excludeFromContext, id, operations: hook?.operations });
+    }
+    case "abort_bash":
+      return s.abortBash();
+    case "terminal_command":
+      if (ui.editor?.getEditorText() || ui.customDialogs.size || ui.pending.size || mode.activeSelectorToken) {
+        throw new Error("Finish the open terminal input before running this command.");
+      }
+      if (!/^\/[^\x00-\x1f\x7f]+$/u.test(command.text)) throw new Error("Enter a single slash command.");
+      terminal.input(command.text + "\r");
+      return;
+    default:
+      throw new Error("Unsupported session command: " + command.type);
+  }
+}
+
+const ready = mode.init();
+async function receive(line) {
+  const command = JSON.parse(line);
+  if (command.type === "extension_ui_response") return ui.answer(command);
+  // session_start itself can show dialogs. Deliver their answers while
+  // initialization is pending, but never let a chat prompt race startup.
+  switch (command.type) {
+    case "terminal_visible":
+      terminal.attach(command.viewId, command.visible);
+      if (terminal.visible) {
+        // A fresh xterm has no prior frame. Repaint from the live component
+        // tree, including an unfinished prompt, rather than replaying ANSI.
+        mode.ui.requestRender(true);
+      }
+      return;
+    case "terminal_resize":
+      return terminal.resize(command.cols, command.rows);
+    case "terminal_input":
+      return terminal.input(command.data);
+  }
+  await ready;
+  const response = { type: "response", id: command.id, command: command.type };
+  try {
+    const data = await handle(command);
+    send({ ...response, success: true, data });
+    if (["set_model", "cycle_model", "set_thinking_level", "cycle_thinking_level", "set_auto_compaction"].includes(command.type)) {
+      mode.ui.requestRender();
+    }
+  } catch (error) {
+    send({ ...response, success: false, error: error.message });
+  }
+}
+const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+input.on("line", (line) => void receive(line).catch((err) => console.error(err.message)));
+input.once("close", () => {
+  ui.cancel();
+  // EOF may remove the final referenced handle before pi's signal handler
+  // has written the last branch position. Bound its cleanup as on the host.
+  setTimeout(() => process.exit(1), 4500);
+  process.kill(process.pid, "SIGTERM");
+});
+await ready;
+await mode.run();

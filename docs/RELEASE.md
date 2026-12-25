@@ -31,6 +31,7 @@ image="dist/pico-$(node -p 'require("./package.json").version')-x86_64.AppImage"
 xvfb-run -a npm run e2e
 xvfb-run -a node tools/e2e/tour.mjs "$scratch" "$scratch/tour"
 xvfb-run -a node tools/e2e/appimage-smoke.mjs "$image" "$scratch/package"
+xvfb-run -a node tools/e2e/shared-session.mjs "$image"
 xvfb-run -a node tools/e2e/window-recovery.mjs "$image"
 (cd dist && sha256sum -c *.AppImage.sha256)
 ```

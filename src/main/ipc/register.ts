@@ -216,19 +216,17 @@ export function registerIpc(s: Services, windows: WindowManager): void {
       const q = await sess().controller(id(p.sessionId)).rpcCall<{ steering: string[]; followUp: string[] }>("clear_queue", {}, 10_000);
       return { restored: [...(q.steering ?? []), ...(q.followUp ?? [])] };
     },
-    "session:takeControl": async (p) => {
+    "session:terminalCommand": async (p) => {
       await sess()
         .controller(id(p.sessionId))
-        .takeControl(p.driver === "tty" ? "tty" : "rpc", { initialInput: p.initialInput ? str(p.initialInput, "input", 10_000) : undefined });
+        .terminalCommand(str(p.text, "command", 10000));
       return { ok: true };
     },
     "session:approveHost": (p) => sess().approveHostSession(id(p.sessionId)),
     "session:restartRuntime": async (p) => {
       const c = sess().controller(id(p.sessionId));
-      const prev = c.currentDriver;
       await c.stopRuntime();
-      if (prev === "tty") await c.takeControl("tty");
-      else await c.ensureRpc();
+      await c.ensureRpc();
       return { ok: true };
     },
     "session:applyMounts": async (p) => {
@@ -248,13 +246,16 @@ export function registerIpc(s: Services, windows: WindowManager): void {
     },
     "session:containerInfo": (p) => s.containerInfo(id(p.sessionId)),
 
-    "pty:history": (p) => sess().controller(id(p.sessionId)).ptyHistory(),
-    "sessions:restartRunning": () => sess().restartRunning(),
-    "pty:write": (p) =>
+    "terminal:visible": (p) =>
       sess()
         .controller(id(p.sessionId))
-        .ptyWrite(str(p.data, "data", 1_000_000)),
-    "pty:resize": (p) => sess().controller(id(p.sessionId)).ptyResize(Number(p.cols), Number(p.rows)),
+        .showTerminal(id(p.viewId), p.visible === true),
+    "sessions:restartRunning": () => sess().restartRunning(),
+    "terminal:input": (p) =>
+      sess()
+        .controller(id(p.sessionId))
+        .terminalInput(id(p.viewId), str(p.data, "data", 1000000)),
+    "terminal:resize": (p) => sess().controller(id(p.sessionId)).terminalResize(id(p.viewId), Number(p.cols), Number(p.rows)),
 
     "files:roots": (p) => s.fileRoots(id(p.sessionId)),
     "files:list": async (p) => s.files.list(await s.fileRoot(id(p.sessionId), id(p.rootId, "rootId")), str(p.rel, "rel", 4000)),

@@ -206,13 +206,15 @@ export class ContainerRuntime {
   async killPi(name: string): Promise<void> {
     const session = await this.owned(name);
     if (!session) return;
-    await this.podman.exec(["exec", session.id, "sh", "-c", "pkill -TERM -f 'dist/bundle/cli.js' ; sleep 1; pkill -KILL -f 'dist/bundle/cli.js' || true"], {
+    // Bracketed first character prevents pkill matching this cleanup shell.
+    const pattern = "([/]pico/bridge/session[.]mjs|[d]ist/bundle/cli[.]js)";
+    await this.podman.exec(["exec", session.id, "sh", "-c", `pkill -TERM -f '${pattern}'; sleep 1; pkill -KILL -f '${pattern}' || true`], {
       timeoutMs: 15_000,
     });
   }
 
   async piRunning(name: string): Promise<boolean> {
-    const r = await this.podman.exec(["exec", name, "pgrep", "-f", "dist/bundle/cli.js"], { timeoutMs: 10_000 });
+    const r = await this.podman.exec(["exec", name, "pgrep", "-f", "(/pico/bridge/session[.]mjs|dist/bundle/cli[.]js)"], { timeoutMs: 10_000 });
     return r.code === 0 && r.stdout.trim().length > 0;
   }
 }
