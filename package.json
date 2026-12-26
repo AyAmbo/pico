@@ -1,7 +1,7 @@
 {
   "name": "pico",
   "productName": "pico",
-  "version": "0.1.17",
+  "version": "0.1.18",
   "description": "A portable desktop app for the pi coding agent: chat + terminal, container sessions, permissions, profiles and metrics.",
   "license": "MIT",
   "author": "pico contributors",
@@ -29,6 +29,7 @@
     "node-pty": "^1.1.0"
   },
   "devDependencies": {
+    "@tanstack/react-virtual": "3.15.4",
     "@types/node": "^22.20.5",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",

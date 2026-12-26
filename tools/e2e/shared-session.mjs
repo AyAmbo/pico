@@ -6,8 +6,13 @@ import { launch, prepareDataDir, testInstallation, sleep } from "./harness.mjs";
 
 const installation = testInstallation();
 const { data } = installation;
-prepareDataDir(data, { mockUrl: process.env.MOCK_URL });
+prepareDataDir(data, { mockUrl: process.env.MOCK_URL, extraProfiles: ["Test"] });
 const profile = join(data, "profiles/personal");
+// Both fixture models support independent reasoning in this test.
+const configFile = join(profile, "agent/models.json");
+const config = JSON.parse(readFileSync(configFile, "utf8"));
+config.providers.lan.models[1].reasoning = true;
+writeFileSync(configFile, JSON.stringify(config));
 const extensions = join(profile, "agent/extensions");
 mkdirSync(extensions, { recursive: true });
 writeFileSync(
@@ -37,7 +42,7 @@ export default function(pi) {
 }
 `,
 );
-const { app, page } = await launch(installation, process.argv[2]);
+let { app, page } = await launch(installation, process.argv[2]);
 const call = (key, params) => page.evaluate(([k, v]) => window.pico.invoke(k, v), [key, params]);
 const { id: sessionId } = await call("sessions:create", { title: "Shared session" });
 const dir = join(profile, "sessions", sessionId);
@@ -56,9 +61,9 @@ const wait = async (test, label, timeout = 20000) => {
   } while (Date.now() < until);
   throw new Error(label + " " + JSON.stringify(await status()));
 };
-const term = page.locator(".xterm-rows");
+let term = page.locator(".xterm-rows");
 const visible = async (text) => ((await term.textContent()) ?? "").replaceAll("\u00a0", " ").includes(text);
-const composer = page.locator(".composer textarea");
+let composer = page.locator(".composer textarea");
 const select = async (name) => page.locator(".segmented button").filter({ hasText: name }).click();
 const send = async (text, key = "Enter") => {
   await composer.fill(text);
@@ -72,6 +77,42 @@ const terminalSend = async (text) => {
 try {
   await page.locator(".s-item").filter({ hasText: "Shared session" }).first().click();
   await wait(async () => (await status()).status === "idle", "startup", 50000);
+  await call("session:setModel", { sessionId, provider: "lan", modelId: "devstral-small" });
+  await call("session:setThinking", { sessionId, level: "high" });
+  const saved = () => JSON.parse(readFileSync(join(dir, "session.json"), "utf8")).initialSelection;
+  const verify = async () => {
+    assert.deepEqual(saved(), { provider: "lan", modelId: "devstral-small", thinkingLevel: "high" });
+    const { live } = await call("session:open", { sessionId });
+    assert.equal(live.model.id, "devstral-small");
+    assert.equal(live.thinkingLevel, "high");
+  };
+  await verify();
+  for (const name of ["Files", "Access", "Conversation"]) {
+    await page.getByRole("button", { name, exact: true }).click();
+    await verify();
+  }
+  const docs = join(installation.dir, "docs");
+  mkdirSync(docs);
+  await call("grants:add", { sessionId, hostPath: docs, mode: "ro" });
+  await call("container:setOverride", { sessionId, override: { idleStopMinutes: 15 } });
+  await call("session:restartRuntime", { sessionId });
+  await wait(async () => (await status()).status === "idle", "fresh model restart", 50000);
+  await verify();
+  await call("profiles:activate", { id: "p2test" });
+  await call("profiles:activate", { id: "p1personal" });
+  await call("session:start", { sessionId });
+  await verify();
+  await app.close();
+  ({ app, page } = await launch(installation, process.argv[2]));
+  await page.locator(".s-item").filter({ hasText: "Shared session" }).first().click();
+  await call("session:start", { sessionId });
+  await verify();
+  assert.equal(JSON.parse(readFileSync(join(profile, "agent/settings.json"), "utf8")).defaultThinkingLevel, "medium");
+  await call("session:setModel", { sessionId, provider: "lan", modelId: "qwen3-coder-30b" });
+  await call("session:setThinking", { sessionId, level: "medium" });
+  console.log("Fresh selection survived tab changes, a grant, container settings, runtime restart, profile switch and app restart.");
+  term = page.locator(".xterm-rows");
+  composer = page.locator(".composer textarea");
   const original = bridge();
   const sameSession = () => {
     const now = bridge();
@@ -134,11 +175,13 @@ try {
   assert.equal(history().filter((e) => e.message?.role === "user").length, 4);
   sameSession();
   console.log("One extension instance, live terminal-to-chat events, chat follow-up and uninterrupted answers.");
-  await call("policy:setOverride", { sessionId, override: { tools: { bash: "ask" } } });
+  await call("policy:setOverride", { sessionId, override: { ...(await status()).policyOverride, tools: { bash: "ask" } } });
   const priorTools = await page.locator(".tool-head").count();
   await send("please run another tool");
   const approval = page.locator(".dock-card.approval");
   await approval.waitFor({ timeout: 15000 });
+  assert.equal(saved(), undefined);
+  await page.locator(".working-time").filter({ hasText: "Waiting for input" }).waitFor({ timeout: 4000 });
   assert.equal(await page.locator(".tool-head").count(), priorTools + 1, "One card per live tool");
   await select("Terminal");
   assert.equal(await approval.count(), 1);
@@ -146,6 +189,7 @@ try {
   await approval.getByText("Allow once", { exact: true }).click();
   await wait(async () => (await status()).status === "finished", "approval");
   assert.equal(history().filter((e) => e.message?.role === "toolResult" && !e.message.isError).length, 2);
+  assert.ok(Object.values((await call("session:open", { sessionId })).live.turnBreaks ?? {}).some((p) => p.waitingMs > 0));
   await terminalSend("/ask-views");
   const input = page.getByRole("dialog", { name: "Share this question" }).locator("input");
   await input.fill("typed in terminal");

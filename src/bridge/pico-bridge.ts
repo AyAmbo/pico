@@ -298,8 +298,15 @@ export default function picoBridge(pi: Api): void {
       firstTokenAt = null;
     },
   );
-  pi.on("tool_execution_end", (event: { toolName: string; isError?: boolean; durationMs?: number }) => {
-    appendJsonl("metrics.jsonl", { type: "tool", toolName: event.toolName, durationMs: event.durationMs ?? 0, isError: !!event.isError, at: Date.now() });
+  pi.on("tool_execution_end", (event: { toolCallId?: string; toolName: string; isError?: boolean; durationMs?: number }) => {
+    appendJsonl("metrics.jsonl", {
+      type: "tool",
+      toolCallId: event.toolCallId,
+      toolName: event.toolName,
+      durationMs: event.durationMs ?? 0,
+      isError: !!event.isError,
+      at: Date.now(),
+    });
   });
 
   // ---------------------------------------------------------------- helper commands

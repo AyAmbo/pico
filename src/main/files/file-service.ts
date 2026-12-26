@@ -2,7 +2,12 @@
 // The workspace is writable by the agent, so every operation works on a descriptor that is opened
 // without following the final symlink and then verified via /proc/self/fd to really be inside the
 // root (no check-then-use window). Writes go through /proc/self/fd/<dirfd>/<name>.
+import { randomUUID } from "node:crypto";
 import {
+  linkSync,
+  renameSync,
+  writeFileSync,
+  readFileSync,
   closeSync,
   constants,
   fstatSync,
@@ -223,6 +228,47 @@ export class FileService {
       return { text: binary ? null : slice.toString("utf8"), size, binary, truncated: size > MAX_READ };
     } finally {
       closeSync(f.fd);
+    }
+  }
+
+  /** Replace one regular file through a checked directory. Never follow a
+   * planted symlink or change the contents of another hard link in place. */
+  async replaceText(root: FileRoot, rel: string, content: string, previous: string | null, check: () => void) {
+    if (root.mode !== "rw" || root.file || !rel || isAbsolute(rel) || rel.split("/").some((part) => !part || part === "." || part === ".."))
+      throw Error("Choose a writable project file.");
+    const parent = dirname(rel);
+    if (parent !== "." && previous === null) {
+      check();
+      await this.mkdir(root, parent);
+    }
+    const d = await this.openVerified(root, parent, true);
+    try {
+      check();
+      const dest = at(d.fd, basename(rel));
+      const st = lstatSync(dest, { throwIfNoEntry: false });
+      if (st && (!st.isFile() || st.size > MAX_READ)) throw Error("Not a regular text file under 512 KiB.");
+      if (st) {
+        const src = openSync(dest, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        try {
+          if (previous == null || !fstatSync(src).isFile() || fstatSync(src).size > MAX_READ || readFileSync(src, "utf8") !== previous)
+            throw Error("File changed. Read it again first.");
+        } finally {
+          closeSync(src);
+        }
+      } else if (previous !== null) throw Error("File was removed.");
+      const temp = at(d.fd, ".pico-" + randomUUID());
+      writeFileSync(temp, content, { flag: "wx", mode: st ? st.mode & 0o777 : 0o600 });
+      try {
+        if (previous === null) {
+          linkSync(temp, dest);
+          unlinkSync(temp);
+        } else renameSync(temp, dest);
+      } catch (e) {
+        unlinkSync(temp);
+        throw e;
+      }
+    } finally {
+      closeSync(d.fd);
     }
   }
 

@@ -444,7 +444,7 @@ export class SessionService {
 
   // ------------------------------------------------------------------ CRUD
 
-  async create(input: CreateSessionInput): Promise<SessionSummary> {
+  async create(input: CreateSessionInput, prepare?: (paths: ReturnType<typeof sessionPaths>, id: string) => Promise<void>): Promise<SessionSummary> {
     const store = this.requireStore();
     const runtime: RuntimeKind = input.runtime ?? "container";
     if (runtime === "host" && !this.d.settings().allowHostSessions) throw new Error("Host sessions are disabled in Settings.");
@@ -452,7 +452,22 @@ export class SessionService {
     if (runtime === "container") meta.template = new TemplateStore(this.profileDir).get(input.templateId);
     if (runtime === "host") meta.hostApproval = signHostSession(sessionScope(this.ctx().profileId, meta.id));
     if (input.prompt) meta.title = autoTitle(input.prompt);
-    store.save(meta);
+    if (prepare) {
+      // A promotion can take time to copy a project. Publish only complete
+      // sessions so the destination cannot be opened during the copy.
+      const paths = sessionPaths(this.profileDir, meta.id);
+      assertContainedDir(join(this.profileDir, "sessions"), this.profileDir);
+      mkdirSync(paths.dir, { mode: 0o700 });
+      try {
+        ensureSessionDirs(paths);
+        await prepare(paths, meta.id);
+        if (this.store !== store) throw Error("Profile changed during session creation.");
+        store.save(meta);
+      } catch (error) {
+        await rm(paths.dir, { recursive: true, force: true });
+        throw error;
+      }
+    } else store.save(meta);
     const c = this.controller(meta.id);
     this.notifyChanged();
     if (input.prompt) void c.prompt(input.prompt, undefined).catch((err) => log.warn("initial prompt failed", err));

@@ -244,6 +244,8 @@ export const HOTKEYS: [string, string][] = [
   ["Ctrl+K", "Search sessions"],
   ["Ctrl+B", "Toggle sidebar"],
   ["Ctrl+J", "Toggle chat / terminal view"],
+  ["Ctrl+Shift+F", "Search prompts in this conversation"],
+  ["Alt+↑ / ↓", "Jump to previous or next prompt"],
   ["Ctrl+Shift+R", "Reopen the window without stopping agents"],
   ["Ctrl+, ", "Settings"],
   ["Ctrl + / Ctrl − / Ctrl 0", "Zoom in / out / reset"],

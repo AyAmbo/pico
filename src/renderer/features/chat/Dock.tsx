@@ -216,7 +216,7 @@ export function StatusBar({ chat, session, metrics }: { chat: ChatSession; sessi
           {fitReadTps(fit) != null && <> · read ≈ {formatRate(fitReadTps(fit))}</>}
         </span>
       )}
-      {live.isCompacting && <span className="accent-text">compacting…</span>}
+      {live.isCompacting && !live.clock && <span className="accent-text">compacting…</span>}
       <span className="grow" />
       {status.map(([k, v]) => (
         <span key={k} className="ext-status ellipsis" title={k}>

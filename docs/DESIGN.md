@@ -61,7 +61,9 @@ A profile owns its groups, scopes and activity log. The host signs the profile I
 
 The guide uses the existing read-only policy mount. The file tool accepts only exact published guide paths with matching canonical destinations. Turning it on leaves the worker mount set unchanged. The prompt preview uses the same generator as the bridge.
 
-A side question uses a separate completion and cancellation signal in the session’s existing model runtime. Its inputs are bounded visible text, live activity and the selected side conversation. Five read-only lookups are scoped to the parent for the lifetime of the request. The main process samples Podman only for the matching worker. Side history is a separate file alongside session metadata. Promotion writes a new session transcript containing only the selected side conversation.
+Chat indexes the active branch and builds display rows for a recent window. It mounts only nearby rows in long lists. The main process owns turn timing and selection state. Before pi flushes the first exchange, pico saves explicit model and thinking choices in session metadata. Stored screenshots load on demand.
+
+Side chat runs an independent stream and tool loop through the session’s model runtime. It has its own cancellation signal and history. The main process checks the selected mode, the active session’s tool policy and approved project roots on each operation. File access uses verified descriptors. Only shared container Work can request a command. The container runs it through pi’s shell tool after authorization. Private copies stay outside the main container mounts. Promotion prepares the new transcript and any private files before listing the destination session.
 
 ## Data and trust
 

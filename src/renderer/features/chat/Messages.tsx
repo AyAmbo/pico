@@ -1,8 +1,9 @@
+import { ToolDuration } from "./Timing";
 import { openSide } from "../session/side";
 import { MessagesSquare } from "lucide-react";
 import { useUi } from "../../stores/ui";
 import { useApp } from "../../stores/app";
-import { memo, useState } from "react";
+import { createContext, memo, useContext, useState } from "react";
 import {
   ScanText,
   AlertCircle,
@@ -141,9 +142,29 @@ function DiffView({ edits }: { edits: { oldText: string; newText: string }[] }) 
   );
 }
 
+// Virtual rows can unmount when scrolling. Remember explicit disclosures
+// per transcript without keeping their bodies or decoded images mounted.
+export const OpenDetails = createContext<Set<string> | null>(null);
+function useDisclosure(key?: string) {
+  const keys = useContext(OpenDetails);
+  const [open, setOpen] = useState(() => !!key && !!keys?.has(key));
+  return [
+    open,
+    (value: boolean) => {
+      if (keys && key) {
+        if (value) keys.add(key);
+        else keys.delete(key);
+      }
+      setOpen(value);
+    },
+  ] as const;
+}
+
 // ---------------------------------------------------------------- tool card
 
 export function ToolCard({
+  startedAt,
+  toolId,
   name,
   args: rawArgs,
   result,
@@ -151,12 +172,14 @@ export function ToolCard({
   partial,
 }: {
   name: string;
+  startedAt?: number;
+  toolId?: string;
   args: Record<string, unknown> | null | undefined;
   result?: PiMessage;
   running?: boolean;
   partial?: string;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useDisclosure(toolId ? "tool:" + toolId : undefined);
   const isError = !!result?.isError;
   const showBody = open || !!(running && partial);
   const out = showBody && result ? textOf(result.content) : partial;
@@ -172,14 +195,9 @@ export function ToolCard({
         <span className="tool-name">{name}</span>
         <span className="tool-sum ellipsis mono">{toolSummary(name, a)}</span>
         {running ? <Spinner /> : isError ? <X size={14} className="tool-err" /> : result ? <Check size={14} className="tool-ok" /> : null}
-        {result?.durationMs != null && <span className="tool-dur">{formatDuration(result.durationMs)}</span>}
+        <ToolDuration startedAt={running ? startedAt : undefined} duration={result?.durationMs} toolId={toolId} />
         <ChevronDown size={14} className={`chev${open ? " open" : ""}`} />
       </button>
-      {running && (
-        <button className="btn xs side-tool" onClick={() => openSide("Is the " + name + " tool making progress?")}>
-          <MessagesSquare size={13} /> Ask in side chat
-        </button>
-      )}
       {showBody && (
         <div className="tool-body">
           {edits ? (
@@ -214,8 +232,8 @@ export function ToolCard({
 
 // ---------------------------------------------------------------- thinking
 
-export function ThinkingBlock({ text, live }: { text: string; live?: boolean }) {
-  const [open, setOpen] = useState(false);
+export function ThinkingBlock({ text, live, detail }: { text: string; live?: boolean; detail?: string }) {
+  const [open, setOpen] = useDisclosure(detail);
   if (!text.trim() && !live) return null;
   return (
     <div className={`thinking${open ? " open" : ""}`}>
@@ -424,11 +442,13 @@ export const UserMessage = memo(function UserMessage({
 // ---------------------------------------------------------------- assistant message
 
 function AssistantBody({
+  messageId,
   content,
   toolResults,
   live,
   runningTools,
 }: {
+  messageId?: string;
   content: ContentBlock[] | StreamState["content"];
   toolResults?: Record<string, PiMessage>;
   live?: boolean;
@@ -438,7 +458,15 @@ function AssistantBody({
     <>
       {content.map((c, i) => {
         if (c.type === "text") return c.text ? <Markdown key={i} text={c.text} /> : null;
-        if (c.type === "thinking") return <ThinkingBlock key={i} text={c.thinking} live={live && i === content.length - 1} />;
+        if (c.type === "thinking")
+          return (
+            <ThinkingBlock
+              key={i}
+              detail={messageId ? "thinking:" + messageId + ":" + i : undefined}
+              text={c.thinking}
+              live={live && i === content.length - 1}
+            />
+          );
         if (c.type === "toolCall") {
           const id = c.id;
           const args = "arguments" in c ? c.arguments : safeParse((c as { argsText: string }).argsText);
@@ -446,6 +474,8 @@ function AssistantBody({
           return (
             <ToolCard
               key={id || i}
+              toolId={id}
+              startedAt={running?.activeStart ?? running?.startedAt}
               name={c.name}
               args={args}
               result={toolResults?.[id]}
@@ -501,7 +531,11 @@ export const AssistantMessage = memo(function AssistantMessage({
   const errored = message.stopReason === "error" || message.stopReason === "aborted";
   return (
     <div className="msg assistant">
-      {raw ? <pre className="raw">{rawMessageText(message)}</pre> : <AssistantBody content={content} toolResults={toolResults} runningTools={runningTools} />}
+      {raw ? (
+        <pre className="raw">{rawMessageText(message)}</pre>
+      ) : (
+        <AssistantBody messageId={entry?.id} content={content} toolResults={toolResults} runningTools={runningTools} />
+      )}
       {errored && (
         <div className={`msg-error${message.stopReason === "aborted" ? " aborted" : ""}`}>
           <AlertCircle size={14} /> {message.stopReason === "aborted" ? "Interrupted" : message.errorMessage || "The model returned an error"}
@@ -512,7 +546,7 @@ export const AssistantMessage = memo(function AssistantMessage({
         {entry && (
           <div className="msg-actions">
             {siblings && onSwitchBranch && <BranchSwitcher siblings={siblings} onSwitch={onSwitchBranch} disabled={busy} />}
-            {text && (
+            {text && !content.some((b) => b.type === "toolCall") && (
               <button
                 className="icon-btn sm"
                 title="Ask in side chat"
@@ -558,7 +592,17 @@ export function StreamingMessage({ stream }: { stream: StreamState }) {
       {hasContent ? (
         <AssistantBody content={stream.content} live runningTools={stream.runningTools} />
       ) : (
-        stream.runningTools.map((t) => <ToolCard key={t.id} name={t.name} args={(t.args as Record<string, unknown>) ?? {}} running partial={t.partial} />)
+        stream.runningTools.map((t) => (
+          <ToolCard
+            key={t.id}
+            toolId={t.id}
+            startedAt={t.activeStart ?? t.startedAt}
+            name={t.name}
+            args={(t.args as Record<string, unknown>) ?? {}}
+            running
+            partial={t.partial}
+          />
+        ))
       )}
       {!hasContent && !stream.runningTools.length && (
         <div className="typing" aria-label="Waiting for the model">
@@ -598,13 +642,15 @@ export function BashItem({ message }: { message: PiMessage }) {
   );
 }
 
-export function CompactionItem({ summary, tokensBefore }: { summary: string; tokensBefore?: number }) {
-  const [open, setOpen] = useState(false);
+export function CompactionItem({ summary, tokensBefore, entry }: { summary: string; tokensBefore?: number; entry: SessionEntry }) {
+  const [open, setOpen] = useDisclosure("compaction:" + entry.id);
+  const at = new Date(entry.timestamp);
   return (
     <div className="marker-block">
       <button className="marker" onClick={() => setOpen(!open)}>
-        <Layers size={13} /> Context compacted{tokensBefore ? ` (from ${formatTokens(tokensBefore)} tokens)` : ""}{" "}
-        <ChevronDown size={12} className={`chev${open ? " open" : ""}`} />
+        <Layers size={13} /> Context compacted
+        {Number.isFinite(at.getTime()) && " · " + at.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}
+        {tokensBefore ? ` (from ${formatTokens(tokensBefore)} tokens)` : ""} <ChevronDown size={12} className={`chev${open ? " open" : ""}`} />
       </button>
       {open && (
         <div className="marker-body">

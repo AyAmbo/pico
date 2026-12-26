@@ -165,10 +165,16 @@ try {
   await input.press("Enter");
   await side.locator(".side-answer").waitFor();
   await shot("side");
-  await side.getByText("Live details").click();
+  await side
+    .getByText(/Live activity ·/)
+    .first()
+    .click();
   await side.getByRole("button", { name: "Notify on output" }).click();
   await wait(async () => (await call("side:activity", { sessionId: a })).watch === "output", "attach tool alert");
-  await side.getByText("Live details").click();
+  await side
+    .getByText(/Live activity ·/)
+    .first()
+    .click();
   assert.ok((await side.textContent()).includes("screenshot 28"));
   assert.equal((await status(a)).status, "running");
   assert.equal(pid(), driver);
@@ -177,7 +183,9 @@ try {
   await page.locator(".chat-scroll").evaluate((el) => {
     el.scrollTop = el.scrollHeight;
   });
-  await page.locator(".side-tool").last().waitFor();
+  assert.equal(await page.locator(".side-tool").count(), 0);
+  await page.locator(".working-time").waitFor();
+  await page.locator(".running-time").last().waitFor();
   await sleep(250);
   await shot("side-live");
   await input.fill("Look up the main agent");

@@ -12,6 +12,11 @@ Open an image to see it at full size. The examples use disposable profiles, a mo
 
 **[Side chat](SESSIONS.md#side-chat)** lets you ask a follow-up without adding it to the main conversation. Add the answer to your main draft when you want to share it with the agent.
 
+| [Work in a side chat](SESSIONS.md#project-access-and-work) | [Conversation history](SESSIONS.md#reading-long-conversations) |
+| --- | --- |
+| ![A proposed test fixture waiting for approval in the side chat](screenshots/side-work.png) | ![Short answers with expandable work and a prompt navigator](screenshots/timeline.png) |
+| Review the file and contents before allowing a change. | Open a work summary or jump straight to an earlier prompt. |
+
 | [Markdown chat](SESSIONS.md) | [Pi terminal](SESSIONS.md#chat-and-terminal) |
 | --- | --- |
 | ![Test results and a table of missing cases](screenshots/chat.png) | ![The same test run in the interactive terminal](screenshots/terminal.png) |

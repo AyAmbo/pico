@@ -27,37 +27,48 @@ export function ChatImageScope({ sessionId, children }: { sessionId: string; chi
   );
 }
 
+function imageSource(image: { mimeType: string; data: string }) {
+  // Some extensions include the data URI header in the base64 field.
+  const data = image.data.replace(/^data:image\/[\w.+-]+;base64,/i, "");
+  const type = /^image\/[\w.+-]+$/i.test(image.mimeType) ? image.mimeType : "image/png";
+  return `data:${type};base64,${data}`;
+}
 export function MessageImage({ image, alt }: { image: ChatImageContent; alt: string }) {
-  return "ref" in image ? (
-    <StoredImage key={image.ref} imageRef={image.ref} alt={alt} />
-  ) : (
-    <ChatImage src={`data:${image.mimeType};base64,${image.data}`} alt={alt} />
+  return "ref" in image ? <StoredImage key={image.ref} imageRef={image.ref} alt={alt} /> : <ChatImage src={imageSource(image)} alt={alt} />;
+}
+
+function PreviewError({ retry, children }: { retry: () => void; children: ReactNode }) {
+  return (
+    <span className="preview-error">
+      {children}
+      <button className="btn xs" onClick={retry}>
+        Retry preview
+      </button>
+    </span>
   );
 }
 
-/** Unmount offscreen thumbnails so their full-resolution data can be collected.
- * The viewer keeps its own reference until the user closes it. */
+/** Retain full screenshot data only for nearby thumbnails and the open viewer. */
 function StoredImage({ imageRef, alt }: { imageRef: string; alt: string }) {
   const sessionId = useContext(ImageSession);
   const slot = useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [src, setSrc] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
-    const observer = new IntersectionObserver(([entry]) => setVisible(!!entry?.isIntersecting), { rootMargin: "240px" });
+    const observer = new IntersectionObserver((entries) => setVisible(!!entries.at(-1)?.isIntersecting), { rootMargin: "320px" });
     observer.observe(slot.current!);
     return () => observer.disconnect();
   }, []);
   useEffect(() => {
-    if (!visible) {
-      setSrc(null);
-      return;
-    }
-    let active = true;
+    setSrc(null);
     setFailed(false);
+    if (!visible) return;
+    let active = true;
     void invoke("session:image", { sessionId, ref: imageRef }).then(
       (image) => {
-        if (active) setSrc(`data:${image.mimeType};base64,${image.data}`);
+        if (active) setSrc(imageSource(image));
       },
       () => {
         if (active) setFailed(true);
@@ -66,17 +77,39 @@ function StoredImage({ imageRef, alt }: { imageRef: string; alt: string }) {
     return () => {
       active = false;
     };
-  }, [sessionId, imageRef, visible]);
+  }, [sessionId, imageRef, visible, attempt]);
+  const retry = () => setAttempt((n) => n + 1);
   return (
     <span ref={slot} className="stored-image muted">
-      {src ? <ChatImage src={src} alt={alt} /> : failed ? "Image unavailable" : alt}
+      {src ? (
+        <ChatImage key={attempt} src={src} alt={alt} reload={retry} />
+      ) : failed ? (
+        <PreviewError retry={retry}>Image unavailable</PreviewError>
+      ) : (
+        <span>Loading preview…</span>
+      )}
     </span>
   );
 }
 
-export function ChatImage({ src, alt }: { src: string; alt: string }) {
+export function ChatImage({ src, alt, reload }: { src: string; alt: string; reload?: () => void }) {
   const open = useContext(OpenImage);
-  if (!open) return <img src={src} alt={alt} loading="lazy" />;
+  const [failed, setFailed] = useState<string>();
+  if (failed === src)
+    return (
+      <PreviewError
+        retry={() => {
+          setFailed(undefined);
+          reload?.();
+        }}
+      >
+        Invalid or unsupported image
+      </PreviewError>
+    );
+  // StoredImage already decides when to load. A second lazy-loading boundary
+  // can strand a newly visible thumbnail in a previously hidden panel.
+  const image = <img src={src} alt={alt} onError={() => setFailed(src)} decoding="async" />;
+  if (!open) return image;
   return (
     <button
       type="button"
@@ -88,7 +121,7 @@ export function ChatImage({ src, alt }: { src: string; alt: string }) {
         open({ src, alt, trigger: event.currentTarget });
       }}
     >
-      <img src={src} alt={alt} loading="lazy" />
+      {image}
     </button>
   );
 }

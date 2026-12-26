@@ -14,6 +14,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   allowHostSessions: false,
   notifyOnFinish: true,
   keepAwake: "ac",
+  chatDisplay: "standard",
   networkBackend: "auto",
   customPiPath: null,
   window: { width: 1360, height: 860 },
@@ -33,6 +34,7 @@ export function sanitizeSettings(s: AppSettings): AppSettings {
     networkBackend: ["auto", "pasta", "slirp4netns", "bridge"].includes(s.networkBackend) ? s.networkBackend : "auto",
     allowHostSessions: !!s.allowHostSessions,
     notifyOnFinish: s.notifyOnFinish !== false,
+    chatDisplay: s.chatDisplay === "compact" || s.chatDisplay === "detailed" ? s.chatDisplay : "standard",
     keepAwake: s.keepAwake === "always" || s.keepAwake === "off" ? s.keepAwake : "ac",
     window: { ...DEFAULT_SETTINGS.window, ...(s.window ?? {}) },
   };

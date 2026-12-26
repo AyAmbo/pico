@@ -78,6 +78,7 @@ page.on("pageerror", (e) => console.log("[pageerror]", e.message, (e.stack ?? ""
 try {
   await page.setViewportSize({ width: 1440, height: 900 });
   // ------------------------------------------------------------ session 1: rich chat
+  await inv("app:setSettings", { chatDisplay: "detailed" });
   const s1 = await inv("sessions:create", { title: "Refactor the auth module" });
   await open(s1.id);
   await waitStatus(s1.id, ["idle", "error"], 300_000);

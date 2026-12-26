@@ -1,6 +1,7 @@
 // One SDK process per session serves chat and the live terminal. Lifecycle
 // changes are serialized and stale callbacks are ignored after a restart.
-import type { Activity, Watch } from "@shared/collaboration";
+import { activeTime, changeClock, parseBreaks } from "@shared/turns";
+import type { Activity, Watch, SideProgress } from "@shared/collaboration";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, writeFileSync } from "node:fs";
@@ -33,7 +34,7 @@ import { activePath, buildIndex, isTreeEntry, mergeEntries, textOf } from "@shar
 import { parseJsonl } from "../core/jsonl";
 import { isInside, readNoFollow, readTextNoFollow } from "../core/safe-fs";
 import { modelsVersion } from "../pi/credentials";
-import { writeText } from "../core/json-store";
+import { writeText, writeJson } from "../core/json-store";
 import { logger } from "../core/log";
 import { RpcClient, type RpcRecord } from "../pi/rpc-client";
 import { restoreTarget, samePosition } from "./branch-restore";
@@ -129,9 +130,10 @@ export class SessionController {
   private lastOutput?: number;
   private retry?: string;
   watch?: Watch;
-  private sideRequests = new Map<string, (name: string, before?: string) => Promise<unknown>>();
+  private sideRequests = new Map<string, (name: string, args: Record<string, unknown>) => Promise<unknown>>();
   private decisions = new Map<string, (ok: boolean) => void>();
   private pendingUi = new Map<string, ExtensionUiRequest>();
+  private lastAssistantTs?: number;
   private live: LiveState = { isStreaming: false, isCompacting: false, steeringQueue: [], followUpQueue: [], statusEntries: {}, widgets: {} };
   private stream: StreamState | null = null;
   private pending: PiMessage[] = [];
@@ -184,6 +186,12 @@ export class SessionController {
   ) {
     this.meta = meta;
     this.live.leafId = meta.leafId;
+    try {
+      const data = readTextNoFollow(join(paths.dir, "turn-breaks.json"), 128 * 1024);
+      if (data) this.live.turnBreaks = parseBreaks(JSON.parse(data));
+    } catch {
+      /* Timing is optional for imported and older sessions. */
+    }
   }
 
   // ------------------------------------------------------------------ status
@@ -225,6 +233,16 @@ export class SessionController {
   }
 
   private changed(): void {
+    const clock = changeClock(
+      this.live.clock,
+      {
+        active: this.busy,
+        compacting: this.live.isCompacting,
+        blocked: this.paused ? "paused" : this.pendingUi.size || this.live.terminalDialog ? "waiting" : undefined,
+      },
+      Date.now(),
+    );
+    if (clock !== this.live.clock) this.pushLive({ clock });
     if (this.status !== "running" || this.live.isCompacting) this.clearWakeCheck();
     this.host.summaryChanged();
   }
@@ -379,6 +397,9 @@ export class SessionController {
     this.push({ kind: "entries", entries, reset });
     if (entries.length) {
       this.meta = transcriptMetadata(this.meta, entries, replay);
+      if (this.meta.initialSelection && entries.some((e) => e.message?.role === "user" || e.message?.role === "assistant")) {
+        this.meta = { ...this.meta, initialSelection: undefined };
+      }
       this.host.saveMeta(this.meta);
       this.changed();
     }
@@ -769,7 +790,7 @@ export class SessionController {
     this.bridgeStamp = "";
     try {
       const cmd = driverCommand(
-        { ...plan, env: { ...plan.env, PICO_DRIVER_ID: this.driverId } },
+        { ...plan, env: { ...plan.env, PICO_DRIVER_ID: this.driverId, PICO_INITIAL_MODEL: JSON.stringify(this.meta.initialSelection ?? null) } },
         this.cmdInput as NonNullable<typeof this.cmdInput>,
         this.driverSession(plan),
         podmanBin,
@@ -804,13 +825,15 @@ export class SessionController {
         sessionFile?: string;
         sessionName?: string;
         autoCompactionEnabled?: boolean;
-        isStreaming?: boolean;
+        availableThinkingLevels?: string[];
+        modelWarning?: string;
       }>("get_state", {}, 90_000);
-      const levels = await rpc.call<{ levels: string[] }>("get_available_thinking_levels").catch(() => ({ levels: [] }));
+      if (this.rpc !== rpc || gen !== this.generation) return;
+      if (state.modelWarning) this.push({ kind: "notice", level: "warning", message: state.modelWarning });
       this.pushLive({
         model: state.model,
         thinkingLevel: state.thinkingLevel,
-        availableThinkingLevels: levels.levels,
+        availableThinkingLevels: state.availableThinkingLevels,
         sessionFile: state.sessionFile,
         sessionName: state.sessionName,
         autoCompactionEnabled: state.autoCompactionEnabled,
@@ -1047,12 +1070,15 @@ export class SessionController {
       throw Error("This session is not ready. Start or resume it first.");
     return this.rpc.call<T>(type, params, ms);
   }
-  async sideCall<T>(requestId: string, params: Record<string, unknown>, read: (name: string, before?: string) => Promise<unknown>) {
+  sideProgress(progress: SideProgress) {
+    this.push({ kind: "sideProgress", progress });
+  }
+  async sideCall<T>(requestId: string, params: Record<string, unknown>, read: (name: string, args: Record<string, unknown>) => Promise<unknown>) {
     if (this.sideRequests.size) throw Error("A side question is already running. Wait or cancel it first.");
     this.sideRequests.set(requestId, read);
     this.changed();
     try {
-      return await this.activeCall<T>("side_ask", { requestId, ...params }, 185000);
+      return await this.activeCall<T>("side_ask", { requestId, ...params }, 605000);
     } finally {
       this.sideRequests.delete(requestId);
       this.changed();
@@ -1094,6 +1120,15 @@ export class SessionController {
   }
   // ------------------------------------------------------------------ RPC events
 
+  private rememberSelection() {
+    const model = this.live.model;
+    if (!model || this.restoringLeaf || this.entries.some((e) => e.message?.role === "user" || e.message?.role === "assistant")) return;
+    const saved = this.meta.initialSelection;
+    if (saved?.provider === model.provider && saved.modelId === model.id && saved.thinkingLevel === this.live.thinkingLevel) return;
+    this.meta = { ...this.meta, initialSelection: { provider: model.provider, modelId: model.id, thinkingLevel: this.live.thinkingLevel } };
+    this.host.saveMeta(this.meta);
+  }
+
   private onRpcEvent(rec: RpcRecord): void {
     if (rec.type === "terminal_data") {
       if (this.terminalView && rec.viewId === this.terminalView && typeof rec.data === "string")
@@ -1112,12 +1147,22 @@ export class SessionController {
         if (this.terminalView && typeof rec.text === "string") this.push({ kind: "sideOpen", text: rec.text.slice(0, 12000) });
         break;
       }
+      case "side_progress": {
+        const requestId = String(rec.requestId);
+        if (this.sideRequests.has(requestId))
+          this.sideProgress({
+            requestId,
+            activity: typeof rec.activity === "string" ? rec.activity.slice(0, 200) : undefined,
+            delta: typeof rec.delta === "string" ? rec.delta.slice(0, 64000) : undefined,
+          });
+        break;
+      }
       case "side_lookup": {
         const rpc = this.rpc,
           id = rec.id,
           read = this.sideRequests.get(String(rec.requestId));
         if (!rpc || typeof id !== "string" || !read || typeof rec.reader !== "string") return;
-        void read(rec.reader, typeof rec.before === "string" ? rec.before : undefined)
+        void read(rec.reader, rec.args && typeof rec.args === "object" ? (rec.args as Record<string, unknown>) : {})
           .then(
             (value) => rpc.picoReply(id, value),
             (e) => rpc.picoReply(id, null, String(e.message ?? e)),
@@ -1176,10 +1221,12 @@ export class SessionController {
           sessionFile: rec.sessionFile as string,
           autoCompactionEnabled: rec.autoCompactionEnabled === true,
         });
+        if (rec.type === "model_state") this.rememberSelection();
         break;
       case "agent_start":
         if (this.bridgeReport) this.bridgeReport.settled = false;
         this.lastToken = undefined;
+        this.lastAssistantTs = undefined;
         this.lastOutput = undefined;
         this.retry = undefined;
         if (!this.busy) {
@@ -1204,13 +1251,17 @@ export class SessionController {
       case "message_update": {
         if ((rec.assistantMessageEvent as { delta?: string })?.delta) this.lastToken = now;
         if (!this.stream) this.stream = newStream(now);
-        this.stream = applyAssistantEvent(this.stream, rec.assistantMessageEvent as never, now);
+        const event = rec.assistantMessageEvent as Parameters<typeof applyAssistantEvent>[1];
+        const stream = applyAssistantEvent(this.stream, event, now);
+        const thinking = typeof event?.type === "string" && event.type.startsWith("thinking_") && event.type !== "thinking_end";
+        this.stream = { ...stream, lastActivity: now, thinkingAt: thinking ? (stream.thinkingAt ?? activeTime(this.live.clock, now)) : undefined };
         this.pushStream();
         break;
       }
       case "message_end": {
         const m = rec.message as PiMessage | undefined;
         if (m?.role === "assistant") {
+          this.lastAssistantTs = m.timestamp;
           this.pending = this.pending.filter((p) => p.timestamp !== m.timestamp || p.role !== m.role);
           this.queuePending(m);
           this.stream = this.stream && this.stream.runningTools.length ? { ...this.stream, content: [] } : null;
@@ -1226,9 +1277,11 @@ export class SessionController {
         const s = this.stream ?? newStream(now);
         this.stream = {
           ...s,
+          lastActivity: now,
+          thinkingAt: undefined,
           runningTools: [
             ...s.runningTools.filter((t) => t.id !== rec.toolCallId),
-            { id: String(rec.toolCallId), name: String(rec.toolName), args: rec.args, startedAt: now },
+            { id: String(rec.toolCallId), name: String(rec.toolName), args: rec.args, startedAt: now, activeStart: activeTime(this.live.clock, now) },
           ],
         };
         this.pushStream();
@@ -1243,6 +1296,7 @@ export class SessionController {
         }
         this.stream = {
           ...this.stream,
+          lastActivity: Math.max(this.lastOutput ?? 0, this.stream.lastActivity ?? this.stream.startedAt),
           runningTools: this.stream.runningTools.map((t) =>
             t.id === rec.toolCallId ? { ...t, partial, updatedAt: partial && partial !== t.partial ? now : t.updatedAt } : t,
           ),
@@ -1304,6 +1358,7 @@ export class SessionController {
         break;
       case "thinking_level_changed":
         this.pushLive({ thinkingLevel: String(rec.level) });
+        this.rememberSelection();
         break;
       case "extension_error":
         this.push({
@@ -1321,6 +1376,19 @@ export class SessionController {
   }
 
   private finishRun(aborted: boolean): void {
+    // Metrics contain wall time. Keep only the exceptions needed to subtract
+    // pauses and approval waits when folding the transcript after a restart.
+    const clock = changeClock(this.live.clock, { active: true, compacting: false }, Date.now());
+    if (this.lastAssistantTs && clock && (clock.pausedMs || clock.waitingMs)) {
+      const { pausedMs, waitingMs } = clock;
+      const turnBreaks = parseBreaks({ ...this.live.turnBreaks, [this.lastAssistantTs]: { pausedMs, waitingMs } });
+      this.pushLive({ turnBreaks });
+      try {
+        writeJson(join(this.paths.dir, "turn-breaks.json"), turnBreaks, 0o600);
+      } catch {
+        log.warn("Could not save pause durations.");
+      }
+    }
     this.observed("finish");
     this.retry = undefined;
     this.revokeDecisions();

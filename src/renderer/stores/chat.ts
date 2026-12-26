@@ -15,6 +15,7 @@ export interface Notice {
 }
 
 export interface BashRun {
+  startedAt?: number;
   requestId: string;
   command: string;
   output: string;
@@ -113,7 +114,7 @@ function reduce(s: ChatSession, ev: SessionEventPayload): ChatSession {
 }
 
 const loading = new Map<string, Promise<void>>();
-const TRANSIENT = new Set<SessionEventPayload["kind"]>(["notice", "bash", "editorText", "sideOpen"]);
+const TRANSIENT = new Set<SessionEventPayload["kind"]>(["notice", "bash", "editorText", "sideOpen", "sideProgress"]);
 /** Events that arrive while a snapshot is being fetched are buffered and replayed after it. */
 const buffered = new Map<string, SessionEvent[]>();
 
@@ -191,6 +192,7 @@ export const useChat = create<ChatStore>((set, get) => ({
     let next = cur;
     for (const ev of e.events) {
       next = reduce(next, ev);
+      if (ev.kind === "sideProgress") window.dispatchEvent(new CustomEvent("pico-side-progress", { detail: ev.progress }));
       if (ev.kind === "sideOpen") {
         const { route } = useUi.getState();
         if (route.kind === "session" && route.id === e.sessionId) openSide(ev.text);

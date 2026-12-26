@@ -188,6 +188,77 @@
     overflow: auto;
   }
   .side-scroll {
-    min-height: 125px;
+    min-height: 68px;
   }
+}
+.side-chat .side-mode {
+  width: auto;
+  max-width: 100%;
+  flex: 0 1 auto;
+  padding: 4px 8px;
+}
+.side-models {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  gap: 6px;
+}
+.side-models .select {
+  font-size: 12px;
+  padding: 5px 6px;
+}
+.side-log,
+.side-options,
+.side-progress,
+.side-footer p {
+  font-size: 12px;
+  color: var(--muted);
+}
+.side-options label {
+  display: block;
+  padding: 4px 0;
+}
+.side-log summary,
+.side-options summary {
+  cursor: pointer;
+}
+.side-options summary {
+  color: var(--accent-text);
+}
+.side-approve {
+  padding: 10px;
+  border: 1px solid var(--accent);
+  border-radius: var(--r-md);
+  font-size: 13px;
+}
+.side-approve pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 140px;
+  overflow: auto;
+}
+.side-partial {
+  white-space: pre-wrap;
+}
+.side-footer {
+  max-height: 55%;
+  overflow-y: auto;
+}
+@media (max-height: 500px) {
+  .side-input {
+    padding: 5px 8px;
+  }
+  .side-input textarea {
+    min-height: 26px;
+    height: 32px;
+  }
+  .side-footer {
+    gap: 4px;
+  }
+  .side-history select.select,
+  .side-title .select {
+    height: 27px;
+  }
+}
+.side-stats summary svg {
+  vertical-align: -2px;
 }

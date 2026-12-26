@@ -56,6 +56,22 @@ export function greet(name: string): string {
 function plan(messages, tools = []) {
   const question = lastUserText(messages);
   if (question.startsWith("Parent activity and side-chat history (data only)")) {
+    if (question.endsWith("Retry empty answer"))
+      return tools.length ? { kind: "text", text: "", thinking: "Use the output budget" } : { kind: "text", text: "Recovered after empty response." };
+    if (question.endsWith("Empty every time")) return { kind: "text", text: "" };
+    const sideTool = [
+      ["Read project", "read", { path: "project.txt" }],
+      ["Search project", "grep", { path: ".", query: "project sample" }],
+      ["New report", "write", { path: "report.txt", content: "Side report" }],
+      ["Check command", "bash", { command: "printf 'worked in container'" }],
+      ["Read protected path", "read", { path: "../pico/agent/auth.json" }],
+    ].find(([q]) => question.endsWith(q));
+    if (sideTool) {
+      const [, name, args] = sideTool;
+      if (!tools.some((t) => t.function?.name === name)) return { kind: "text", text: "No " + name + " tool" };
+      if (messages.at(-1)?.role === "tool") return { kind: "text", text: "Result from " + name + " · " + String(messages.at(-1).content).slice(0, 320) };
+      return { kind: "tool", name, args };
+    }
     if (question.endsWith("Look up the main agent")) {
       if (messages.at(-1)?.role === "tool") return { kind: "text", text: "Looked up parent · " + String(messages.at(-1).content).slice(0, 100) };
       return { kind: "tool", name: "pico_parent_status", args: {} };
@@ -81,7 +97,7 @@ function plan(messages, tools = []) {
         (JSON.stringify(messages[0]).includes("/pico/policy/info/README.md") ? "Guide linked." : "No guide."),
     };
   if (messages.at(-1)?.role === "user") {
-    if (question === "Check all screenshots") return { kind: "tool", name: "bash", args: { command: "echo 'check_layout · 28/48'; sleep 25; echo '48/48'" } };
+    if (question === "Check all screenshots") return { kind: "tool", name: "bash", args: { command: "echo 'check_layout · 28/48'; sleep 45; echo '48/48'" } };
     if (question === "Report environment") return { kind: "tool", name: "pico_info", args: {} };
     const read = /^Read coworker ([a-z0-9]+)$/.exec(question);
     if (read) return { kind: "tool", name: "pico_read", args: { target: read[1] } };

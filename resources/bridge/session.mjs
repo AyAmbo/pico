@@ -1,7 +1,8 @@
 // One SDK runtime owns the transcript, extensions and queues. InteractiveMode
 // is the only extension binding. Chat commands and terminal I/O share the
 // existing private JSONL pipe through podman exec (or the approved host child).
-import { applicationTools, sideRequests } from "./app-tools.mjs";
+import { sideRequests } from "./side-agent.mjs";
+import { applicationTools } from "./app-tools.mjs";
 import { once } from "node:events";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -23,7 +24,7 @@ if (!pi.createAgentSessionRuntime || !pi.InteractiveMode || !pi.parseArgs) {
 const { builtInExtensions } = await load("extensions/index.js");
 const require = createRequire(join(piDir, "package.json"));
 const appTools = applicationTools(send);
-const side = sideRequests(send);
+const side = sideRequests(send, pi.createBashTool);
 const { StdinBuffer } = await import(pathToFileURL(require.resolve("@earendil-works/pi-tui")).href);
 const terminal = new SessionTerminal(send, StdinBuffer);
 const flags = pi.parseArgs(args);
@@ -34,7 +35,11 @@ const agentDir = pi.getAgentDir();
 const cwd = process.cwd();
 const sessionManager = pi.SessionManager.open(flags.session, flags.sessionDir, cwd);
 if (flags.name) sessionManager.appendSessionInfo(flags.name);
+// Only the first session can inherit a selection made before its transcript existed.
+const savedSelection = process.env.PICO_INITIAL_MODEL ? JSON.parse(process.env.PICO_INITIAL_MODEL) : null;
+delete process.env.PICO_INITIAL_MODEL;
 let subscribed;
+let modelWarning;
 
 function state(session) {
   return {
@@ -145,11 +150,19 @@ async function createSession({ cwd, sessionManager, sessionStartEvent }) {
   const { scopedModels } = patterns?.length
     ? await pi.resolveModelScopeWithDiagnostics(patterns, services.modelRuntime, { signal: AbortSignal.timeout(15000) })
     : {};
-  const initial =
-    scopedModels?.length && !sessionManager.buildSessionContext().messages.length
+  const empty = !sessionManager.buildSessionContext().messages.length;
+  const saved = !subscribed && empty ? savedSelection : null;
+  let initial =
+    scopedModels?.length && empty
       ? (scopedModels.find(({ model }) => model.provider === settingsManager.getDefaultProvider() && model.id === settingsManager.getDefaultModel()) ??
         scopedModels[0])
       : undefined;
+  modelWarning = undefined;
+  if (saved) {
+    const model = services.modelRuntime.getAvailableSnapshot().find((m) => m.provider === saved.provider && m.id === saved.modelId);
+    if (model) initial = { model, thinkingLevel: saved.thinkingLevel };
+    else modelWarning = `Saved model ` + saved.provider + "/" + saved.modelId + " is unavailable. Check the model before sending.";
+  }
   const created = await pi.createAgentSessionFromServices({
     services,
     sessionManager,
@@ -255,7 +268,7 @@ async function handle(command) {
     case "clear_queue":
       return s.clearQueue();
     case "get_state":
-      return { ...state(s), idle: s.isIdle === true && !s.isRetrying };
+      return { ...state(s), modelWarning, idle: s.isIdle === true && !s.isRetrying };
     case "get_commands":
       return { commands: commands(s) };
     case "get_session_stats":
@@ -332,10 +345,11 @@ async function receive(line) {
   const response = { type: "response", id: command.id, command: command.type };
   try {
     const data = await handle(command);
-    send({ ...response, success: true, data });
     if (["set_model", "cycle_model", "set_thinking_level", "cycle_thinking_level", "set_auto_compaction"].includes(command.type)) {
+      send({ type: "model_state", ...state(runtime.session) });
       mode.ui.requestRender();
     }
+    send({ ...response, success: true, data });
   } catch (error) {
     send({ ...response, success: false, error: error.message });
   }

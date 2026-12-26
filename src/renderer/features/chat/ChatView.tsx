@@ -1,10 +1,12 @@
+import { Timeline, useHistoryWindow } from "./Timeline";
+import { Timing, WorkingTime } from "./Timing";
 import { inheritGroup } from "../../stores/collaboration";
 import { openSide } from "../session/side";
 import { ChatImageScope } from "./ChatImage";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, Box, Monitor, RefreshCw, SquareTerminal } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Box, Monitor, RefreshCw, SquareTerminal } from "lucide-react";
 import type { AssistantMetric, ImageContent, PiMessage, SessionEntry, SessionSummary } from "@shared/types";
-import { activePath, buildIndex, buildRenderItems, imagesOf, lastAssistantText, latestLeafUnder, textOf, type RenderItem } from "@shared/chat-model";
+import { buildIndex, imagesOf, lastAssistantText, latestLeafUnder, textOf } from "@shared/chat-model";
 import { estimateTtft, ttftModel } from "@shared/metrics";
 import { BUILTIN_COMMANDS, matchingModels, parseBang, parseSlash, TERMINAL_ONLY_EXTENSION_COMMANDS } from "@shared/slash";
 import { confirmDialog } from "../../components/dialogs";
@@ -17,7 +19,18 @@ import { Logo, Spinner } from "../../components/primitives";
 import { newSession } from "../../App";
 import { BranchRecovery } from "../session/BranchRecovery";
 import { renameSession } from "../sidebar/Sidebar";
-import { AssistantMessage, BashItem, BranchSummaryItem, CompactionItem, CustomItem, Marker, StreamingMessage, ToolCard, UserMessage } from "./Messages";
+import {
+  OpenDetails,
+  AssistantMessage,
+  BashItem,
+  BranchSummaryItem,
+  CompactionItem,
+  CustomItem,
+  Marker,
+  StreamingMessage,
+  ToolCard,
+  UserMessage,
+} from "./Messages";
 import { Notices, QueueChips, StatusBar, Widgets } from "./Dock";
 import { Composer, setComposerDraft } from "./Composer";
 import { ChangelogModal, ForkModal, HotkeysModal, ModelModal, SessionInfoModal, TreeModal, type ChatModal } from "./ChatModals";
@@ -36,8 +49,6 @@ function ChatConversation({ session }: { session: SessionSummary }) {
   const [modal, setModal] = useState<ChatModal>(null);
   const [sending, setSending] = useState<{ text: string; images: ImageContent[]; since: number } | null>(null);
   const [commandsVersion, setCommandsVersion] = useState(0);
-  const scroller = useRef<HTMLDivElement>(null);
-  const [atBottom, setAtBottom] = useState(true);
   const stick = useRef(true);
 
   const busy = session.status === "running" || session.status === "waiting";
@@ -50,12 +61,15 @@ function ChatConversation({ session }: { session: SessionSummary }) {
   // Rebuilt only when the transcript or branch changes — not on every streamed token.
   const entries = chat?.entries;
   const leafId = chat?.live.leafId;
-  const { items, path } = useMemo(() => {
-    if (!entries) return { items: [] as RenderItem[], path: [] };
-    const index = buildIndex(entries);
-    const p = activePath(index, leafId, entries);
-    return { items: buildRenderItems(index, p), path: p };
-  }, [entries, leafId]);
+  const viewId = JSON.stringify([id, chat?.epoch, chat?.activeTranscript]);
+  const history = useHistoryWindow(viewId, entries, leafId);
+  const { items, path } = history;
+  const durations = useMemo(() => {
+    const values = new Map<string, number>();
+    for (const m of chat?.metrics ?? []) if (m.type === "tool" && m.toolCallId) values.set(m.toolCallId, m.durationMs);
+    return values;
+  }, [chat?.metrics]);
+  const timing = useMemo(() => ({ clock: chat?.live.clock, durations }), [chat?.live.clock, durations]);
 
   const metricsByTs = useMemo(() => {
     const m = new Map<number, AssistantMetric>();
@@ -126,31 +140,6 @@ function ChatConversation({ session }: { session: SessionSummary }) {
     sending &&
     ![...path.map((entry) => entry.message), ...(chat?.pending ?? [])].some((message) => message?.role === "user" && (message.timestamp ?? 0) >= sending.since);
 
-  // ---------------------------------------------------------------- scrolling
-  const onScroll = () => {
-    const el = scroller.current;
-    if (!el) return;
-    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-    stick.current = near;
-    setAtBottom(near);
-  };
-  useLayoutEffect(() => {
-    const el = scroller.current;
-    if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [items, pendingItems, chat?.stream, chat?.bash, chat?.pendingUi, showSending]);
-  useEffect(() => {
-    stick.current = true;
-    requestAnimationFrame(() => {
-      const el = scroller.current;
-      if (el) el.scrollTop = el.scrollHeight;
-    });
-  }, [id]);
-  const jumpToBottom = () => {
-    const el = scroller.current;
-    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-    stick.current = true;
-  };
-
   // ---------------------------------------------------------------- actions
   const branchTo = useCallback(
     async (entryId: string) => {
@@ -204,7 +193,7 @@ function ChatConversation({ session }: { session: SessionSummary }) {
   const runBash = useCallback(
     async (command: string, excludeFromContext: boolean) => {
       const requestId = `bash${++bashSeq}${Date.now()}`;
-      useChat.getState().addBash(id, { requestId, command, output: "", done: false, exitCode: null, excludeFromContext });
+      useChat.getState().addBash(id, { requestId, startedAt: Date.now(), command, output: "", done: false, exitCode: null, excludeFromContext });
       try {
         const r = await invoke("session:bash", { sessionId: id, command, excludeFromContext, requestId });
         useChat.getState().finishBash(id, requestId, r.exitCode, r.output);
@@ -394,34 +383,16 @@ function ChatConversation({ session }: { session: SessionSummary }) {
 
   return (
     <div className="chat">
-      <div className="chat-scroll-wrap">
-        <div className="chat-scroll" ref={scroller} onScroll={onScroll}>
-          <div className="chat-inner" style={{ fontSize: "var(--chat-font)" }}>
-            {empty && (
-              <div className="chat-empty">
-                <Logo size={56} />
-                <h2>What should pi work on?</h2>
-                <p className="muted">
-                  {session.runtime === "container" ? (
-                    <>
-                      <Box size={14} /> Runs in an isolated container. The agent works in <code>/workspace</code>; grant extra folders in the <b>Access</b> tab.
-                    </>
-                  ) : (
-                    <>
-                      <Monitor size={14} /> Host session — no isolation; pico permissions still apply to pi tools.
-                    </>
-                  )}
-                </p>
-                <div className="chat-suggest">
-                  {["Explain what's in the workspace", "Create a small Python CLI with tests", "/hotkeys"].map((s) => (
-                    <button key={s} className="btn sm" onClick={() => void onSubmit(s, [], "steer")} disabled={noRuntime}>
-                      {s}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-            {items.map((it) => (
+      <OpenDetails.Provider value={history.view.details}>
+        <Timing.Provider value={timing}>
+          <Timeline
+            key={viewId}
+            history={history}
+            metrics={metricsByTs}
+            breaks={chat.live.turnBreaks}
+            busy={busy || session.status === "paused" || !!chat.live.clock}
+            stick={stick}
+            render={(it) => (
               <ErrorBoundary key={it.key} label="message">
                 {(() => {
                   switch (it.kind) {
@@ -462,7 +433,7 @@ function ChatConversation({ session }: { session: SessionSummary }) {
                     case "custom":
                       return <CustomItem key={it.key} text={it.text} customType={it.customType} />;
                     case "compaction":
-                      return <CompactionItem key={it.key} summary={it.summary} tokensBefore={it.tokensBefore} />;
+                      return <CompactionItem key={it.key} entry={it.entry} summary={it.summary} tokensBefore={it.tokensBefore} />;
                     case "branchSummary":
                       return <BranchSummaryItem key={it.key} summary={it.summary} />;
                     case "marker":
@@ -472,7 +443,32 @@ function ChatConversation({ session }: { session: SessionSummary }) {
                   }
                 })()}
               </ErrorBoundary>
-            ))}
+            )}
+          >
+            {empty && (
+              <div className="chat-empty">
+                <Logo size={56} />
+                <h2>What should pi work on?</h2>
+                <p className="muted">
+                  {session.runtime === "container" ? (
+                    <>
+                      <Box size={14} /> Runs in an isolated container. The agent works in <code>/workspace</code>; grant extra folders in the <b>Access</b> tab.
+                    </>
+                  ) : (
+                    <>
+                      <Monitor size={14} /> Host session — no isolation; pico permissions still apply to pi tools.
+                    </>
+                  )}
+                </p>
+                <div className="chat-suggest">
+                  {["Explain what's in the workspace", "Create a small Python CLI with tests", "/hotkeys"].map((s) => (
+                    <button key={s} className="btn sm" onClick={() => void onSubmit(s, [], "steer")} disabled={noRuntime}>
+                      {s}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             {pendingItems.map((p, i) =>
               p.kind === "user" ? (
                 <UserMessage key={`p${i}`} text={textOf(p.message.content)} images={imagesOf(p.message.content)} busy pending />
@@ -499,6 +495,7 @@ function ChatConversation({ session }: { session: SessionSummary }) {
                     name={b.excludeFromContext ? "!!" : "!"}
                     args={{ command: b.command }}
                     running={!b.done}
+                    startedAt={b.startedAt}
                     partial={b.output}
                     result={b.done ? { role: "toolResult", content: b.output, isError: true } : undefined}
                   />
@@ -517,16 +514,12 @@ function ChatConversation({ session }: { session: SessionSummary }) {
                 </div>
               </div>
             )}
-          </div>
-        </div>
-        {!atBottom && (
-          <button className="jump-bottom" onClick={jumpToBottom} aria-label="Jump to latest">
-            <ArrowDown size={16} />
-          </button>
-        )}
-      </div>
+          </Timeline>
+        </Timing.Provider>
+      </OpenDetails.Provider>
       <div className="dock">
         <div className="dock-inner">
+          {chat.live.clock && <WorkingTime clock={chat.live.clock} stream={chat.stream} />}
           <div className="dock-stack">
             {chat.live.terminalDialog && (
               <div className="banner">

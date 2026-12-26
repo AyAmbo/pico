@@ -79,7 +79,9 @@ export interface StreamState {
   content: StreamBlock[];
   startedAt: number;
   firstTokenAt: number | null;
-  runningTools: { id: string; name: string; args: unknown; partial?: string; startedAt?: number; updatedAt?: number }[];
+  thinkingAt?: number;
+  lastActivity?: number;
+  runningTools: { activeStart?: number; id: string; name: string; args: unknown; partial?: string; startedAt?: number; updatedAt?: number }[];
 }
 
 export type StreamBlock =
@@ -96,6 +98,7 @@ export type SessionEventPayload =
   | { kind: "metric"; record: MetricRecord }
   | { kind: "metricsReset" }
   | { kind: "transcripts"; transcripts: string[]; active: string | null }
+  | { kind: "sideProgress"; progress: import("./collaboration").SideProgress }
   | { kind: "sideOpen"; text: string }
   | { kind: "editorText"; text: string };
 

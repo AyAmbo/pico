@@ -30,6 +30,7 @@ export interface AppSettings {
   allowHostSessions: boolean;
   /** Desktop notification when a background session finishes or needs input */
   notifyOnFinish: boolean;
+  chatDisplay: import("./turns").ChatDisplay;
   keepAwake: "ac" | "always" | "off";
   networkBackend: NetworkBackend;
   /** Optional absolute path of a pi CLI to use instead of the managed runtime */
@@ -229,6 +230,8 @@ export interface SessionMeta {
   parentId?: string;
   /** Transcript file name (inside the session's pi/ dir) that is active */
   activeTranscript?: string;
+  /** Pi does not flush a fresh session until the first message. */
+  initialSelection?: { provider: string; modelId: string; thinkingLevel?: string };
   /** Set when the session finished while not being viewed */
   unread: boolean;
   policyOverride: PolicyOverride;
@@ -386,6 +389,8 @@ export interface TreeNavigation {
 }
 
 export interface LiveState {
+  clock?: import("./turns").TurnClock;
+  turnBreaks?: import("./turns").TurnBreaks;
   terminalDialog?: boolean;
   model?: PiModel;
   thinkingLevel?: string;
@@ -491,6 +496,7 @@ export interface AssistantMetric {
 }
 
 export interface ToolMetric {
+  toolCallId?: string;
   type: "tool";
   toolName: string;
   durationMs: number;

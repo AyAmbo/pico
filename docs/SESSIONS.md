@@ -29,28 +29,60 @@ operating-system terminal, such as a separate full-screen editor, can behave dif
 | Extension dialogs, notifications, status, widgets | Native cards, toasts, status bar and widget strips |
 | `/mcp`, `/llama`, `/share`, `/bug`, `/trust`, `/scoped-models`, custom TUI components | Built-in terminal commands open Terminal. Custom extension screens offer **Show terminal**. |
 
+## Reading long conversations
+
+**Standard** shows the current turn as it happens. Finished work folds into a line between your prompt and the answer. Click it to see intermediate messages and tool calls. Click a tool to inspect its output. Errors and branch choices stay visible.
+
+Use the menu at the top right of Chat for **Compact** (also fold earlier steps during a run) or **Detailed** (show each step). The display preference applies across sessions. Changing the view leaves the transcript and model context intact.
+
+Chat initially shows up to 24 recent prompts since the latest compaction. Select **Load earlier messages** at the top for another page. The prompt counter opens a searchable list across the active branch. The marks on the right preview prompts on hover and jump on click. Long histories show a sample of marks. Use the list for any prompt. Chat keeps your place, draft and expanded turns when you visit Terminal.
+
+**Working** counts active time. Thinking, tools and compaction have their own timers. Pauses and input waits are shown separately. After 15 seconds of quiet, the timer shows how long ago activity was observed.
+
 ## Images and history
 
 - Click an image in a message or tool result to enlarge it. Use the wheel or zoom controls to scale it, and drag to inspect another area.
+- If a preview is missing or cannot be decoded, click **Retry preview**. A damaged or unsupported file may need to be opened or converted separately.
 - Chat uploads are saved at their original resolution. Pi gets a file path alongside the inline attachment, so tools can inspect or crop the original.
 - **Delete from here** on a prompt or answer removes that message and its descendants in the current session, including tool calls and results. Independent branches, workspace files, original uploads and previously recorded usage are kept.
 - Export JSONL for the original transcript or HTML for reading. Exports replace the destination only after a complete copy. Forking and trimming require a valid transcript up to 512 MiB. A fork copies workspace files and attachments, so allow space for both.
 
 ## Models and metrics
 
+- Model and thinking choices are saved in the session before the first prompt. If the selected model becomes unavailable, check the warning and choose another model.
 - Use `/model provider/model-id` to choose a specific provider. If several models match, pico opens the picker. Confirm the provider before sending.
 - The context meter follows completed messages and tool results during a run. Edits to `models.json` prompt active sessions to restart pi so the new model limits take effect.
 - **Metrics → Models** compares answers, speed, token use, cache hits, cost and estimated time to first token (TTFT). Narrow panels group the same measurements below each model. Network and queue delays affect read speed estimates.
 
 ## Side chat
 
-Open **Side chat** next to the Chat and Terminal switch. **Live details** shows the current tool, recent output, elapsed time, retries and approvals. A running container can also report CPU, memory, traffic and processes. Set an alert for new output or completion. Select **Diagnostics only** to keep this view free of model requests.
+Open **Side chat** beside the Chat and Terminal switch. Choose a mode next to the panel title.
 
-In Chat, type `/side Is the job still running?` or `/btw` to open a side conversation. In Terminal, the same commands prepare an editable question. You can also start from a running tool or select part of an answer and use **Ask in side chat**. Escape closes the panel. The square inside the side composer cancels only the side request.
+| Mode | What you can do |
+| --- | --- |
+| **Diagnostics** | Check elapsed time, last output, approvals, retries and container activity locally. No model request is made. |
+| **Ask** (default) | Ask about the conversation and read permitted project files. For example, “Which module parses the CSV header?” |
+| **Work** | Give the side agent a separate task. It can edit permitted files and run commands in the shared session container. |
 
-A side question sends recent visible messages, activity and limited tool output to the chosen provider. The model can ask for more parent history and diagnostics. It has no shell, file tools or control over the main agent. A local server that processes one request at a time may queue the side question. Choose a lightweight model on a second endpoint to avoid that wait. Set the default in **Permissions → Pico → Side chat**.
+**Live activity** shows the main task in any mode. Expand it to see process and resource information or to request an alert for new output or completion.
 
-Each answer has its own token and cost display. Use **Add to main draft** to review text before sending it. **Side chat history** in the session menu reopens previous conversations. **Promote side chat** creates a new container session with the selected conversation and an empty workspace.
+In Chat, type `/side Where are the import tests?` or `/btw`. In Terminal, the same commands prepare an editable question. You can also select text in an answer and use **Ask in side chat**. Escape closes the panel. The square in the side composer cancels only the side request. Switching to another session cancels an outstanding request. Completed changes remain.
+
+### Project access and Work
+
+Ask and Work follow the session’s tool and path permissions. **Read** opens text files. Enable **ls**, **find** and **grep** under **Permissions** for directory listings, filename lookup and text search. When those tools are off, include the file path in your question. A newly granted folder must be mounted before a container session can use it.
+
+In Work, expand **Shared workspace · Confirm changes**. By default, pico asks before each edit, write or command. Review the proposed operation and choose **Allow once** or **Deny**. **Use session rules** skips the extra confirmations. Existing Ask and Deny rules still apply. Commands run in the current container with its existing network rules. Host sessions support file tools only.
+
+Choose **Use a private project copy** before sending a Work request to avoid modifying the main workspace. That side conversation keeps its own files across restarts. The copy contains the workspace only, up to 30,000 entries or 1 GiB. It skips linked folders, symbolic links, `.git`, `node_modules`, `.venv`, `__pycache__` and `.cache`. Shell commands are unavailable in this mode. **Promote side chat** creates a container session with the selected conversation and a copy of those files. Shared chats promote with an empty workspace. Deleting a side chat deletes its private copy.
+
+### Models and history
+
+Set the default in **Permissions → Pico → Side chat**. You can select a separate model and thinking level in the panel. A single-request local server may queue the side question until the main agent finishes. A second endpoint can help.
+
+The model receives recent visible messages, activity, side history and results of its permitted lookups. Answers stream into the panel with a tool log, token count and cost. An empty answer gets one automatic retry with tools disabled. If it still fails, the question stays in the composer. For Work, check any changes before manually retrying.
+
+Use **Add to main draft** to review text before sending it. **Side chat history** in the session menu reopens previous conversations.
 
 See [side chat in the gallery](GALLERY.md#sessions) or [review what goes to the provider](../SECURITY.md#agent-communication-and-side-chats).
 
@@ -60,6 +92,8 @@ See [side chat in the gallery](GALLERY.md#sessions) or [review what goes to the 
 |---|---|
 | <kbd>Ctrl+N</kbd> | New session |
 | <kbd>Ctrl+K</kbd> | Search sessions |
+| <kbd>Ctrl+Shift+F</kbd> | Search prompts on the active branch |
+| <kbd>Alt+↑</kbd> / <kbd>Alt+↓</kbd> | Previous or next prompt |
 | <kbd>Ctrl+B</kbd> | Toggle the sidebar |
 | <kbd>Ctrl+J</kbd> | Toggle chat / terminal |
 | <kbd>Ctrl+,</kbd> | Settings |

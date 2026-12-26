@@ -2,7 +2,7 @@
 
 **A portable Linux desktop app for the [pi coding agent](https://pi.dev).**
 
-Start a task in Markdown chat, press **Ctrl+J** to switch to pi’s terminal mid-run, or open a side chat to check progress without interrupting the agent.
+Start a task in Markdown chat, press **Ctrl+J** to switch to pi’s terminal mid-run, or open a [side chat](docs/SESSIONS.md#side-chat) to ask about the project or run a separate task.
 
 Each session gets its own Podman container and workspace by default. You choose which project folders, tools and networks the agent can use.
 

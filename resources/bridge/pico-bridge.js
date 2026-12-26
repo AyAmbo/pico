@@ -394,6 +394,7 @@ function picoBridge(pi) {
 	pi.on("tool_execution_end", (event) => {
 		appendJsonl("metrics.jsonl", {
 			type: "tool",
+			toolCallId: event.toolCallId,
 			toolName: event.toolName,
 			durationMs: event.durationMs ?? 0,
 			isError: !!event.isError,

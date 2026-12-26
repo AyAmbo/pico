@@ -47,6 +47,10 @@ function sanitize(raw: unknown, id: string): SessionMeta | null {
   } catch {
     rememberedApt = undefined;
   }
+  const selection = obj<NonNullable<SessionMeta["initialSelection"]>>(m.initialSelection);
+  const provider = str(selection.provider, 200);
+  const modelId = str(selection.modelId, 300);
+  const thinkingLevel = str(selection.thinkingLevel, 24);
   const legacy = m.legacyModels as SessionMeta["legacyModels"];
   const created = date(m.createdAt) ?? new Date(0).toISOString();
   return {
@@ -60,6 +64,8 @@ function sanitize(raw: unknown, id: string): SessionMeta | null {
     unread: m.unread === true,
     parentId: str(m.parentId, 200),
     activeTranscript: str(m.activeTranscript, 300),
+    initialSelection:
+      provider && modelId ? { provider, modelId, thinkingLevel: thinkingLevel && /^[a-z0-9_-]+$/i.test(thinkingLevel) ? thinkingLevel : undefined } : undefined,
     policyOverride: sanitizeOverride(m.policyOverride),
     template,
     templateInvalid,

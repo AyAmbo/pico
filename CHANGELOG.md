@@ -2,12 +2,14 @@
 
 [pico home](README.md) · [Guides](docs/README.md) · [Screenshots](docs/GALLERY.md)
 
-## 0.1.17 · 26 December 2026
+## 0.1.18 · 26 December 2026
 
-**[Keep working with the screen off](docs/FAQ.md#laptop-sleep)**. By default, pico asks the desktop to delay automatic sleep during active turns when plugged in. The screen can still lock and turn off.
+**[Navigate long conversations](docs/SESSIONS.md#reading-long-conversations)**. Chat opens on recent work. Expand a finished turn to inspect its tools, search your prompts or switch to Detailed for the full sequence.
 
-- Choose whether to include battery power or disable the request in **Settings → Sessions**.
-- After wake, pico refreshes Chat and Terminal and checks quiet turns. Keep waiting or stop a stalled turn without replaying the prompt.
+- Track working time, thinking, individual tool calls, compaction, pauses and approvals.
+- Keep a new session’s model and thinking level through setup and restarts, even before sending a message.
+- Choose **Diagnostics**, **Ask** or **Work** in [Side chat](docs/SESSIONS.md#side-chat). Inspect project files, run an independent task or edit a private copy. Empty replies get a single retry with tools disabled.
+- Retry failed image previews. Running tool cards no longer carry a side-chat shortcut.
 
 ## Earlier versions
 
@@ -15,6 +17,7 @@ Dates refer to the original builds. Several versions shipped on the same day.
 
 | Version | Date | What changed |
 | --- | --- | --- |
+| **0.1.17** | 26 Dec 2026 | [Keep active turns awake](docs/FAQ.md#laptop-sleep) on external power or battery and check stalled sessions after sleep. |
 | **0.1.16** | 25 Dec 2026 | [Provider and model editor](docs/PROVIDERS.md) with model import, bulk edits, backups and restart controls. Fixed branch controls after editing a prompt. |
 | **0.1.15** | 25 Dec 2026 | Added [side chats](docs/SESSIONS.md#side-chat), diagnostics, [session groups and Pico permissions](docs/COLLABORATION.md), optional messaging limits and temporary container keep-awake controls. |
 | **0.1.14** | 25 Dec 2026 | [Container templates](docs/CONTAINERS.md) added Python, image tools and custom package lists. Template sessions keep user tools and can restore selected APT packages. Model metrics adapt to narrow windows. |

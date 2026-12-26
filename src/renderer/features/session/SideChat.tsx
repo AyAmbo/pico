@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Activity as Pulse, ArrowUp, Bell, CornerDownLeft, Eye, GitFork, MessagesSquare, Plus, Square, Trash2, X } from "lucide-react";
-import { effectivePico, type Activity, type SideChat as Thread, type SideAction, type Watch } from "@shared/collaboration";
+import { Activity as Pulse, ArrowUp, Bell, CornerDownLeft, GitFork, MessagesSquare, Plus, Square, Trash2, X } from "lucide-react";
+import { effectivePico, type Activity, type SideChat as Thread, type SideAction, type SideProgress, type Watch } from "@shared/collaboration";
 import { formatBytes, formatCost, formatTokens } from "@shared/format";
 import type { PiModel, SessionSummary } from "@shared/types";
 import { call, invoke } from "../../lib/api";
@@ -18,7 +18,7 @@ function duration(at?: number) {
   const s = Math.max(0, Math.floor((Date.now() - at) / 1000));
   return s >= 60 ? Math.floor(s / 60) + "m " + (s % 60) + "s" : s + "s";
 }
-function Diagnostics({ info, watch }: { info?: Activity; watch: (v?: Watch) => void }) {
+function Diagnostics({ info, watch, open }: { open: boolean; info?: Activity; watch: (v?: Watch) => void }) {
   if (!info) return <Spinner />;
   const t = info.tools[0],
     traffic = info.traffic;
@@ -33,11 +33,10 @@ function Diagnostics({ info, watch }: { info?: Activity; watch: (v?: Watch) => v
           ? "Model request in progress"
           : info.status);
   return (
-    <div className="side-stats">
-      <div className="row">
-        <Pulse size={15} className="side-accent" />
-        <strong>{title}</strong>
-      </div>
+    <details className="side-stats" open={open}>
+      <summary>
+        <Pulse size={14} className="side-accent" /> Live activity · <b>{title}</b>
+      </summary>
       {t && (
         <p>
           {t.updatedAt ? "Output " + duration(t.updatedAt) + " ago" : "No partial output yet"}
@@ -52,54 +51,52 @@ function Diagnostics({ info, watch }: { info?: Activity; watch: (v?: Watch) => v
         </p>
       )}
       {info.lastError && <p>{info.lastError}</p>}
-      <details>
-        <summary>Live details</summary>
-        {info.streamingText && <pre>{info.streamingText}</pre>}
-        {info.tools.map((t) => (
-          <div key={t.id}>
-            <b>{t.name}</b> · {duration(t.startedAt)}
-            <pre>{t.args}</pre>
-            {t.partial && <pre>{t.partial}</pre>}
-          </div>
-        ))}
-        <div>
-          Last token · {duration(info.lastToken)}
-          {info.lastToken && " ago"}
+
+      {info.streamingText && <pre>{info.streamingText}</pre>}
+      {info.tools.map((t) => (
+        <div key={t.id}>
+          <b>{t.name}</b> · {duration(t.startedAt)}
+          <pre>{t.args}</pre>
+          {t.partial && <pre>{t.partial}</pre>}
         </div>
+      ))}
+      <div>
+        Last token · {duration(info.lastToken)}
+        {info.lastToken && " ago"}
+      </div>
+      <div>
+        Last output · {duration(info.lastOutput)}
+        {info.lastOutput && " ago"}
+      </div>
+      {info.usage && (
         <div>
-          Last output · {duration(info.lastOutput)}
-          {info.lastOutput && " ago"}
+          CPU {info.usage.cpuPercent?.toFixed(1) ?? "—"}% · RAM {info.usage.memUsage}
         </div>
-        {info.usage && (
-          <div>
-            CPU {info.usage.cpuPercent?.toFixed(1) ?? "—"}% · RAM {info.usage.memUsage}
-          </div>
-        )}
-        {traffic && (
-          <div>
-            Received {formatBytes(traffic.received)} · Sent {formatBytes(traffic.sent)}
-          </div>
-        )}
-        {info.processes && <pre>{info.processes}</pre>}
-        <div className="row wrap side-watch">
-          <Bell size={13} />
-          {info.watch ? (
-            <button className="btn xs" onClick={() => watch()}>
-              Cancel {info.watch} alert
+      )}
+      {traffic && (
+        <div>
+          Received {formatBytes(traffic.received)} · Sent {formatBytes(traffic.sent)}
+        </div>
+      )}
+      {info.processes && <pre>{info.processes}</pre>}
+      <div className="row wrap side-watch">
+        <Bell size={13} />
+        {info.watch ? (
+          <button className="btn xs" onClick={() => watch()}>
+            Cancel {info.watch} alert
+          </button>
+        ) : (
+          <>
+            <button className="btn xs" onClick={() => watch("output")}>
+              Notify on output
             </button>
-          ) : (
-            <>
-              <button className="btn xs" onClick={() => watch("output")}>
-                Notify on output
-              </button>
-              <button className="btn xs" onClick={() => watch("finish")}>
-                On finish
-              </button>
-            </>
-          )}
-        </div>
-      </details>
-    </div>
+            <button className="btn xs" onClick={() => watch("finish")}>
+              On finish
+            </button>
+          </>
+        )}
+      </div>
+    </details>
   );
 }
 
@@ -111,6 +108,13 @@ export function SideChat({ session, opening, close }: { session: SessionSummary;
   const [chats, setChats] = useState<Thread[]>([]);
   const [active, setActive] = useState<string>();
   const [model, choose] = useState<string>();
+  const [mode, setMode] = useState<"ask" | "work" | "diagnostics">();
+  const [copy, setCopy] = useState(false);
+  const [trustSession, setTrust] = useState(false);
+  const [thinking, setThinking] = useState("");
+  const [activity, setActivity] = useState("");
+  const [partial, setPartial] = useState("");
+  const [approval, setApproval] = useState<SideProgress["approval"]>();
   const [models, setModels] = useState<PiModel[]>([]);
   const [text, setText] = useState("");
   const [pending, setPending] = useState("");
@@ -121,7 +125,11 @@ export function SideChat({ session, opening, close }: { session: SessionSummary;
   const scroll = useRef<HTMLDivElement>(null);
   const opened = useRef<SideOpen | null>(null);
   const current = chats.find((t) => t.id === active);
-  const selected = model ?? (prefs ? effectivePico(prefs, sessionId).sideModel : "");
+  const pref = prefs ? effectivePico(prefs, sessionId).sideModel : "";
+  const selected = model ?? (pref === "diagnostics" ? "" : pref);
+  const intent = mode ?? (pref === "diagnostics" ? "diagnostics" : "ask");
+  const privateCopy = current?.copy === true || (intent === "work" && copy);
+  const reasoning = models.find((m) => m.provider + "/" + m.id === (selected || info?.model))?.reasoning;
   const act = (action: SideAction) => invoke("side:chat", { sessionId, profileId: profileId!, action });
   const ready = !session.archived && session.driver === "shared" && session.status !== "paused" && session.status !== "starting";
   const visible = !!opening;
@@ -135,22 +143,51 @@ export function SideChat({ session, opening, close }: { session: SessionSummary;
     },
     [sessionId, profileId],
   );
-  const ask = async (question: string, id = active) => {
-    if (!question.trim() || request.current || !ready || selected === "diagnostics") return;
+  useEffect(() => {
+    const onProgress = (e: Event) => {
+      const p = (e as CustomEvent<SideProgress>).detail;
+      if (p.requestId !== request.current) return;
+      if (p.activity) setActivity(p.activity);
+      if (p.delta) setPartial((text) => (text + p.delta).slice(-64000));
+      if (p.approval) setApproval(p.approval);
+      else if (p.activity) setApproval(undefined);
+    };
+    window.addEventListener("pico-side-progress", onProgress);
+    return () => window.removeEventListener("pico-side-progress", onProgress);
+  }, []);
+  const respond = async (allow: boolean) => {
+    if (!approval || !request.current) return;
+    const id = approval.id;
+    setApproval(undefined);
+    try {
+      await act({ kind: "approve", requestId: request.current, id, allow });
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  const ask = async (question: string, id = active, purpose = intent) => {
+    if (!question.trim() || request.current || !ready || purpose === "diagnostics") return;
     const requestId = crypto.randomUUID();
     request.current = requestId;
+    setActivity("Preparing side chat…");
+    setPartial("");
+    setApproval(undefined);
     setPending(question);
     setError("");
     setText("");
     try {
-      const result = await act({ kind: "ask", id, requestId, text: question, model: selected });
+      const result = await act({ kind: "ask", id, requestId, text: question, model: selected, mode: purpose, thinking, copy: privateCopy, trustSession });
       if (request.current !== requestId) return;
       setChats(result.chats);
       setActive(result.id);
     } catch (e) {
       if (request.current === requestId) {
-        setError((e as Error).message);
+        setError((e as Error).message + (purpose === "work" ? " Check the files before retrying. Completed actions are kept." : ""));
         setText(question);
+        if (privateCopy)
+          void act({ kind: "list" })
+            .then((r) => setChats(r.chats))
+            .catch(() => undefined);
       }
     } finally {
       if (request.current === requestId) {
@@ -197,12 +234,18 @@ export function SideChat({ session, opening, close }: { session: SessionSummary;
     if (!opening || opened.current === opening || !profileId) return;
     opened.current = opening;
     if (opening.text && !request.current) {
+      setMode(intent === "diagnostics" ? intent : "ask");
+      setCopy(false);
+      setTrust(false);
       setActive(undefined);
       setText(opening.text);
       setError("");
-      if (opening.submit) void ask(opening.text, "");
+      if (opening.submit && intent !== "diagnostics") void ask(opening.text, "", "ask");
     }
     if (opening.history && !request.current) {
+      setCopy(false);
+      setTrust(false);
+      if (intent === "work") setMode("ask");
       void act({ kind: "list" })
         .then((r) => {
           if (opened.current !== opening || request.current) return;
@@ -216,7 +259,7 @@ export function SideChat({ session, opening, close }: { session: SessionSummary;
   useEffect(() => {
     const el = scroll.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [current, pending, visible]);
+  }, [current, pending, visible, partial, approval]);
   if (!visible) return null;
   const navigate = useUi.getState();
   const add = (answer: string) => {
@@ -227,6 +270,9 @@ export function SideChat({ session, opening, close }: { session: SessionSummary;
   };
   const change = (id?: string) => {
     setActive(id || undefined);
+    setCopy(false);
+    setTrust(false);
+    if (intent === "work") setMode("ask");
     setError("");
     setText("");
     input.current?.focus();
@@ -240,7 +286,16 @@ export function SideChat({ session, opening, close }: { session: SessionSummary;
     await act({ kind: "cancel", requestId: id }).catch(() => undefined);
   };
   const remove = async () => {
-    if (!active || !(await confirmDialog({ title: "Delete side chat?", message: current?.title, danger: true, confirmLabel: "Delete" }))) return;
+    if (
+      !active ||
+      !(await confirmDialog({
+        title: "Delete side chat?",
+        message: current?.copy ? "Also delete the private workspace and its files." : current?.title,
+        danger: true,
+        confirmLabel: "Delete",
+      }))
+    )
+      return;
     const r = await call("side:chat", { sessionId, profileId: profileId!, action: { kind: "delete", id: active } });
     if (r) {
       setChats(r.chats);
@@ -267,9 +322,21 @@ export function SideChat({ session, opening, close }: { session: SessionSummary;
       <div className="side-title row wrap">
         <MessagesSquare size={17} className="side-accent" />
         <strong>Side chat</strong>
-        <span className="pill">
-          <Eye size={12} /> Read only
-        </span>
+        <select
+          className="select side-mode"
+          aria-label="Side chat mode"
+          disabled={!!pending}
+          value={intent}
+          onChange={(e) => {
+            setMode(e.target.value as typeof intent);
+            setTrust(false);
+            setCopy(false);
+          }}
+        >
+          <option value="diagnostics">Diagnostics</option>
+          <option value="ask">Ask</option>
+          <option value="work">Work</option>
+        </select>
         <span className="grow" />
         <button className="icon-btn sm" aria-label="New side chat" disabled={!!pending} title="New side chat" onClick={() => change()}>
           <Plus size={16} />
@@ -315,6 +382,7 @@ export function SideChat({ session, opening, close }: { session: SessionSummary;
       )}
       <div className="side-scroll" ref={scroll}>
         <Diagnostics
+          open={intent === "diagnostics"}
           info={info}
           watch={(watch) => {
             void act({ kind: "watch", watch })
@@ -322,14 +390,13 @@ export function SideChat({ session, opening, close }: { session: SessionSummary;
               .catch((e) => setError(e.message));
           }}
         />
-        {!pending && !current && !error && (
+        {(!current || intent === "diagnostics") && !pending && !error && (
           <div className="side-start">
-            <p>Ask about recent messages and live activity. Your question stays out of the main conversation.</p>
-            {ready && selected !== "diagnostics" && (
-              <button className="btn sm" onClick={() => void ask("Is the agent stuck or still making progress?")}>
-                Is the agent stuck?
-              </button>
-            )}
+            {intent === "diagnostics"
+              ? "Live information only. No model requests."
+              : intent === "work"
+                ? "Run a separate task alongside pi. Work can edit files and run permitted container commands."
+                : "Ask about the project or the main conversation. Ask reads permitted files. To search, enable ls, find or grep in Permissions."}
           </div>
         )}
         {current?.messages.map((m, i) =>
@@ -339,8 +406,19 @@ export function SideChat({ session, opening, close }: { session: SessionSummary;
             </div>
           ) : (
             <div key={i} className="side-answer">
+              {!!m.tools?.length && (
+                <details className="side-log">
+                  <summary>
+                    {m.tools.length} tool call{m.tools.length === 1 ? "" : "s"}
+                  </summary>
+                  {m.tools.map((tool, j) => (
+                    <div key={j}>{tool}</div>
+                  ))}
+                </details>
+              )}
               <Markdown text={m.text} />
               <div className="side-cost">
+                {m.mode === "work" ? "Work · " : ""}
                 {m.model} · {formatTokens(m.tokens)} tokens · {formatCost(m.cost)}
               </div>
               <div className="row">
@@ -355,40 +433,102 @@ export function SideChat({ session, opening, close }: { session: SessionSummary;
         {pending && (
           <>
             <div className="side-user bubble">{pending}</div>
-            <div className="row muted">
-              <Spinner /> Waiting for side model…
-            </div>
+            {partial && <div className="side-partial">{partial}</div>}
+            {approval ? (
+              <div className="side-approve">
+                <strong>Allow this side action?</strong>
+                <pre>{approval.description}</pre>
+                <div className="row">
+                  <button className="btn sm" onClick={() => void respond(false)}>
+                    Deny
+                  </button>
+                  <button className="btn sm primary" onClick={() => void respond(true)}>
+                    Allow once
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="row muted side-progress">
+                <Spinner />
+                {activity}
+              </div>
+            )}
           </>
         )}
         {error && (
           <div role="alert" className="banner warn">
             {error}
+            {text && !pending && intent !== "diagnostics" && (
+              <button className="btn xs" onClick={() => void ask(text)}>
+                Retry
+              </button>
+            )}
           </div>
         )}
       </div>
-      <div className="side-footer">
-        <select className="select" aria-label="Side chat model" disabled={!!pending} value={selected} onChange={(e) => choose(e.target.value)}>
-          <option value="">Same as parent</option>
-          <option value="diagnostics">Diagnostics only</option>
-          {selected && selected !== "diagnostics" && !models.some((m) => m.provider + "/" + m.id === selected) && <option value={selected}>{selected}</option>}
-          {models.map((m) => (
-            <option key={m.provider + "/" + m.id} value={m.provider + "/" + m.id}>
-              {m.provider}/{m.id}
-            </option>
-          ))}
-        </select>
-        {!ready ? (
-          <p>Start or resume pi to ask a question.</p>
-        ) : (
-          selected !== "diagnostics" && (
+      {intent !== "diagnostics" && (
+        <div className="side-footer">
+          <div className="side-models">
+            <select className="select" aria-label="Side chat model" disabled={!!pending} value={selected} onChange={(e) => choose(e.target.value)}>
+              <option value="">Same as parent</option>
+              {selected && !models.some((m) => m.provider + "/" + m.id === selected) && <option value={selected}>{selected}</option>}
+              {models.map((m) => (
+                <option key={m.provider + "/" + m.id} value={m.provider + "/" + m.id}>
+                  {m.provider}/{m.id}
+                </option>
+              ))}
+            </select>
+            <select
+              disabled={!!pending || reasoning === false}
+              className="select"
+              aria-label="Side thinking level"
+              title="Side thinking level"
+              value={reasoning === false ? "" : thinking}
+              onChange={(e) => setThinking(e.target.value)}
+            >
+              <option value="">Thinking off</option>
+              {["minimal", "low", "medium", "high", "xhigh"].map((level) => (
+                <option key={level} value={level}>
+                  {level}
+                </option>
+              ))}
+            </select>
+          </div>
+          {intent === "work" && (
+            <details className="side-options">
+              <summary>
+                {privateCopy ? "Private copy" : "Shared workspace"} · {trustSession ? "Session rules" : "Confirm changes"}
+              </summary>
+              {!current?.copy && (
+                <label>
+                  <input type="checkbox" checked={copy} disabled={!!pending} onChange={(e) => setCopy(e.target.checked)} /> Use a private project copy
+                </label>
+              )}
+              <label>
+                <input type="checkbox" disabled={!!pending} checked={trustSession} onChange={(e) => setTrust(e.target.checked)} /> Use session rules without
+                extra confirmations
+              </label>
+              <p>
+                {privateCopy
+                  ? "Files only. Promote this chat to keep working on its copy."
+                  : session.runtime === "container"
+                    ? "Edits and commands affect the main container."
+                    : "Host sessions support file changes only."}
+              </p>
+            </details>
+          )}
+          {privateCopy && intent === "ask" && <p>Reading this chat’s private copy.</p>}
+          {!ready ? (
+            <p>Start or resume pi to ask a question.</p>
+          ) : (
             <>
-              {selected && selected !== info?.model && <p>This model receives recent messages and activity.</p>}
+              {selected && selected !== info?.model && <p>Shares chat activity and project results.</p>}
               <div className="side-input">
                 <textarea
                   maxLength={12000}
                   ref={input}
                   rows={2}
-                  placeholder="Ask a side question…"
+                  placeholder={intent === "work" ? "Give the side agent a task…" : "Ask a side question…"}
                   aria-label="Side question"
                   value={text}
                   disabled={!!pending}
@@ -411,9 +551,9 @@ export function SideChat({ session, opening, close }: { session: SessionSummary;
                 )}
               </div>
             </>
-          )
-        )}
-      </div>
+          )}
+        </div>
+      )}
     </aside>
   );
 }

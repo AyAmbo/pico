@@ -118,6 +118,7 @@ async function testRecovery(page) {
 
 async function testScreenshots(page) {
   const call = (c, p) => page.evaluate(([k, v]) => window.pico.invoke(k, v), [c, p]);
+  await call("app:setSettings", { chatDisplay: "detailed" });
   const { id: sessionId } = await call("sessions:create", { title: "Screenshot history" });
   const dir = join(data, "profiles/personal/sessions", sessionId);
 
@@ -165,7 +166,8 @@ async function testScreenshots(page) {
         timestamp: i * 1000 + 100,
         content: [
           { type: "text", text: "Image" },
-          { type: "image", mimeType: "image/png", data: png },
+          { type: "image", mimeType: "image/png", data: i === 119 ? "data:image/png;base64," + png : png },
+          ...(i === 119 ? [{ type: "image", mimeType: "image/png", data: "YmFk" }] : []),
         ],
       },
     });
@@ -178,6 +180,9 @@ async function testScreenshots(page) {
   console.log("120 screenshots", statSync(file).size, "bytes on disk,", bytes, "bytes in the initial snapshot");
   await page.locator(".s-item").filter({ hasText: "Screenshot history" }).first().click();
   await page.locator(".tool-head").last().click();
+  await page.getByText("Invalid or unsupported image").waitFor({ timeout: 5000 });
+  await page.getByRole("button", { name: "Retry preview" }).click();
+  await page.getByText("Invalid or unsupported image").waitFor({ timeout: 5000 });
   const thumb = page.getByRole("button", { name: "Enlarge tool output" });
   await thumb.waitFor({ timeout: 6000 });
   assert.equal((await thumb.locator("img").getAttribute("src")) === "data:image/png;base64," + png, true);
@@ -189,6 +194,7 @@ async function testScreenshots(page) {
   await stage.evaluate((el) => el.decode());
   assert.ok(await stage.evaluate((el) => el.naturalWidth > 0));
   await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
+  await page.locator(".chat-scroll").evaluate((el) => (el.scrollTop = 0));
   await page.locator(".user-text").first().scrollIntoViewIfNeeded();
   await page.getByRole("button", { name: "Enlarge attachment" }).waitFor({ timeout: 5000 });
   await thumb.waitFor({ state: "detached", timeout: 5000 });

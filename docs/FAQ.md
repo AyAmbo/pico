@@ -26,7 +26,7 @@ When saving [provider settings](PROVIDERS.md#save-and-recover), select **Restart
 
 ### Is my agent stuck?
 
-Open **Side chat → Live details**. Check the last output, elapsed time, retries and pending approvals. Choose **Diagnostics only** to avoid another model request. A [side question](SESSIONS.md#side-chat) can queue behind a busy local model.
+Open **Side chat → Live activity**. Check the last output, elapsed time, retries and pending approvals. Choose **Diagnostics** to avoid another model request. A [side question](SESSIONS.md#side-chat) can queue behind a busy local model.
 
 ### Why did a background job stop?
 
@@ -67,7 +67,7 @@ pico automatically reopens a crashed window and reconnects to the active session
 If the window stays black, press **Ctrl+Shift+R** in pico. If the shortcut doesn't respond, run the same AppImage again from its folder while pico is still running.
 
 ```bash
-./pico-0.1.17-x86_64.AppImage --recover-window
+./pico-0.1.18-x86_64.AppImage --recover-window
 ```
 
 Both actions replace the window while agents and containers continue running. Pico restores saved chat history and keeps a copy of draft text in memory. You may need to reattach unsent images or reenter unsaved settings. Closing pico normally ends the app and can interrupt running work.

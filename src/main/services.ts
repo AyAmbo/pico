@@ -131,7 +131,7 @@ export class Services {
       },
       trash: this.trash,
     });
-    this.side = new SideChats(this.sessions, this.podman, this.ownerTag);
+    this.side = new SideChats(this.sessions, this.podman, this.ownerTag, (id) => this.fileRoots(id));
     this.power = new TurnPower(
       powerSaveBlocker,
       () => onBattery(() => powerMonitor.isOnBatteryPower()),
@@ -272,6 +272,7 @@ export class Services {
       "allowHostSessions",
       "notifyOnFinish",
       "keepAwake",
+      "chatDisplay",
       "networkBackend",
       "customPiPath",
     ];
@@ -497,22 +498,6 @@ export class Services {
         this.send("menu:command", { command: `open-session:${meta.id}` });
       });
       n.show();
-    }
-  }
-
-  async refreshLive(sessionId: string): Promise<void> {
-    const c = this.sessions.controller(sessionId);
-    try {
-      const st = await c.rpcCall<{ model?: unknown; thinkingLevel?: string }>("get_state");
-      const levels = await c.rpcCall<{ levels: string[] }>("get_available_thinking_levels").catch(() => ({ levels: [] as string[] }));
-      this.send("session:event", {
-        sessionId,
-        epoch: c.epoch,
-        seq: -1,
-        events: [{ kind: "live", live: { model: st.model as never, thinkingLevel: st.thinkingLevel, availableThinkingLevels: levels.levels } }],
-      });
-    } catch (err) {
-      log.warn("refreshLive failed", err);
     }
   }
 

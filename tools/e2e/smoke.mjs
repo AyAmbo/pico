@@ -18,6 +18,7 @@ try {
   if (runtime === "host") {
     await page.evaluate(() => window.pico.invoke("app:setSettings", { allowHostSessions: true }));
   }
+  await page.evaluate(() => window.pico.invoke("app:setSettings", { chatDisplay: "detailed" }));
   const s = await page.evaluate((rt) => window.pico.invoke("sessions:create", { runtime: rt }), runtime);
   await page.evaluate(() => 0);
   await page.click(`.s-item >> nth=0`);

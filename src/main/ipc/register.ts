@@ -200,11 +200,9 @@ export function registerIpc(s: Services, windows: WindowManager): void {
       await sess()
         .controller(id(p.sessionId))
         .rpcCall("set_model", { provider: str(p.provider, "provider", 200), modelId: str(p.modelId, "modelId", 300) });
-      await s.refreshLive(id(p.sessionId));
     },
     "session:cycleModel": async (p) => {
       await sess().controller(id(p.sessionId)).rpcCall("cycle_model");
-      await s.refreshLive(id(p.sessionId));
     },
     "session:setThinking": async (p) => {
       await sess()

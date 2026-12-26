@@ -22,7 +22,9 @@ Pico tools and extra instructions start disabled. Enabling a tool gives the agen
 
 Use separate profiles for separate trust boundaries. Treat agent messages and tool output as untrusted input. Read access shares visible user and assistant text on the current branch. Messages sent to another agent can trigger work and provider charges. Check group membership before enabling a group rule. Pico signs group membership and Pico permissions together. A profile copied to a different machine requires fresh authorization.
 
-Side chat sends recent parent text, tool arguments, output and activity to the chosen side model when you ask a question. That text may contain secrets even though the side model has no shell or file tools. **Diagnostics only** displays activity locally. Protect the side history and activity log when sharing a profile.
+**Diagnostics** displays activity locally. In **Ask** or **Work**, the selected model receives recent visible parent messages, tool arguments, output, side history and activity. Permitted file and search results can also reach the provider. Keep secrets outside shared projects.
+
+Work can change files and run commands in the shared session container. By default, pico asks for confirmation before changes. A shell command can use everything available to that container. Review commands carefully. A [private copy](docs/SESSIONS.md#project-access-and-work) provides separate working files with shell commands disabled. Cancelling leaves completed operations intact. Protect side history, private copies and activity logs when sharing profiles.
 
 ## Container templates and installed software
 

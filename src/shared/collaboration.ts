@@ -186,8 +186,19 @@ export function moveImpacts(p: Collaboration, changes: GroupChange, sessions: Se
   return changed;
 }
 export const sessionRef = (s: Pick<SessionSummary, "id" | "title">) => `@[${s.title.replace(/[\]\r\n]/g, " ").slice(0, 90)}](pico://session/${s.id})`;
-export type SideMessage = { role: "user" | "assistant"; text: string; at: number; tokens?: number; cost?: number; model?: string };
-export type SideChat = { id: string; title: string; messages: SideMessage[]; updatedAt: number };
+export type SideMode = "ask" | "work";
+export type SideProgress = { requestId: string; activity?: string; delta?: string; approval?: { id: string; description: string } };
+export type SideMessage = {
+  role: "user" | "assistant";
+  text: string;
+  at: number;
+  mode?: SideMode;
+  tools?: string[];
+  tokens?: number;
+  cost?: number;
+  model?: string;
+};
+export type SideChat = { id: string; title: string; copy?: boolean; messages: SideMessage[]; updatedAt: number };
 export type Watch = "output" | "finish";
 export interface Activity {
   status: string;
@@ -212,7 +223,8 @@ export type SideAction =
   | { kind: "delete"; id: string }
   | { kind: "cancel"; requestId: string }
   | { kind: "watch"; watch?: Watch }
-  | { kind: "ask"; id?: string; requestId: string; text: string; model: string }
+  | { kind: "approve"; requestId: string; id: string; allow: boolean }
+  | { kind: "ask"; id?: string; requestId: string; text: string; model: string; mode?: SideMode; thinking?: string; copy?: boolean; trustSession?: boolean }
   | { kind: "promote"; id: string };
 export interface SideResult {
   chats: SideChat[];
