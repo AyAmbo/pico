@@ -2,14 +2,12 @@
 
 [pico home](README.md) · [Guides](docs/README.md) · [Screenshots](docs/GALLERY.md)
 
-## 0.1.16 · 25 December 2026
+## 0.1.17 · 26 December 2026
 
-**[Edit providers and models](docs/PROVIDERS.md)** in Settings. Connect a local server or a built-in provider, compare variants and choose the default for new sessions.
+**[Keep working with the screen off](docs/FAQ.md#laptop-sleep)**. By default, pico asks the desktop to delay automatic sleep during active turns when plugged in. The screen can still lock and turn off.
 
-- Add models manually or import IDs from a running session’s network.
-- Edit exact token limits, capabilities and pricing. Preview changes before copying settings to several models.
-- Review changes, detect external edits and restore the previous settings. Choose when to restart pi after saving.
-- Keep chat branch controls visible when pi adds a system message before an edited prompt.
+- Choose whether to include battery power or disable the request in **Settings → Sessions**.
+- After wake, pico refreshes Chat and Terminal and checks quiet turns. Keep waiting or stop a stalled turn without replaying the prompt.
 
 ## Earlier versions
 
@@ -17,6 +15,7 @@ Dates refer to the original builds. Several versions shipped on the same day.
 
 | Version | Date | What changed |
 | --- | --- | --- |
+| **0.1.16** | 25 Dec 2026 | [Provider and model editor](docs/PROVIDERS.md) with model import, bulk edits, backups and restart controls. Fixed branch controls after editing a prompt. |
 | **0.1.15** | 25 Dec 2026 | Added [side chats](docs/SESSIONS.md#side-chat), diagnostics, [session groups and Pico permissions](docs/COLLABORATION.md), optional messaging limits and temporary container keep-awake controls. |
 | **0.1.14** | 25 Dec 2026 | [Container templates](docs/CONTAINERS.md) added Python, image tools and custom package lists. Template sessions keep user tools and can restore selected APT packages. Model metrics adapt to narrow windows. |
 | **0.1.13** | 24 Dec 2026 | [Chat and Terminal](docs/SESSIONS.md#chat-and-terminal) share one live pi session. Switch mid-turn with **Ctrl+J** and keep separate drafts. |

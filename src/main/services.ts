@@ -1,5 +1,5 @@
 // Composition root: wires all main-process services together.
-import { app, BrowserWindow, dialog, Notification, shell } from "electron";
+import { app, BrowserWindow, dialog, Notification, powerMonitor, powerSaveBlocker, shell } from "electron";
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
@@ -9,6 +9,7 @@ import type { AppState, CommandResult, ContainerInfo, IpcEventChannel, IpcEvents
 import type { AppSettings, ContainerConfig, FileRoot, ManagedContainer, PodmanStatus, Profile, SessionMeta, TaskProgress } from "@shared/types";
 import { type AppDirs, type DataRoot } from "./app/paths";
 import { SettingsStore } from "./app/settings";
+import { onBattery, TurnPower } from "./app/power";
 import { logger } from "./core/log";
 import { ImageService } from "./container/image";
 import { detectLanSubnets } from "./container/network";
@@ -39,6 +40,7 @@ const log = logger("services");
 
 export class Services {
   readonly settings: SettingsStore;
+  private readonly power: TurnPower;
   readonly podman = new Podman();
   readonly images: ImageService;
   readonly containers: ContainerRuntime;
@@ -117,7 +119,10 @@ export class Services {
       execPath: process.execPath,
       emit: (sessionId, epoch, seq, events) => this.send("session:event", { sessionId, epoch, seq, events }),
       emitTerminal: (sessionId, viewId, data) => this.send("terminal:data", { sessionId, viewId, data }),
-      sessionsChanged: (list) => this.send("sessions:changed", list),
+      sessionsChanged: (list) => {
+        this.updatePower();
+        this.send("sessions:changed", list);
+      },
       progress: (p) => this.send("task:progress", p),
       notify: (kind, meta, message, visible) => this.notify(kind, meta, message, visible),
       chooseFolder: async (write) => {
@@ -127,11 +132,22 @@ export class Services {
       trash: this.trash,
     });
     this.side = new SideChats(this.sessions, this.podman, this.ownerTag);
+    this.power = new TurnPower(
+      powerSaveBlocker,
+      () => onBattery(() => powerMonitor.isOnBatteryPower()),
+      () => {
+        for (const controller of this.sessions.runningControllers()) controller.afterWake();
+        this.refreshWindow();
+      },
+      () => this.toast("warning", "Could not update sleep prevention", "Check your desktop power settings."),
+    );
   }
 
   // ------------------------------------------------------------------ lifecycle
 
   async init(): Promise<void> {
+    powerMonitor.on("suspend", this.power.suspend);
+    powerMonitor.on("resume", this.power.resume);
     for (const p of this.profiles.list()) {
       try {
         ensureCredentials(this.profiles.dir(p));
@@ -176,7 +192,24 @@ export class Services {
       );
   }
 
+  private updatePower() {
+    this.power.update(
+      [...this.sessions.runningControllers()].some((c) => c.hasActiveWork),
+      this.settings.get().keepAwake,
+    );
+  }
+
+  refreshWindow() {
+    const win = this.window;
+    if (!win || win.isDestroyed() || win.webContents.isCrashed()) return;
+    for (const controller of this.sessions.runningControllers()) controller.refreshView();
+    win.webContents.invalidate();
+  }
+
   async shutdown(): Promise<void> {
+    powerMonitor.off("suspend", this.power.suspend);
+    powerMonitor.off("resume", this.power.resume);
+    this.power.dispose();
     this.loginPty?.kill();
     this.profiles.dispose();
     await Promise.all([this.sessions.shutdown(), this.updater.shutdown().catch((err) => log.warn("Stopping pi update failed", err))]);
@@ -238,12 +271,14 @@ export class Services {
       "archivedExpanded",
       "allowHostSessions",
       "notifyOnFinish",
+      "keepAwake",
       "networkBackend",
       "customPiPath",
     ];
     const clean: Partial<AppSettings> = {};
     for (const k of allowed) if (k in patch) (clean as Record<string, unknown>)[k] = patch[k];
     const next = this.settings.update(clean);
+    if ("keepAwake" in clean) this.updatePower();
     if ("uiScale" in clean) this.applyZoom?.();
     void this.broadcastState();
     return next;

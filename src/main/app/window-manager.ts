@@ -49,6 +49,7 @@ export class WindowManager {
       s.settings.update({ window: ws }),
     );
     s.window = win;
+    win.on("focus", () => s.refreshWindow());
     s.applyZoom = bindZoom(win, () => s.settings.get().uiScale);
     // Construct the replacement before destroying a broken surface, otherwise
     // window-all-closed would quit pico and take the sessions with it.

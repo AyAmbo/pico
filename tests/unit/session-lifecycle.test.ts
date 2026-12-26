@@ -18,12 +18,15 @@ function activeSession() {
     saveMeta: vi.fn(),
     emit: vi.fn(),
     isViewed: () => true,
+    notify: vi.fn(),
     killPiInContainer: vi.fn(),
   } as unknown as ControllerHost;
   const controller = new SessionController(newSessionMeta("s", "container"), sessionPaths("/fixtures", "s"), host, () => 0);
   const state = controller as unknown as {
     driver: string;
     busy: boolean;
+    paused: boolean;
+    onRpcEvent(event: { type: string; [key: string]: unknown }): void;
     plan: object;
     ops: Promise<void>;
     finishRun(aborted: boolean): void;
@@ -50,6 +53,99 @@ function activeSession() {
   });
   return { controller, state, start, stop, realStart };
 }
+
+describe("work during display sleep", () => {
+  function sleeping() {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    });
+    const { controller, state } = activeSession();
+    vi.mocked(controller.abort).mockRestore();
+    const call = vi.fn(async (_command: string) => ({ idle: false }));
+    state.rpc = { call };
+    controller.afterWake();
+    return { controller, state, call };
+  }
+
+  it("releases the sleep request for user input, pauses and completion", async () => {
+    const { controller, state, call } = sleeping();
+    expect(controller.hasActiveWork).toBe(true);
+    state.onRpcEvent({ type: "terminal_dialog", open: true });
+    expect(controller.hasActiveWork).toBe(false);
+    state.onRpcEvent({ type: "terminal_dialog", open: false });
+    expect(controller.hasActiveWork).toBe(true);
+    state.paused = true;
+    expect(controller.hasActiveWork).toBe(false);
+    state.paused = false;
+    state.finishRun(false);
+    expect(controller.hasActiveWork).toBe(false);
+    state.onRpcEvent({ type: "compaction_start" });
+    expect(controller.hasActiveWork).toBe(true);
+    state.onRpcEvent({ type: "compaction_end" });
+    expect(controller.hasActiveWork).toBe(false);
+    await vi.advanceTimersByTimeAsync(21000);
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("never replays a silent prompt and ignores a stale Stop click as soon as tokens arrive", async () => {
+    const { controller, state, call } = sleeping();
+    await vi.advanceTimersByTimeAsync(16000);
+    const warning = controller.summary().wakeIssue;
+    expect(warning?.kind).toBe("quiet");
+    state.onRpcEvent({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "ready", contentIndex: 0 } });
+    expect(controller.summary().wakeIssue).toBeUndefined();
+    await controller.abort(warning!.id);
+    expect(call.mock.calls.map((x) => x[0])).toEqual(["get_state"]);
+    expect(controller.status).toBe("running");
+  });
+
+  it("leaves a silent tool alone and drops old checks for replaced drivers", async () => {
+    const { controller, state, call } = sleeping();
+    state.onRpcEvent({ type: "tool_execution_start", toolCallId: "a", toolName: "bash" });
+    controller.afterWake();
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(controller.summary().wakeIssue).toBeUndefined();
+    expect(call).toHaveBeenCalledOnce();
+    state.onRpcEvent({ type: "tool_execution_end", toolCallId: "a" });
+    controller.afterWake();
+    call.mockImplementationOnce(async () => {
+      state.rpc = {};
+      return { idle: true };
+    });
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(controller.summary().wakeIssue).toBeUndefined();
+    expect(controller.status).toBe("running");
+  });
+
+  it("reconciles an already completed turn only if both pi and its bridge confirm it", async () => {
+    const { controller, state, call } = sleeping();
+    call.mockResolvedValue({ idle: true });
+    state.bridgeReport = { settled: false };
+    await vi.advanceTimersByTimeAsync(16000);
+    expect(controller.status).toBe("running");
+    state.bridgeReport = { settled: true, aborted: false };
+    controller.afterWake();
+    await vi.advanceTimersByTimeAsync(16000);
+    expect(controller.status).toBe("finished");
+    expect(controller.summary().wakeIssue).toBeUndefined();
+    expect(controller.hasActiveWork).toBe(false);
+  });
+
+  it("requires explicit Stop when pi misses the status check, then accepts an idle acknowledgement", async () => {
+    const { controller, call } = sleeping();
+    call.mockRejectedValueOnce(Error("timeout"));
+    await vi.advanceTimersByTimeAsync(21000);
+    const issue = controller.summary().wakeIssue;
+    expect(issue?.kind).toBe("unresponsive");
+    expect(controller.status).toBe("running");
+    expect(call).toHaveBeenCalledOnce();
+    await controller.abort(issue!.id);
+    expect(controller.status).toBe("interrupted");
+    expect(controller.hasActiveWork).toBe(false);
+  });
+});
 
 describe("access changes", () => {
   it("restarts once when abort settles the turn during revocation", async () => {

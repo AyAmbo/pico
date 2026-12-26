@@ -127,6 +127,7 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
     return () => window.removeEventListener("pico-side", show);
   }, [sessionId, setTab]);
   const [editingTitle, setEditingTitle] = useState(false);
+  const [dismissedWake, setDismissedWake] = useState<string>();
   const [title, setTitle] = useState("");
 
   useEffect(() => {
@@ -150,10 +151,10 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
   // Stop also covers startup, compaction and `!` commands that run while the agent is idle.
   const stoppable = running || s?.status === "paused" || s?.status === "starting" || !!chat?.live.isCompacting || !!chat?.bash.some((b) => !b.done);
   const container = s?.runtime === "container";
-  const stopNow = () => {
-    if (chat?.bash.some((b) => !b.done)) void call("session:abortBash", { sessionId });
+  const stopNow = (wakeId?: string) => {
+    if (!wakeId && chat?.bash.some((b) => !b.done)) void call("session:abortBash", { sessionId });
     // Queued messages come back into the composer instead of being lost.
-    void call("session:abort", { sessionId }, "Stop failed").then(
+    void call("session:abort", { sessionId, wakeId }, "Stop failed").then(
       (r) => r?.restored.length && useChat.getState().appendToEditor(sessionId, r.restored.join("\n")),
     );
   };
@@ -344,7 +345,7 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
             aria-label="Stop agent"
             title="Stop / interrupt (Esc)"
             disabled={!stoppable}
-            onClick={stopNow}
+            onClick={() => stopNow()}
           >
             <Square size={15} />
           </button>
@@ -370,6 +371,21 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
           </button>
         ))}
       </nav>
+      {s.wakeIssue && s.wakeIssue.id !== dismissedWake && (
+        <div className="banner warn" role="status" style={{ flexWrap: "wrap" }}>
+          <span style={{ flex: "1 1 270px" }}>
+            {s.wakeIssue.kind === "quiet"
+              ? "Pi is responding, but there’s been no new output since wake. The model may still be working."
+              : "Pi hasn’t answered a status check since wake."}
+          </span>
+          <button className="btn sm" onClick={() => setDismissedWake(s.wakeIssue?.id)}>
+            Keep waiting
+          </button>
+          <button className="btn sm" onClick={() => s.wakeIssue && stopNow(s.wakeIssue.id)}>
+            Stop turn
+          </button>
+        </div>
+      )}
       {s.modelsRestartRequired && (
         <div className="banner warn">
           <span className="grow">models.json changed. Restart pi to apply the updated model settings.</span>

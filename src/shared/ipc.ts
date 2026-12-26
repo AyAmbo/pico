@@ -178,7 +178,7 @@ export interface IpcRequests {
   "session:releaseHold": [{ sessionId: string }, void];
   "session:stop": [{ sessionId: string }, void];
   "session:prompt": [PromptInput, { disposition: string }];
-  "session:abort": [{ sessionId: string }, { restored: string[] }];
+  "session:abort": [{ sessionId: string; wakeId?: string }, { restored: string[] }];
   "session:pause": [{ sessionId: string }, void];
   "session:resume": [{ sessionId: string }, void];
   "session:bash": [{ sessionId: string; command: string; excludeFromContext: boolean; requestId: string }, { exitCode: number | null; output: string }];

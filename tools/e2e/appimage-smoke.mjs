@@ -101,6 +101,8 @@ require("node:http").createServer((_, response) => {
 
   await page.fill(".composer textarea", "please run something");
   await page.keyboard.press("Enter");
+  // Connection failures also produce metrics. Require the mock model's reply after the tool call.
+  await page.getByText("Everything looks good.", { exact: true }).waitFor({ timeout: 120_000 });
   await page.waitForFunction(() => document.querySelectorAll(".metrics-line").length >= 2, null, { timeout: 120_000 });
   // terminal (interactive pi SDK inside the AppImage)
   await page.click('.segmented button:has-text("Terminal")');

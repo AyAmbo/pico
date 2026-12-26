@@ -98,6 +98,7 @@ function plan(messages, tools = []) {
 
   const last = messages[messages.length - 1];
   const text = lastUserText(messages).toLowerCase();
+  if (text === "simulate a stalled stream") return { kind: "text", text: "Waiting for more tokens", stall: true };
   if (last?.role === "tool") {
     const out = typeof last.content === "string" ? last.content : JSON.stringify(last.content);
     return { kind: "text", text: `Done. The tool returned:\n\n\`\`\`\n${out.slice(0, 400)}\n\`\`\`\n\nEverything looks good.` };
@@ -171,6 +172,8 @@ const server = http.createServer(async (req, res) => {
       await sleep(p.slow ? 60 : 14);
     }
     completionTokens += approxTokens(p.text);
+    // Leave the connection open with no more bytes until the client cancels.
+    if (p.stall) return;
     send(chunk({}, "stop"));
   }
   send({

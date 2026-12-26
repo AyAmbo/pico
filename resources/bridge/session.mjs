@@ -255,7 +255,7 @@ async function handle(command) {
     case "clear_queue":
       return s.clearQueue();
     case "get_state":
-      return state(s);
+      return { ...state(s), idle: s.isIdle === true && !s.isRetrying };
     case "get_commands":
       return { commands: commands(s) };
     case "get_session_stats":

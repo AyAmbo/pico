@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-const tests = ["branch-restore", "shared-session", "window-recovery", "container-templates", "metrics-layout", "collaboration", "providers"];
+const tests = ["branch-restore", "shared-session", "window-recovery", "container-templates", "metrics-layout", "collaboration", "providers", "power"];
 if (process.argv.includes("--list")) {
   console.log(tests.join("\n"));
   process.exit(0);

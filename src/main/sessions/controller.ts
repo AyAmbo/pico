@@ -119,6 +119,9 @@ export class SessionController {
   private starting: Promise<void> | null = null;
   private busy = false;
   private promptRequests = 0;
+  private shellRequests = 0;
+  private wakeCheck?: NodeJS.Timeout;
+  private wakeIssue?: SessionSummary["wakeIssue"];
   private paused = false;
   private outcome: Outcome = "none";
   private lastError: string | null = null;
@@ -163,7 +166,7 @@ export class SessionController {
   private opsPending = 0;
   /** A stopped driver can leave a perfectly valid but obsolete bridge.json behind. */
   private driverId = "";
-  private bridgeReport: { leafId: string | null; navigation?: TreeNavigation } | null = null;
+  private bridgeReport: { leafId: string | null; navigation?: TreeNavigation; settled?: boolean; aborted?: boolean } | null = null;
   /** Counts explicit stops (user, archive, idle, teardown) so queued restarts can yield to them. */
   private stopRequests = 0;
   private applyingChanges = 0;
@@ -201,6 +204,12 @@ export class SessionController {
     return this.driver;
   }
 
+  get hasActiveWork(): boolean {
+    if (this.paused) return false;
+    if (this.sideRequests.size || this.shellRequests) return true;
+    return !this.pendingUi.size && !this.live.terminalDialog && (this.busy || this.live.isCompacting || this.promptRequests > 0);
+  }
+
   summary(): SessionSummary {
     return {
       ...this.meta,
@@ -211,11 +220,61 @@ export class SessionController {
       statusDetail: this.lastError ?? undefined,
       branchRecoveryAvailable: this.branchRecoveryAvailable && !this.starting && this.driver === "none",
       modelsRestartRequired: this.driver !== "none" && this.modelsRestartRequired,
+      wakeIssue: this.wakeIssue,
     };
   }
 
   private changed(): void {
+    if (this.status !== "running" || this.live.isCompacting) this.clearWakeCheck();
     this.host.summaryChanged();
+  }
+
+  /** Refresh only the visible pane. Reopening a session here could replace a new draft. */
+  refreshView() {
+    if (!this.host.isViewed(this.meta.id) || !this.rpc || this.rpc.isClosed || this.closingDriver) return;
+    this.tail?.check();
+    this.pushLive(this.live);
+    this.pushStream();
+    if (this.terminalView && !this.paused) {
+      try {
+        this.rpc.terminal("terminal_visible", { visible: true, viewId: this.terminalView });
+      } catch {
+        // A driver exit can race a focus or resume event.
+      }
+    }
+  }
+
+  private clearWakeCheck() {
+    clearTimeout(this.wakeCheck);
+    this.wakeCheck = undefined;
+    this.wakeIssue = undefined;
+  }
+
+  /** Silence is not proof of failure. Never cancel work or resubmit a prompt on resume. */
+  afterWake() {
+    const rpc = this.rpc;
+    if (!rpc || rpc.isClosed || this.closingDriver || this.status !== "running" || this.live.isCompacting) return;
+    this.clearWakeCheck();
+    this.changed();
+    this.tail?.check();
+    this.readBridgeState();
+    const check = setTimeout(async () => {
+      const state = await rpc.call<{ idle?: boolean }>("get_state", {}, 5000).catch(() => null);
+      if (this.wakeCheck !== check || this.rpc !== rpc || rpc.isClosed || this.closingDriver) return;
+      this.wakeCheck = undefined;
+      // Reconcile a missed completion only with confirmation from both the
+      // current driver and its session file. Pauses between tools are normal.
+      this.readBridgeState();
+      if (state?.idle && this.bridgeReport?.settled) {
+        this.finishRun(!!this.bridgeReport.aborted);
+        return;
+      }
+      if (state && (this.stream?.runningTools.length || this.retry)) return;
+      this.wakeIssue = { id: randomUUID(), kind: state ? "quiet" : "unresponsive" };
+      log.info("Turn quiet after system resume", this.wakeIssue.kind);
+      this.changed();
+    }, 15000);
+    this.wakeCheck = check;
   }
 
   // ------------------------------------------------------------------ events to renderer
@@ -395,7 +454,7 @@ export class SessionController {
       if (host !== this.tailFile) this.attachTail(host);
       this.tail?.check();
       this.bridgeStamp = stamp;
-      this.bridgeReport = { leafId: b.leafId, navigation: b.navigation };
+      this.bridgeReport = { leafId: b.leafId, navigation: b.navigation, settled: b.busy === false, aborted: b.aborted === true };
       if (!this.restoringLeaf && !this.busy) this.updateLeaf(b.leafId);
       const ctx = b.contextUsage;
       if (ctx && num(ctx.contextWindow) && ctx.contextWindow > 0 && (ctx.tokens === null || num(ctx.tokens)) && (ctx.percent === null || num(ctx.percent))) {
@@ -905,6 +964,7 @@ export class SessionController {
 
   /** Stop the active driver; resolves once the pi process has exited. */
   async stopDriver(force = false): Promise<void> {
+    this.clearWakeCheck();
     const gen = this.generation;
     this.host.stopped?.(this);
     this.hold = undefined;
@@ -935,6 +995,9 @@ export class SessionController {
         this.terminalView = null;
         this.driver = "none";
         this.busy = false;
+        this.stream = null;
+        this.pushStream();
+        this.pushLive({ isStreaming: false, isCompacting: false, terminalDialog: false });
         this.cancelAllUi();
       }
       this.changed();
@@ -987,10 +1050,12 @@ export class SessionController {
   async sideCall<T>(requestId: string, params: Record<string, unknown>, read: (name: string, before?: string) => Promise<unknown>) {
     if (this.sideRequests.size) throw Error("A side question is already running. Wait or cancel it first.");
     this.sideRequests.set(requestId, read);
+    this.changed();
     try {
       return await this.activeCall<T>("side_ask", { requestId, ...params }, 185000);
     } finally {
       this.sideRequests.delete(requestId);
+      this.changed();
     }
   }
   askPico(title: string, message: string) {
@@ -1037,6 +1102,11 @@ export class SessionController {
     }
     this.resetIdleTimer();
     const now = Date.now();
+    if ((this.wakeCheck || this.wakeIssue) && /^(agent_start|message_|tool_execution_|auto_retry_)/.test(rec.type)) {
+      const displayed = !!this.wakeIssue;
+      this.clearWakeCheck();
+      if (displayed) this.changed();
+    }
     switch (rec.type) {
       case "side_open": {
         if (this.terminalView && typeof rec.text === "string") this.push({ kind: "sideOpen", text: rec.text.slice(0, 12000) });
@@ -1108,6 +1178,7 @@ export class SessionController {
         });
         break;
       case "agent_start":
+        if (this.bridgeReport) this.bridgeReport.settled = false;
         this.lastToken = undefined;
         this.lastOutput = undefined;
         this.retry = undefined;
@@ -1199,10 +1270,12 @@ export class SessionController {
         break;
       case "compaction_start":
         this.pushLive({ isCompacting: true });
+        this.changed();
         this.push({ kind: "notice", level: "info", message: `Compacting context (${String(rec.reason)})…` });
         break;
       case "compaction_end": {
         this.pushLive({ isCompacting: false });
+        this.changed();
         const err = rec.errorMessage as string | undefined;
         if (err) this.push({ kind: "notice", level: "error", message: `Compaction failed: ${err}` });
         else if (!rec.aborted) this.push({ kind: "notice", level: "info", message: "Context compacted." });
@@ -1360,6 +1433,7 @@ export class SessionController {
   async prompt(text: string, images: ImageContent[] | undefined, delivery: "steer" | "followUp" = "steer"): Promise<{ disposition: string }> {
     if (this.branchRecoveryAvailable) throw new Error("Reopen the session before sending a prompt.");
     this.promptRequests++;
+    this.changed();
     try {
       // Never start new work while revoked access is still mounted.
       if (this.meta.pendingMountChange && !this.busy && this.driver !== "none") await this.applyRuntimeChanges(false);
@@ -1383,6 +1457,7 @@ export class SessionController {
       return data ?? { disposition: "started" };
     } finally {
       this.promptRequests--;
+      this.changed();
     }
   }
 
@@ -1414,7 +1489,9 @@ export class SessionController {
   }
 
   /** Interrupt: clear queues, abort, cancel dialogs; kill pi if it does not settle. */
-  async abort(): Promise<{ restored: string[] }> {
+  async abort(wakeId?: string): Promise<{ restored: string[] }> {
+    // A queued click on the wake banner must never stop a subsequent turn.
+    if (wakeId !== undefined && wakeId !== this.wakeIssue?.id) return { restored: [] };
     if (this.paused) await this.resume();
     if (this.starting && this.rpc) {
       this.cancelAllUi();
@@ -1438,13 +1515,18 @@ export class SessionController {
     } catch {
       /* ignore */
     }
+    if (this.rpc !== rpc || (wakeId !== undefined && wakeId !== this.wakeIssue?.id)) return { restored };
     this.cancelAllUi();
     try {
       await rpc.call("abort_bash", {}, 3000).catch(() => undefined);
+      if (wakeId !== undefined && wakeId !== this.wakeIssue?.id) return { restored };
       await rpc.call("abort", {}, 5000);
+      // pi waits for idle before acknowledging abort. A missed settled event
+      // should not leave the Stop button stuck on a completed turn.
+      if (wakeId !== undefined && wakeId === this.wakeIssue?.id && this.rpc === rpc) this.finishRun(true);
     } catch (err) {
       // Only escalate against the pi this abort was sent to (a revocation may already have replaced it).
-      if (this.rpc === rpc) {
+      if (this.rpc === rpc && (wakeId === undefined || wakeId === this.wakeIssue?.id)) {
         log.warn(`abort did not settle for ${this.meta.id}; stopping pi`, err);
         await this.stopDriver(true);
         this.outcome = "interrupted";
@@ -1478,7 +1560,16 @@ export class SessionController {
 
   async rpcCall<T>(type: string, params: Record<string, unknown> = {}, timeoutMs = 60_000): Promise<T> {
     const rpc = await this.ensureRpc();
-    return rpc.call<T>(type, params, timeoutMs);
+    if (type !== "bash") return rpc.call<T>(type, params, timeoutMs);
+    this.shellRequests++;
+    this.changed();
+    try {
+      return await rpc.call<T>(type, params, timeoutMs);
+    } finally {
+      this.shellRequests--;
+      this.resetIdleTimer();
+      this.changed();
+    }
   }
 
   async refreshStats(): Promise<Partial<LiveState>> {
@@ -1656,8 +1747,7 @@ export class SessionController {
     this.idleTimer = setTimeout(() => {
       if (
         (this.hold && this.hold.until > Date.now()) ||
-        this.sideRequests.size ||
-        this.busy ||
+        this.hasActiveWork ||
         this.paused ||
         this.pendingUi.size ||
         this.live.terminalDialog ||

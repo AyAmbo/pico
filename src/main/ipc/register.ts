@@ -170,7 +170,7 @@ export function registerIpc(s: Services, windows: WindowManager): void {
         p.delivery === "followUp" ? "followUp" : "steer",
       );
     },
-    "session:abort": (p) => sess().controller(id(p.sessionId)).abort(),
+    "session:abort": (p) => sess().controller(id(p.sessionId)).abort(p.wakeId),
     "session:pause": (p) => sess().controller(id(p.sessionId)).pause(),
     "session:resume": (p) => sess().controller(id(p.sessionId)).resume(),
     "session:bash": async (p) => {

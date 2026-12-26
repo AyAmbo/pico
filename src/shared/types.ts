@@ -30,6 +30,7 @@ export interface AppSettings {
   allowHostSessions: boolean;
   /** Desktop notification when a background session finishes or needs input */
   notifyOnFinish: boolean;
+  keepAwake: "ac" | "always" | "off";
   networkBackend: NetworkBackend;
   /** Optional absolute path of a pi CLI to use instead of the managed runtime */
   customPiPath: string | null;
@@ -259,6 +260,7 @@ export interface SessionSummary extends SessionMeta {
   statusDetail?: string;
   branchRecoveryAvailable?: boolean;
   modelsRestartRequired?: boolean;
+  wakeIssue?: { id: string; kind: "quiet" | "unresponsive" };
 }
 
 export interface CreateSessionInput {

@@ -2,7 +2,7 @@
 
 [pico home](../README.md) · [Guides](README.md) · [Screenshots](GALLERY.md)
 
-[Setup and updates](#setup-and-updates) · [Running tasks](#running-tasks) · [Window recovery](#window-recovery) · [Session recovery](#session-recovery)
+[Setup and updates](#setup-and-updates) · [Running tasks](#running-tasks) · [Laptop sleep](#laptop-sleep) · [Window recovery](#window-recovery) · [Session recovery](#session-recovery)
 
 ## Setup and updates
 
@@ -40,6 +40,24 @@ Changing mounts, networking or the base image can replace a container. [Keep too
 
 Use **Delete from here** on the first message you want to remove. It also removes later messages and tool results on that branch. It cannot undo edits to your files. [Read about images and history](SESSIONS.md#images-and-history).
 
+## Laptop sleep
+
+### Can I turn off the screen during a long turn?
+
+Yes. Leave pico open. Under **Settings → Sessions → Keep awake during turns**, choose **When plugged in** (the default), **Also on battery** or **Off**. The first two ask the desktop to delay automatic sleep while pi works. Your display can still turn off and your screen can lock. The setting applies across sessions, including turns already running.
+
+The request ends when the last active turn, side question or foreground command finishes, pauses or needs input. An idle container or a detached job alone does not keep the computer awake. The [container idle timer](CONTAINERS.md#background-jobs) is a separate setting.
+
+### How do I work with the lid closed on Debian KDE?
+
+Open **System Settings → Power Management → On AC Power**. Set the laptop lid action to **Lock screen** and apply. Leave the screen timeout enabled. This [KDE setting](https://docs.kde.org/stable_kf6/en/powerdevil/kcontrol/powerdevil/index.html) applies even when pico is closed. Keep your usual battery sleep settings unless you also want closed-lid operation on battery. Keep vents clear and suspend the laptop before putting it in a bag.
+
+### What if a turn stays frozen after wake?
+
+During actual system sleep, local processes pause and a model connection can break. After wake, pico refreshes the session. If the turn stays quiet for 15 seconds, pico checks pi. A responsive tool can continue without producing output. For a stalled response, choose **Keep waiting** or **Stop turn**. Check any files or tool results, then ask pi to continue in the same session. Pico never automatically resends the prompt.
+
+If the whole window is frozen, press **Ctrl+Shift+R**. To distinguish system sleep from a display timeout, look for `[power] System suspending` and `[power] System resumed` in `pico-data/logs/pico.log`. The desktop may skip these notifications. A logged request to prevent sleep only confirms that pico made the request.
+
 ## Window recovery
 
 ### What if the window is black or frozen?
@@ -49,7 +67,7 @@ pico automatically reopens a crashed window and reconnects to the active session
 If the window stays black, press **Ctrl+Shift+R** in pico. If the shortcut doesn't respond, run the same AppImage again from its folder while pico is still running.
 
 ```bash
-./pico-0.1.16-x86_64.AppImage --recover-window
+./pico-0.1.17-x86_64.AppImage --recover-window
 ```
 
 Both actions replace the window while agents and containers continue running. Pico restores saved chat history and keeps a copy of draft text in memory. You may need to reattach unsent images or reenter unsaved settings. Closing pico normally ends the app and can interrupt running work.

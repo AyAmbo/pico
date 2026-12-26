@@ -325,6 +325,32 @@ function Sessions() {
       <Row title="Desktop notifications" desc="Notify when a background session finishes or needs your input.">
         <Toggle label="Desktop notifications" on={s.notifyOnFinish} onChange={(v) => void update({ notifyOnFinish: v })} />
       </Row>
+      <Row
+        title="Keep awake during turns"
+        desc={
+          <>
+            Ask the computer to stay awake while pi works. The screen can still lock and turn off.
+            {s.keepAwake === "always" && " Long turns can drain the battery."}
+            {s.keepAwake !== "off" && (
+              <>
+                <br />
+                On KDE, set the lid action to Lock screen in Power Management to work with the lid closed.
+              </>
+            )}
+          </>
+        }
+      >
+        <select
+          className="select sm"
+          aria-label="Keep awake during turns"
+          value={s.keepAwake}
+          onChange={(e) => void update({ keepAwake: e.target.value as typeof s.keepAwake })}
+        >
+          <option value="ac">When plugged in</option>
+          <option value="always">Also on battery</option>
+          <option value="off">Off</option>
+        </select>
+      </Row>
     </div>
   );
 }

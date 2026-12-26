@@ -39,6 +39,7 @@ xvfb-run -a node tools/e2e/container-templates.mjs "$image"
 xvfb-run -a node tools/e2e/metrics-layout.mjs "$image"
 xvfb-run -a node tools/e2e/providers.mjs "$image"
 xvfb-run -a node tools/e2e/window-recovery.mjs "$image"
+xvfb-run -a node tools/e2e/power.mjs "$image"
 (cd dist && sha256sum -c *.AppImage.sha256)
 ```
 
@@ -47,6 +48,8 @@ The packaged test copies the AppImage into a separate temporary installation. Se
 Confirm the collaboration test can answer and cancel a side question while a parent tool runs. Check a fresh profile for absent Pico tools, revoke an active grant and verify that a group change removes access. Inspect the panel and permission controls at 100%, 140% and 200% zoom in both themes.
 
 Verify the provider editor at 100%, 140% and 200% zoom. Check redaction, external file conflicts, backup recovery, model import from a LAN-only session and an idle restart.
+
+The power test hides the window, simulates system sleep notifications and stalls a model stream. On a laptop, also check display timeout, unplugging and reconnecting power during a turn, and the [desktop lid action](FAQ.md#laptop-sleep).
 
 Check that a pre-template session keeps its container on upgrade. Verify a template session keeps user tools across a mount change and offers a retry for an unavailable APT mirror. Check all nine model columns in both Metrics views at normal and enlarged interface sizes. Inspect chat, terminal, grants, profiles, containers and settings in the captured images. Check small windows, zoom, light and dark themes. Only copy reviewed screenshots into `docs/screenshots`. The dashboard may contain resource measurements from the test machine.
 
