@@ -2,13 +2,12 @@
 
 [pico home](README.md) · [Guides](docs/README.md) · [Screenshots](docs/GALLERY.md)
 
-## 0.1.19 · 27 December 2026
+## 0.1.20 · 28 December 2026
 
-**[Check a WireGuard connection](docs/NETWORKING.md#test-a-wireguard-connection)** from a running session’s Container tab. Check the VPN handshake, internet access and name resolution separately. Inspect UDP and TCP results for each DNS server.
+**[Import skills](docs/PERMISSIONS.md#import-and-manage-skills)** from a ZIP, folder or `SKILL.md`. Review the instructions and supporting files, organize skills into groups and enable them for a profile or a single session. You can edit the copy in pico without changing the original.
 
-- Use the imported VPN servers, Cloudflare, Google or custom addresses. Choose a profile default or override it for one session.
-- Enable automatic fallback to switch to a backup through the VPN during DNS outages. The default keeps it off.
-- Turn off [hardware acceleration](docs/FAQ.md#can-i-save-gpu-memory-for-a-local-model) in Appearance to render the interface on the CPU after restarting pico.
+- [Connect several WireGuard networks](docs/NETWORKING.md#connect-multiple-wireguard-networks) in the same container. Assign routes to each tunnel and check each peer’s handshake.
+- [Open a thinking block](docs/SESSIONS.md#reading-long-conversations) and keep your place when a tool runs or the answer finishes.
 
 ## Earlier versions
 
@@ -16,6 +15,7 @@ Dates refer to the original builds. Several versions shipped on the same day.
 
 | Version | Date | What changed |
 | --- | --- | --- |
+| **0.1.19** | 27 Dec 2026 | [WireGuard connection tests](docs/NETWORKING.md#test-a-wireguard-connection), DNS overrides and optional failover. Added a [hardware acceleration switch](docs/FAQ.md#can-i-save-gpu-memory-for-a-local-model). |
 | **0.1.18** | 26 Dec 2026 | [Fold long chats and jump between prompts](docs/SESSIONS.md#reading-long-conversations), track elapsed time, keep new-session model choices, retry images and use [side chat](docs/SESSIONS.md#side-chat) for diagnostics, questions or independent work. |
 | **0.1.17** | 26 Dec 2026 | [Keep active turns awake](docs/FAQ.md#laptop-sleep) on external power or battery and check stalled sessions after sleep. |
 | **0.1.16** | 25 Dec 2026 | [Provider and model editor](docs/PROVIDERS.md) with model import, bulk edits, backups and restart controls. Fixed branch controls after editing a prompt. |

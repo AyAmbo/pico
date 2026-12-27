@@ -18,4 +18,6 @@ Each session gets its own Podman container and workspace by default. You choose 
 
 The first container build needs internet access. By default, pico keeps your profiles, settings and sessions in `pico-data/` beside the AppImage.
 
+[T3 Code](https://github.com/pingdotgg/t3code) inspired pico’s side chats and conversation navigation.
+
 [Build from source](docs/BUILD.md) · [Security](SECURITY.md) · [MIT license](LICENSE)

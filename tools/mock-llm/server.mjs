@@ -112,6 +112,12 @@ function plan(messages, tools = []) {
     if (question.includes("Message from pico agent")) return { kind: "text", text: "I received the agent message." };
   }
 
+  if (question === "Inspect the live steps") {
+    const thinking = "Reviewing a line of the project. ".repeat(120);
+    return messages.at(-1)?.role === "tool"
+      ? { kind: "text", text: MARKDOWN_ANSWER, thinking }
+      : { kind: "tool", name: "read", args: { path: "notes.txt" }, thinking };
+  }
   const last = messages[messages.length - 1];
   const text = lastUserText(messages).toLowerCase();
   if (text === "simulate a stalled stream") return { kind: "text", text: "Waiting for more tokens", stall: true };
@@ -162,6 +168,14 @@ const server = http.createServer(async (req, res) => {
   // Prefill latency proportional to prompt size (~8k tok/s) + base latency.
   await sleep(250 + promptTokens / 8);
   let completionTokens = 0;
+  if (p.thinking) {
+    for (const word of p.thinking.length > 1000 ? p.thinking.match(/.{1,60}/gs) : p.thinking.split(/(?<= )/)) {
+      if (aborted) return;
+      send(chunk({ reasoning_content: word }));
+      await sleep(20);
+    }
+    completionTokens += approxTokens(p.thinking);
+  }
   if (p.kind === "tool") {
     send(chunk({ role: "assistant", tool_calls: [{ index: 0, id: `call_${Date.now()}`, type: "function", function: { name: p.name, arguments: "" } }] }));
     const args = JSON.stringify(p.args);
@@ -173,14 +187,6 @@ const server = http.createServer(async (req, res) => {
     completionTokens = approxTokens(args) + 10;
     send(chunk({}, "tool_calls"));
   } else {
-    if (p.thinking) {
-      for (const word of p.thinking.split(/(?<= )/)) {
-        if (aborted) return;
-        send(chunk({ reasoning_content: word }));
-        await sleep(12);
-      }
-      completionTokens += approxTokens(p.thinking);
-    }
     const parts = p.text.match(/.{1,6}/gs) ?? [];
     for (const part of parts) {
       if (aborted) return;

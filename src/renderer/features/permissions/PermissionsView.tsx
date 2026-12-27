@@ -6,6 +6,7 @@ import { toolDecision } from "@shared/policy";
 import { call, invoke } from "../../lib/api";
 import { useApp } from "../../stores/app";
 import { Segmented, Spinner, Toggle } from "../../components/primitives";
+import { SkillLibrary } from "../skills/SkillLibrary";
 import { PicoPermissions } from "./PicoPermissions";
 import "./permissions.css";
 
@@ -20,6 +21,7 @@ type MapKey = "tools" | "extensions" | "skills" | "prompts";
 export function PermissionTreeEditor({ sessionId }: { sessionId: string | null }) {
   const session = useApp((s) => (sessionId ? s.sessions.find((x) => x.id === sessionId) : undefined));
   const [category, setCategory] = useState<"Pi" | "Extensions" | "Pico">("Pi");
+  const [library, setLibrary] = useState(false);
   const [query, search] = useState("");
   const filter = query.trim().toLowerCase();
   const [only, setOnly] = useState(false);
@@ -309,13 +311,25 @@ export function PermissionTreeEditor({ sessionId }: { sessionId: string | null }
       {category === "Pi" && (
         <>
           <section className="perm-section">
-            <div className="perm-head">
+            {library && (
+              <SkillLibrary
+                sessionId={sessionId}
+                onClose={() => {
+                  setLibrary(false);
+                  load();
+                }}
+              />
+            )}
+            <div className="perm-head skills-head">
               <Sparkles size={15} />
               <h3>Skills</h3>
+              <button className="btn sm" onClick={() => setLibrary(true)}>
+                Import &amp; manage skills
+              </button>
             </div>
             {!looseSkills.length && (
               <div className="perm-empty">
-                {tree.inventory.skills.length ? "All skills belong to extensions (see above)." : "No skills found in this profile."}
+                {tree.inventory.skills.length ? "See the Extensions category for package skills." : "No skills found in this profile."}
               </div>
             )}
             {looseSkills.filter((x) => match("skills", x.id, x.name + " " + x.description)).map((x) => skillRow(x))}

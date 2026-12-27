@@ -85,7 +85,8 @@ try {
   console.log("Graphics preference survived a restart. --disable-gpu overrode it without changing it.");
   const vpn = await call("container:importWireGuard", { path: conf });
   assert.equal(vpn.dns.length, 4);
-  assert.deepEqual(Object.keys(vpn).sort(), ["defaultDns", "dns", "id", "ipv6", "name"]);
+  await assert.rejects(call("container:importWireGuard", { path: conf }), /Already imported/);
+  assert.deepEqual(Object.keys(vpn).sort(), ["allowedIPs", "defaultDns", "dns", "id", "ipv6", "name"]);
   await page.keyboard.press("Control+,");
   await page.locator(".settings-nav").getByRole("button", { name: "Containers", exact: true }).click();
   await page.getByRole("radio", { name: "WireGuard", exact: true }).click();
@@ -101,9 +102,38 @@ try {
   await input.fill("10.77.15.1, fd00::1");
   await toggle("Automatic fallback").click();
   await page.getByLabel("Backup DNS", { exact: true }).selectOption("google");
-  await layouts("dns", ".vpn-dns");
+  await layouts("dns", ".dns-settings");
   await button("Apply DNS").click();
   await wait(async () => (await call("container:getDefaults")).wireGuardDns.fallback?.provider === "google");
+  const subnets = ["Projects", "Lab"].map((name, i) => {
+    const file = join(installation.dir, name + ".conf");
+    writeFileSync(
+      file,
+      `[Interface]
+PrivateKey = ${randomBytes(32).toString("base64")}
+Address = 10.${90 + i}.0.2/32
+[Peer]
+PublicKey = ${randomBytes(32).toString("base64")}
+AllowedIPs = 10.${90 + i}.0.0/16
+Endpoint = 127.0.0.1:5182${i + 1}
+`,
+      { mode: 0o600 },
+    );
+    return file;
+  });
+  await app.evaluate(({ dialog }, paths) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: paths });
+  }, subnets);
+  await button("Add tunnel").click();
+  const routes = page.getByLabel("Tunnel 2 networks");
+  await routes.waitFor();
+  assert.equal(await routes.inputValue(), "10.91.0.0/16");
+  await routes.fill("10.92.0.0/16");
+  assert.equal(await button("Apply routes").isDisabled(), true);
+  await routes.fill("10.91.1.0/24, 10.91.2.9/32");
+  await layouts("tunnels", ".vpn-routes");
+  await button("Apply routes").click();
+  await wait(async () => (await call("container:getDefaults")).wireGuardRoutes.length === 2);
   const { id: sessionId } = await call("sessions:create", { title: "Network check" });
   await call("container:setOverride", { sessionId, override: { wireGuardDns: { primary: { provider: "vpn" }, fallback: null } } });
   await page.locator(".s-item").filter({ hasText: "Network check" }).first().click();
@@ -112,9 +142,11 @@ try {
   assert.equal(await primary.inputValue(), "vpn");
   await button("Test connection").click();
   await page.locator(".dns-results").waitFor({ timeout: 26000 });
-  assert.equal(await page.locator(".dns-result").count(), 4);
+  assert.equal(await page.locator(".dns-result:not(.vpn-peer)").count(), 4);
+  assert.equal(await page.locator(".vpn-peer").count(), 3);
   assert.match(await page.locator(".dns-results").innerText(), /No VPN handshake/);
-  await layouts("report", ".vpn-dns");
+  assert.equal(await page.locator(".dns-results").getByText("Lab.conf").count(), 1);
+  await layouts("report", ".dns-results");
   await primary.selectOption("cloudflare");
   await button("Apply DNS").click();
   const info = () => call("session:containerInfo", { sessionId });
@@ -127,6 +159,10 @@ try {
   assert.match(result.output, /nameserver 1\.0\.0\.1/);
   assert.doesNotMatch(result.output, /10\.77\.15\.1/);
   assert.equal((await call("container:getDefaults")).wireGuardDns.primary.provider, "custom");
+  await button("Remove tunnel 1").click();
+  await button("Apply routes").click();
+  await wait(async () => (await info()).effectiveConfig.wireGuardRoutes.length === 1);
+  assert.equal((await call("container:getDefaults")).wireGuardRoutes.length, 2);
   console.log("WireGuard defaults, per-session overrides, validation, four DNS checks, failed tunnel and responsive layouts verified.");
 } finally {
   await installation.cleanup(app);

@@ -4,7 +4,7 @@ import type { TaskProgress, Toast } from "@shared/types";
 export type Page = "metrics" | "containers" | "extensions" | "settings" | "profiles";
 export type SessionTab = "chat" | "files" | "access" | "permissions" | "container" | "metrics";
 export type SettingsSection =
-  "appearance" | "sessions" | "providers" | "runtime" | "containers" | "templates" | "permissions" | "access" | "shortcuts" | "about";
+  "appearance" | "sessions" | "providers" | "runtime" | "containers" | "templates" | "skills" | "permissions" | "access" | "shortcuts" | "about";
 
 export type Route = { kind: "home" } | { kind: "session"; id: string; reattaching?: boolean } | { kind: "page"; page: Page; section?: SettingsSection };
 

@@ -52,6 +52,7 @@ export interface ResolverCheck {
   backup: boolean;
 }
 export interface ConnectionReport {
+  peers?: { name: string; networks: string[]; handshakeAge: number | null }[];
   checkedAt: number;
   handshakeAge: number | null;
   internet: boolean;
@@ -62,9 +63,12 @@ export interface ConnectionReport {
 }
 
 export function connectionWarning(r: ConnectionReport) {
+  if (r.peers && !r.peers.some((p) => p.networks.includes("0.0.0.0/0")) && !r.internet)
+    return "No default IPv4 route. Only selected VPN networks and local exceptions are available.";
   if (r.resolvers.some((row) => !row.routed)) return "Some DNS routes do not use WireGuard. Pico skipped those requests.";
   if (r.internet && !r.lookup) return "Internet works, but the session cannot resolve names. Check the DNS servers below.";
   if (r.handshakeAge === null) return "No VPN handshake. Check the endpoint and whether another session is using the same key.";
+  if (r.peers?.some((p) => p.handshakeAge === null)) return "A tunnel has no handshake yet. Idle tunnels may stay quiet until used.";
   if (!r.lookup) return "The session could not resolve the test name.";
   if (!r.internet) return "DNS works. The internet test endpoint did not respond.";
   if (r.source === "fallback") return "The session is using backup DNS. Pico will switch back when the primary responds.";
@@ -115,7 +119,7 @@ export function dnsServers(choice: DnsChoice, vpn: { dns: string[]; ipv6: boolea
   const list = choice.provider === "vpn" ? vpn.dns : choice.provider === "custom" ? (choice.addresses ?? []) : DNS_PRESETS[choice.provider];
   if (!list.length || list.length > 8) throw Error("Choose between one and eight DNS addresses.");
   const ips = [...new Set(list.map(literal))];
-  if (!vpn.ipv6 && ips.some((ip) => ip.includes(":"))) throw Error("IPv6 DNS needs an IPv6 tunnel address and ::/0 in AllowedIPs.");
+  if (!vpn.ipv6 && ips.some((ip) => ip.includes(":"))) throw Error("IPv6 DNS needs an IPv6 tunnel address and a matching IPv6 route.");
   return ips;
 }
 

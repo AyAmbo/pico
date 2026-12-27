@@ -1,3 +1,4 @@
+import { importedResources } from "./skill-library";
 import { mkdirSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 import type { Inventory, InventoryCommand, InventoryExtension, InventoryPrompt, InventorySkill, InventoryTool } from "@shared/types";
@@ -29,6 +30,7 @@ interface HelperResolved {
 }
 
 export interface ResourceEntry {
+  group?: string;
   id: string;
   label: string;
   path: string;
@@ -66,6 +68,16 @@ export function extensionId(r: { path: string; source: string; baseDir: string |
 
 export class ResourceService {
   private cache = new Map<string, ProfileResources>();
+  private imported = new Map<string, ResourceEntry[]>();
+
+  reloadSkills(profileDir: string) {
+    try {
+      this.imported.set(profileDir, importedResources(profileDir));
+    } catch (e) {
+      this.imported.set(profileDir, []);
+      log.warn("Cannot load imported skills", e);
+    }
+  }
 
   constructor(private readonly sandbox: Sandbox) {}
 
@@ -85,11 +97,14 @@ export class ResourceService {
       });
       this.cache.set(profileDir, r);
     }
-    return r;
+    if (!this.imported.has(profileDir)) this.reloadSkills(profileDir);
+    const local = this.imported.get(profileDir)!;
+    return local.length ? { ...r, skills: [...r.skills, ...local] } : r;
   }
 
   /** Resolve extensions/skills/prompts with pi's own package manager (out of process). */
   async refresh(profileDir: string): Promise<ProfileResources> {
+    this.reloadSkills(profileDir);
     const agentDir = join(profileDir, "agent");
     mkdirSync(agentDir, { recursive: true });
     let raw: HelperResolved;
@@ -169,7 +184,7 @@ export class ResourceService {
     };
     this.cache.set(profileDir, result);
     writeJson(this.file(profileDir, "resources.json"), result);
-    return result;
+    return this.get(profileDir);
   }
 
   /** Attribute a pi sourceInfo to an extension id. */
@@ -248,6 +263,7 @@ export class ResourceService {
       enabledInPi: e.enabledInPi,
     }));
     const skills: InventorySkill[] = res.skills.map((s) => ({
+      group: s.group,
       id: s.id,
       name: s.name ?? s.label,
       path: s.path,

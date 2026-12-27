@@ -3,7 +3,12 @@ import { networkRates, parseNetworkFiles } from "../../src/main/container/overvi
 
 describe("container network overview", () => {
   it("counts interface and loopback traffic, avoids double counting WireGuard, and lists only TCP listeners", () => {
-    const devices = ["lo: 512 2 0 0 0 0 0 0 512 2 0 0 0 0 0 0", "tap0: 1230 4 0 0 0 0 0 0 444 3 0 0 0 0 0 0", "pico-wg: 400 2 0 0 0 0 0 0 100 1 0 0 0 0 0 0"];
+    const devices = [
+      "lo: 512 2 0 0 0 0 0 0 512 2 0 0 0 0 0 0",
+      "tap0: 1230 4 0 0 0 0 0 0 444 3 0 0 0 0 0 0",
+      "pico-wg12: 512 2 0 0 0 0 0 0 512 2 0 0 0 0 0 0",
+      "pico-wg: 400 2 0 0 0 0 0 0 100 1 0 0 0 0 0 0",
+    ];
     const tcp = [
       "0: 0100007F:0BB8 00000000:0000 0A 00000000:00000000",
       "1: 00000000000000000000000001000000:0BB8 00000000000000000000000000000000:0000 0A 00000000:00000000",

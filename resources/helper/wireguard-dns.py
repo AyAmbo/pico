@@ -2,6 +2,7 @@
 import concurrent.futures
 import json
 import os
+import re
 import socket
 import ssl
 import struct
@@ -18,7 +19,7 @@ def via_vpn(address, protocol, port):
         ["ip", "-j", "route", "get", address, "ipproto", protocol, "dport", str(port)],
         capture_output=True, timeout=2, check=False,
     )
-    return result.returncode == 0 and json.loads(result.stdout)[0].get("dev") == "pico-wg"
+    return result.returncode == 0 and bool(re.fullmatch(r"pico-wg[0-9]*", json.loads(result.stdout)[0].get("dev", "")))
 
 
 def receive(sock, size):
@@ -108,13 +109,14 @@ def internet():
         return False
 
 
-def handshake_age():
-    result = subprocess.run(["wg", "show", "pico-wg", "latest-handshakes"],
-                            capture_output=True, timeout=2, check=False)
-    if result.returncode or not result.stdout.strip():
-        return None
-    timestamp = int(result.stdout.split()[-1])
-    return max(0, int(time.time()) - timestamp) if timestamp else None
+def handshake_ages():
+    result = subprocess.run(["wg", "show", "all", "latest-handshakes"],
+                            capture_output=True, timeout=2, check=False, text=True)
+    ages = {}
+    for line in result.stdout.splitlines():
+        device, _, timestamp = line.split()
+        ages[device] = max(0, int(time.time()) - int(timestamp)) if int(timestamp) else None
+    return ages
 
 
 def check(primary, fallback, full):
@@ -133,8 +135,9 @@ def check(primary, fallback, full):
                 u, t = udp.result(), tcp.result() if tcp else None
                 rows.append(dict(address=ip, backup=backup, udp=u, tcp=t,
                                  routed=u != "blocked" and t != "blocked"))
-        return dict(resolvers=rows, internet=public.result() if public else False,
-                    handshakeAge=handshake_age() if full else None)
+        connected = public.result() if public else False
+        ages = handshake_ages() if full else {}
+        return dict(resolvers=rows, internet=connected, handshakes=ages, handshakeAge=ages.get("pico-wg"))
 
 
 print(json.dumps(check(**json.loads(sys.argv[1]))))

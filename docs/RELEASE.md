@@ -37,6 +37,8 @@ xvfb-run -a node tools/e2e/shared-session.mjs "$image"
 xvfb-run -a node tools/e2e/collaboration.mjs "$image"
 xvfb-run -a node tools/e2e/side-work.mjs "$image"
 xvfb-run -a node tools/e2e/long-chat.mjs "$image"
+xvfb-run -a node tools/e2e/thinking.mjs "$image"
+xvfb-run -a node tools/e2e/skills.mjs "$image"
 xvfb-run -a node tools/e2e/container-templates.mjs "$image"
 xvfb-run -a node tools/e2e/metrics-layout.mjs "$image"
 xvfb-run -a node tools/e2e/providers.mjs "$image"
@@ -50,11 +52,15 @@ The packaged test copies the AppImage into a separate temporary installation. Se
 
 Check prompt navigation, older pages and tool expansion after returning from Terminal. Test empty-response retries, denied writes, private copies and promotion. Confirm the collaboration test can answer and cancel a side question while a parent tool runs. Check a fresh profile for absent Pico tools, revoke an active grant and verify that a group change removes access. Inspect the panel and permission controls at 100%, 140% and 200% zoom in both themes.
 
+Open a streaming thinking block, scroll inside it and check both scroll positions across tool calls and the final reply. Import a sample ZIP with two skills. Verify the copied references, session and profile switches, editing, groups and the available pi commands.
+
 Verify the provider editor at 100%, 140% and 200% zoom. Check redaction, external file conflicts, backup recovery, model import from a LAN-only session and an idle restart.
 
 The power test hides the window, simulates system sleep notifications and stalls a model stream. On a laptop, also check display timeout, unplugging and reconnecting power during a turn, and the [desktop lid action](FAQ.md#laptop-sleep).
 
 Test the graphics preference after relaunch and with the command-line override. Verify that DNS lookups can fail independently of the WireGuard handshake and a TCP connection. Confirm the default never contacts a backup and that opt-in failover and recovery keep the same worker. Inspect the DNS controls and report at all three zoom levels.
+
+Test multiple WireGuard peers with separate routes, a private DNS server and overlapping LAN access. Confirm that losing a private tunnel leaves its routes unreachable. Check a setup without a default route too.
 
 Check that a pre-template session keeps its container on upgrade. Verify a template session keeps user tools across a mount change and offers a retry for an unavailable APT mirror. Check all nine model columns in both Metrics views at normal and enlarged interface sizes. Inspect chat, terminal, grants, profiles, containers and settings in the captured images. Check small windows, zoom, light and dark themes. Only copy reviewed screenshots into `docs/screenshots`. The dashboard may contain resource measurements from the test machine.
 

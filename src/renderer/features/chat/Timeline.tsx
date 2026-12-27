@@ -9,11 +9,11 @@ import { useApp } from "../../stores/app";
 import "./timeline.css";
 
 type Anchor = { key: string; offset: number };
-type View = { first?: string; anchor?: Anchor; expanded: Set<string>; details: Set<string> };
+type View = { first?: string; anchor?: Anchor; expanded: Set<string>; details: Map<string, number> };
 // Retain only entry IDs and offsets between tab switches, never transcript data.
 const views = new Map<string, View>();
 function remember(id: string) {
-  const view = views.get(id) ?? { expanded: new Set<string>(), details: new Set<string>() };
+  const view = views.get(id) ?? { expanded: new Set<string>(), details: new Map<string, number>() };
   views.delete(id);
   views.set(id, view);
   if (views.size > 50) views.delete(views.keys().next().value!);
@@ -104,6 +104,22 @@ export function Timeline({
   const [atBottom, setAtBottom] = useState(!view.anchor);
   const [current, setCurrent] = useState(Math.max(0, prompts.length - 1));
   const scroll = useRef<HTMLDivElement>(null);
+  const reading = useRef<Anchor | null>(null);
+  const release = () => {
+    reading.current = null;
+  };
+  const restore = useCallback(() => {
+    const el = scroll.current;
+    if (!el) return;
+    if (stick.current) {
+      reading.current = null;
+      el.scrollTop = el.scrollHeight;
+    } else if (reading.current) {
+      const { key, offset } = reading.current;
+      const thought = el.querySelector<HTMLElement>('[data-thought="' + CSS.escape(key) + '"]');
+      if (thought) el.scrollTop += thought.getBoundingClientRect().top - el.getBoundingClientRect().top - offset;
+    }
+  }, [stick]);
   const [target, setTarget] = useState<Anchor | undefined>(view.anchor);
   const rows = useMemo(() => foldTurns(items, mode, busy, expanded, metrics, breaks), [items, mode, busy, expanded, metrics, breaks]);
   const virtual = rows.length > 60;
@@ -121,7 +137,7 @@ export function Timeline({
   const track = useCallback(() => {
     const el = scroll.current;
     if (!el || target) return;
-    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+    const near = !reading.current && el.scrollHeight - el.scrollTop - el.clientHeight < 48;
     stick.current = near;
     setAtBottom(near);
     const node = near ? null : nodeInView(el);
@@ -144,6 +160,7 @@ export function Timeline({
     const el = scroll.current;
     if (!el) return;
     if (target) {
+      release();
       const i = offsets.get(target.key);
       if (i == null) {
         setTarget(undefined);
@@ -165,19 +182,37 @@ export function Timeline({
       });
       return () => cancelAnimationFrame(frame);
     }
-    if (stick.current) el.scrollTop = el.scrollHeight;
+    restore();
     track();
-  }, [target, offsets, virtual, list, height, track, stick, view, list.range?.startIndex, list.range?.endIndex]);
+  }, [target, offsets, virtual, list, height, restore, track, stick, view, list.range?.startIndex, list.range?.endIndex]);
   useLayoutEffect(() => {
     const el = scroll.current!;
-    const observer = new ResizeObserver(() => {
-      if (stick.current) el.scrollTop = el.scrollHeight;
-    });
+    const observer = new ResizeObserver(restore);
     observer.observe(el.firstElementChild!);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [stick]);
+  }, [restore]);
 
+  // A thought moves from the live tail into a measured row. Keep its header
+  // under the reader until they navigate again, even if the answer grows.
+  const readThought = (node: HTMLElement) => {
+    const el = scroll.current!;
+    const key = node.dataset.thought;
+    if (!key || node.classList.contains("open")) {
+      release();
+      return;
+    }
+    const offset = node.getBoundingClientRect().top - el.getBoundingClientRect().top;
+    reading.current = { key, offset: Math.min(offset, Math.max(0, el.clientHeight - 200)) };
+    stick.current = false;
+    setAtBottom(false);
+    const prompt = prompts.at(-1);
+    const row = node.closest<HTMLElement>("[data-row]")?.dataset.row;
+    if (busy && prompt && (!row || (offsets.get(row) ?? -1) > (offsets.get(prompt.key) ?? -1))) {
+      view.expanded = new Set(expanded).add("fold-" + prompt.key);
+      setExpanded(view.expanded);
+    }
+  };
   const go = useCallback(
     (p?: PromptMark) => {
       if (!p) return;
@@ -296,7 +331,24 @@ export function Timeline({
         </div>
       )}
       {picker && <PromptList prompts={prompts} go={go} close={() => setPicker(false)} />}
-      <div className="chat-scroll" ref={scroll} onScroll={track}>
+      <div
+        className="chat-scroll"
+        ref={scroll}
+        onScroll={track}
+        onWheelCapture={(e) => {
+          if (!(e.target as Element).closest(".thinking-body")) release();
+        }}
+        onPointerDownCapture={(e) => {
+          if (!(e.target as Element).closest(".thinking")) release();
+        }}
+        onKeyDownCapture={(e) => {
+          if (["PageUp", "PageDown", "ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) release();
+        }}
+        onClickCapture={(e) => {
+          const thought = (e.target as Element).closest(".thinking-head")?.closest<HTMLElement>("[data-thought]");
+          if (thought) readThought(thought);
+        }}
+      >
         <div className="chat-inner" style={{ fontSize: "var(--chat-font)" }}>
           {startAt > 0 && (
             <button
@@ -329,6 +381,7 @@ export function Timeline({
         <button
           className="jump-bottom"
           onClick={() => {
+            release();
             stick.current = true;
             const el = scroll.current!;
             el.scrollTop = el.scrollHeight;

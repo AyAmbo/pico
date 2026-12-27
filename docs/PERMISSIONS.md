@@ -14,11 +14,28 @@ Removing access can interrupt a running task. If pico cannot confirm that a cont
 
 | Section | What it controls |
 | --- | --- |
-| **Pi** | Built-in tools such as `read`, `edit` and `bash` |
+| **Pi** | Built-in tools such as `read`, `edit` and `bash`, plus standalone skills |
 | **Extensions** | Installed extensions and the tools, commands, skills and templates they provide |
 | **Pico** | Optional [agent guidance, settings requests and access to other sessions](COLLABORATION.md#pico-permissions) |
 
 Choose **Allow**, **Ask** or **Off** for a tool. With **Ask**, review the call in the conversation and approve it once, approve it for the session or deny it. For example, choose **Ask** for `bash` if you want to review shell commands before they run.
+
+## Import and manage skills
+
+A skill is a set of instructions in a `SKILL.md` file. For a ZIP of skills, use the skill library. Use **Extensions** for packages that load code into pi.
+
+1. For one session, open **Permissions → Pi → Skills → Import & manage skills**. For the whole profile, open **Settings → Skills**.
+2. Select **Import ZIP or SKILL.md** or **Import folder**. Choose the ZIP or folder to keep references and scripts with each skill. Selecting just `SKILL.md` copies only that file.
+3. Review the instructions and file list. Select the skills to copy and optionally enter a group. **Enable for this session** starts checked. Profile imports start disabled unless you choose to enable them.
+4. If pi is already running, use the restart button to reload commands after the current turn. Type `/skill:` in Chat or Terminal and choose the skill.
+
+Click a skill’s name to preview or edit its instructions and group. Those changes affect the profile copy in every session. The source stays unchanged. Removing a skill moves its copy to `removed-skills` inside the profile.
+
+Toggle individual skills or a whole group. In a session, use the reset arrow to follow the profile default again. Manage skills that came with an extension under **Permissions → Extensions**.
+
+Import trusted skills only. The importer copies files without running scripts. Once enabled, instructions can ask the agent to use its tools. Turning a skill off controls pi’s skill list and command access. A shell with access to the profile may still read those files.
+
+Use a UTF-8 `SKILL.md` with a YAML header containing `name` and `description`. The name becomes the command and must be unique. Imports accept up to 1,500 entries and 32 MB in total, with a 512 KB limit per `SKILL.md`. Links and special files are unsupported.
 
 ## Extensions
 

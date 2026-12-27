@@ -24,7 +24,8 @@
   padding: 20px 24px 28px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  /* Match the row padding when a pending reply moves into the transcript. */
+  gap: 12px;
   line-height: 1.6;
 }
 .chat-empty {
@@ -575,6 +576,7 @@
   padding: 5px 12px;
 }
 .thinking-body {
+  overscroll-behavior: contain;
   padding: 0 14px 10px;
   color: var(--text-2);
   font-size: 0.9em;

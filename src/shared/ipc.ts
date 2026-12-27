@@ -1,4 +1,5 @@
 // Single source of truth for renderer <-> main communication.
+import type { SkillAction, SkillReview } from "./skills";
 import type { CatalogModel, ModelDraft, ModelSnapshot, ProbeRequest, ProbeResult } from "./model-config";
 import type { TemplateDraft, ContainerTemplate, TemplateCatalog, SoftwareInfo } from "./templates";
 import type {
@@ -77,6 +78,8 @@ export interface SessionSnapshot {
 }
 
 export interface StreamState {
+  /** Stable Pi timestamp shared by the partial, pending and saved message. */
+  messageTs?: number;
   /** Partial assistant content blocks */
   content: StreamBlock[];
   startedAt: number;
@@ -235,6 +238,10 @@ export interface IpcRequests {
   "grants:update": [{ sessionId: string | null; grantId: string; mode?: "ro" | "rw"; reapprove?: boolean }, PermissionTree];
   "grants:remove": [{ sessionId: string | null; grantId: string }, PermissionTree];
 
+  "skills:pick": [{ profileId: string; folder: boolean }, SkillReview | null];
+  "skills:read": [{ profileId: string; name: string }, { name: string; text: string; group: string }];
+  "skills:change": [{ profileId: string; sessionId: string | null; action: SkillAction }, PermissionTree];
+  "skills:discard": [void, void];
   "policy:get": [{ sessionId: string | null }, PermissionTree];
   "policy:setDefault": [{ patch: Partial<Policy> }, PermissionTree];
   "policy:setOverride": [{ sessionId: string; override: PolicyOverride }, PermissionTree];
@@ -419,6 +426,10 @@ export const IPC_REQUEST_CHANNELS = [
   "grants:add",
   "grants:update",
   "grants:remove",
+  "skills:pick",
+  "skills:read",
+  "skills:change",
+  "skills:discard",
   "policy:get",
   "policy:setDefault",
   "policy:setOverride",

@@ -65,13 +65,11 @@
 }
 .timeline-list {
   position: relative;
+  margin-bottom: -12px;
 }
 .timeline-row {
   min-width: 0;
   padding-bottom: 12px;
-}
-.timeline-list:last-child {
-  margin-bottom: -12px;
 }
 .prompt-search {
   width: 100%;

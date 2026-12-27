@@ -61,7 +61,8 @@ function Results({ report: r }: { report: ConnectionReport }) {
       </div>
       <div className="dns-checks">
         <div>
-          VPN handshake<b>{r.handshakeAge === null ? "None" : r.handshakeAge + " s ago"}</b>
+          {r.peers ? "Primary handshake" : "VPN handshake"}
+          <b>{r.handshakeAge === null ? "None" : r.handshakeAge + " s ago"}</b>
         </div>
         <div>
           Internet · TLS<b>{r.internet ? "Connected" : "Failed"}</b>
@@ -70,6 +71,20 @@ function Results({ report: r }: { report: ConnectionReport }) {
           Session DNS<b>{r.lookup ? "Resolved" : "Failed"}</b>
         </div>
       </div>
+      {r.peers && (
+        <>
+          <b>Tunnel handshakes</b>
+          {r.peers.map((peer, i) => (
+            <div className="dns-result vpn-peer" key={i}>
+              <div className="grow">
+                <strong>{peer.name}</strong>
+                <div className="hint">{peer.networks.join(" · ")}</div>
+              </div>
+              <span>{peer.handshakeAge === null ? "None yet" : peer.handshakeAge + " s ago"}</span>
+            </div>
+          ))}
+        </>
+      )}
       <div className="row wrap">
         <b className="grow">DNS servers</b>
         <span className="hint">Tested at {new Date(r.checkedAt).toLocaleTimeString()}</span>

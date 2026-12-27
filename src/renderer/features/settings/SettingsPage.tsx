@@ -16,8 +16,10 @@ import {
   RefreshCw,
   Settings as SettingsIcon,
   Shield,
+  Sparkles,
   Sun,
 } from "lucide-react";
+import { SkillLibrary } from "../skills/SkillLibrary";
 import { Providers } from "../providers/Providers";
 import { call, invoke } from "../../lib/api";
 import { useApp } from "../../stores/app";
@@ -38,6 +40,7 @@ const SECTIONS: { id: SettingsSection; label: string; icon: React.ReactNode }[] 
   { id: "runtime", label: "pi runtime", icon: <Cpu size={16} /> },
   { id: "containers", label: "Containers", icon: <Box size={16} /> },
   { id: "templates", label: "Container templates", icon: <Layers3 size={16} /> },
+  { id: "skills", label: "Skills", icon: <Sparkles size={16} /> },
   { id: "permissions", label: "Permissions", icon: <Shield size={16} /> },
   { id: "access", label: "Folder access", icon: <FolderOpen size={16} /> },
   { id: "sessions", label: "Sessions", icon: <SettingsIcon size={16} /> },
@@ -435,6 +438,7 @@ export function SettingsPage({ section }: { section?: SettingsSection }) {
             {cur === "runtime" && <Runtime />}
             {cur === "containers" && <Containers />}
             {cur === "templates" && <TemplateSettings key={profileId} />}
+            {cur === "skills" && <SkillLibrary key={profileId} />}
             {cur === "permissions" && (
               <>
                 <p className="muted view-desc">Defaults for every session in this profile. Sessions can override any value in their Permissions tab.</p>

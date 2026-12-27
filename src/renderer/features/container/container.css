@@ -241,3 +241,24 @@
 .dns-result > span strong {
   color: var(--text-2);
 }
+.vpn-route {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  align-items: start;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+.vpn-route .field {
+  font-size: 12px;
+  min-width: 0;
+}
+.vpn-route .row {
+  align-self: center;
+}
+.vpn-route .input {
+  min-height: 32px;
+}
+.vpn-route select.input {
+  flex: 1;
+}

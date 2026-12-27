@@ -3,7 +3,7 @@ import { openSide } from "../session/side";
 import { MessagesSquare } from "lucide-react";
 import { useUi } from "../../stores/ui";
 import { useApp } from "../../stores/app";
-import { createContext, memo, useContext, useState } from "react";
+import { createContext, memo, useCallback, useContext, useState } from "react";
 import {
   ScanText,
   AlertCircle,
@@ -144,7 +144,7 @@ function DiffView({ edits }: { edits: { oldText: string; newText: string }[] }) 
 
 // Virtual rows can unmount when scrolling. Remember explicit disclosures
 // per transcript without keeping their bodies or decoded images mounted.
-export const OpenDetails = createContext<Set<string> | null>(null);
+export const OpenDetails = createContext<Map<string, number> | null>(null);
 function useDisclosure(key?: string) {
   const keys = useContext(OpenDetails);
   const [open, setOpen] = useState(() => !!key && !!keys?.has(key));
@@ -152,7 +152,7 @@ function useDisclosure(key?: string) {
     open,
     (value: boolean) => {
       if (keys && key) {
-        if (value) keys.add(key);
+        if (value) keys.set(key, 0);
         else keys.delete(key);
       }
       setOpen(value);
@@ -234,15 +234,32 @@ export function ToolCard({
 
 export function ThinkingBlock({ text, live, detail }: { text: string; live?: boolean; detail?: string }) {
   const [open, setOpen] = useDisclosure(detail);
+  const positions = useContext(OpenDetails);
+  const restoreScroll = useCallback(
+    (el: HTMLDivElement | null) => {
+      if (el && detail) el.scrollTop = positions?.get(detail) ?? 0;
+    },
+    [positions, detail],
+  );
   if (!text.trim() && !live) return null;
   return (
-    <div className={`thinking${open ? " open" : ""}`}>
+    <div className={`thinking${open ? " open" : ""}`} data-thought={detail}>
       <button className="thinking-head" onClick={() => setOpen(!open)} aria-expanded={open}>
         <Brain size={14} />
         <span>{live ? "Thinking…" : "Thought process"}</span>
         <ChevronDown size={14} className={`chev${open ? " open" : ""}`} />
       </button>
-      {open && <div className="thinking-body">{text}</div>}
+      {open && (
+        <div
+          className="thinking-body"
+          ref={restoreScroll}
+          onScroll={(e) => {
+            if (detail && positions?.has(detail)) positions.set(detail, e.currentTarget.scrollTop);
+          }}
+        >
+          {text}
+        </div>
+      )}
     </div>
   );
 }
@@ -448,25 +465,21 @@ function AssistantBody({
   live,
   runningTools,
 }: {
-  messageId?: string;
+  messageId?: string | number;
   content: ContentBlock[] | StreamState["content"];
   toolResults?: Record<string, PiMessage>;
   live?: boolean;
   runningTools?: StreamState["runningTools"];
 }) {
+  let thought = 0;
   return (
     <>
       {content.map((c, i) => {
         if (c.type === "text") return c.text ? <Markdown key={i} text={c.text} /> : null;
-        if (c.type === "thinking")
-          return (
-            <ThinkingBlock
-              key={i}
-              detail={messageId ? "thinking:" + messageId + ":" + i : undefined}
-              text={c.thinking}
-              live={live && i === content.length - 1}
-            />
-          );
+        if (c.type === "thinking") {
+          const key = "thinking:" + messageId + ":" + thought++;
+          return <ThinkingBlock key={key} detail={messageId != null ? key : undefined} text={c.thinking} live={live && i === content.length - 1} />;
+        }
         if (c.type === "toolCall") {
           const id = c.id;
           const args = "arguments" in c ? c.arguments : safeParse((c as { argsText: string }).argsText);
@@ -534,7 +547,7 @@ export const AssistantMessage = memo(function AssistantMessage({
       {raw ? (
         <pre className="raw">{rawMessageText(message)}</pre>
       ) : (
-        <AssistantBody messageId={entry?.id} content={content} toolResults={toolResults} runningTools={runningTools} />
+        <AssistantBody messageId={message.timestamp ?? entry?.id} content={content} toolResults={toolResults} runningTools={runningTools} />
       )}
       {errored && (
         <div className={`msg-error${message.stopReason === "aborted" ? " aborted" : ""}`}>
@@ -590,7 +603,7 @@ export function StreamingMessage({ stream }: { stream: StreamState }) {
   return (
     <div className="msg assistant streaming">
       {hasContent ? (
-        <AssistantBody content={stream.content} live runningTools={stream.runningTools} />
+        <AssistantBody messageId={stream.messageTs} content={stream.content} live runningTools={stream.runningTools} />
       ) : (
         stream.runningTools.map((t) => (
           <ToolCard

@@ -25,7 +25,7 @@ export function parseNetworkFiles(text: string) {
   const listening = new Set<number>();
   for (const line of text.split("\n")) {
     const device = /^\s*([^\s:]+):\s+((?:\d+\s+){15}\d+)\s*$/.exec(line);
-    if (device && device[1] !== "pico-wg") {
+    if (device && !/^pico-wg\d*$/.test(device[1]!)) {
       // WireGuard's outer interface already counts the same traffic. Keep loopback for previews.
       const fields = device[2]!.split(/\s+/);
       received += Number(fields[0]);

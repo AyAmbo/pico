@@ -124,6 +124,8 @@ export interface BridgePolicyFile {
 export type NetworkMode = "full" | "lan" | "lan-allowlist" | "wireguard";
 
 export interface WireGuardProfile {
+  allowedIPs: string[];
+  listenPort?: number;
   id: string;
   name: string;
   dns: string[];
@@ -145,6 +147,7 @@ export interface PortForwardStatus extends PortForward {
 export interface ContainerConfig {
   network: NetworkMode;
   wireGuardProfileId: string | null;
+  wireGuardRoutes: import("./vpn-routes").VpnRoute[];
   wireGuardDns: import("./wireguard").DnsSettings;
   /** TCP ports reachable directly on Podman's host while WireGuard is active. */
   wireGuardHostPorts: number[];
@@ -447,6 +450,8 @@ export interface InventoryExtension {
   enabledInPi: boolean;
 }
 export interface InventorySkill {
+  /** Present on skills managed by pico, including the ungrouped empty string. */
+  group?: string;
   id: string;
   name: string;
   path: string;

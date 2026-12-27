@@ -9,6 +9,7 @@ import { useApp } from "../../stores/app";
 import { Segmented, Spinner, Toggle } from "../../components/primitives";
 import { toast } from "../../stores/ui";
 import { confirmDialog } from "../../components/dialogs";
+import { WireGuardRoutes } from "./WireGuardRoutes";
 import { WireGuardDns } from "./WireGuardDns";
 import { SessionSoftware } from "./SessionSoftware";
 import { PortForwardPanel } from "./PortForwardPanel";
@@ -208,7 +209,7 @@ export function ContainerSettings({ sessionId, info }: { sessionId: string | nul
             : network === "lan"
               ? "Only the local network is reachable. Use a LAN model and a local APT mirror or .deb files. DNS is off by default."
               : network === "wireguard"
-                ? "Internet traffic, including APT downloads and DNS, goes through WireGuard. You can allow direct connections to local services below."
+                ? "Choose the primary VPN for internet access and DNS defaults. Add tunnels for individual networks below."
                 : "Local network plus the hosts below (HTTP and HTTPS). Enable model provider APIs for cloud models. Add deb.debian.org to allow Debian package downloads."}
         </p>
         {network === "wireguard" && (
@@ -234,7 +235,7 @@ export function ContainerSettings({ sessionId, info }: { sessionId: string | nul
                   <option value={cfg.wireGuardProfileId}>Configuration missing</option>
                 )}
                 {vpnProfiles.map((profile) => (
-                  <option key={profile.id} value={profile.id}>
+                  <option key={profile.id} value={profile.id} disabled={cfg.wireGuardRoutes.some((r) => r.profileId === profile.id)}>
                     {profile.name}
                   </option>
                 ))}
@@ -251,19 +252,36 @@ export function ContainerSettings({ sessionId, info }: { sessionId: string | nul
                   await update({ network: "wireguard", wireGuardProfileId: profile.id });
                 }}
               >
-                <Plus size={14} /> Import .conf
+                <Plus size={14} /> {vpn ? "Import primary" : "Import .conf"}
               </button>
             </div>
             <span className="hint">
-              Use a full-tunnel client configuration. Give simultaneous sessions distinct WireGuard keys to avoid competing for the same peer.
+              {vpn && (
+                <>
+                  {vpn.allowedIPs.includes("0.0.0.0/0") ? "Primary" : "No default IPv4 route"} · {vpn.allowedIPs.join(" · ")}
+                  <br />
+                </>
+              )}
+              Give simultaneous sessions distinct WireGuard keys to avoid competing for the same peer.
             </span>
           </div>
         )}
         {network === "wireguard" && vpn && (
+          <WireGuardRoutes
+            key={JSON.stringify([sessionId, vpn.id, cfg.wireGuardRoutes])}
+            primary={vpn}
+            profiles={vpnProfiles}
+            value={cfg.wireGuardRoutes}
+            add={(list) => setVpnProfiles((prev) => [...prev, ...list].sort((a, b) => a.name.localeCompare(b.name)))}
+            reset={resetBtn("wireGuardRoutes")}
+            save={(wireGuardRoutes) => update({ wireGuardRoutes })}
+          />
+        )}
+        {network === "wireguard" && vpn && (
           <WireGuardDns
-            key={JSON.stringify([sessionId, vpn.id, cfg.wireGuardDns])}
+            key={JSON.stringify([sessionId, vpn.id, cfg.wireGuardDns, cfg.wireGuardRoutes])}
             sessionId={sessionId}
-            profile={vpn}
+            profile={{ ...vpn, ipv6: vpn.ipv6 || cfg.wireGuardRoutes.some((r) => r.networks.some((net) => net.includes(":"))) }}
             value={cfg.wireGuardDns}
             info={info}
             reset={resetBtn("wireGuardDns")}

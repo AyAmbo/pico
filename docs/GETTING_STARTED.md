@@ -6,12 +6,12 @@ pico runs on **Linux x86_64**. The AppImage includes Electron and pi. You need [
 
 ## Run the AppImage
 
-Download `pico-0.1.19-x86_64.AppImage` and its `.sha256` file from **Releases**. Put both in a writable folder and open a terminal there. You can also [build them from source](BUILD.md).
+Download `pico-0.1.20-x86_64.AppImage` and its `.sha256` file from **Releases**. Put both in a writable folder and open a terminal there. You can also [build them from source](BUILD.md).
 
 ```bash
-sha256sum -c pico-0.1.19-x86_64.AppImage.sha256
-chmod +x pico-0.1.19-x86_64.AppImage
-./pico-0.1.19-x86_64.AppImage
+sha256sum -c pico-0.1.20-x86_64.AppImage.sha256
+chmod +x pico-0.1.20-x86_64.AppImage
+./pico-0.1.20-x86_64.AppImage
 ```
 
 Check that `sha256sum` prints **OK** before you launch the file. A checksum helps detect a damaged download. Only use builds from a source you trust.

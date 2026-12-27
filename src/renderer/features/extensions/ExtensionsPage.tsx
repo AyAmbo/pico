@@ -79,6 +79,12 @@ export function ExtensionsPage() {
               Packages bundle extensions, skills, prompt templates and themes. Use <code>npm:name</code>, <code>git:github.com/user/repo</code>, an https URL or
               a local path. Installs only affect the active profile.
             </p>
+            <p className="sub">
+              Have a skill ZIP or SKILL.md?{" "}
+              <button className="btn sm" onClick={() => navigate({ kind: "page", page: "settings", section: "skills" })}>
+                Open Skills
+              </button>
+            </p>
             <div className="row wrap">
               <input
                 className="input grow package-source"

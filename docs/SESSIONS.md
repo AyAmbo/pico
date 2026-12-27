@@ -33,6 +33,8 @@ operating-system terminal, such as a separate full-screen editor, can behave dif
 
 **Standard** shows the current turn as it happens. Finished work folds into a line between your prompt and the answer. Click it to see intermediate messages and tool calls. Click a tool to inspect its output. Errors and branch choices stay visible.
 
+Open a thinking block to pause automatic scrolling. It stays expanded and keeps your place as a tool starts or the turn finishes. Use **Jump to latest** to follow new output again.
+
 Use the menu at the top right of Chat for **Compact** (also fold earlier steps during a run) or **Detailed** (show each step). The display preference applies across sessions. Changing the view leaves the transcript and model context intact.
 
 Chat initially shows up to 24 recent prompts since the latest compaction. Select **Load earlier messages** at the top for another page. The prompt counter opens a searchable list across the active branch. The marks on the right preview prompts on hover and jump on click. Long histories show a sample of marks. Use the list for any prompt. Chat keeps your place, draft and expanded turns when you visit Terminal.

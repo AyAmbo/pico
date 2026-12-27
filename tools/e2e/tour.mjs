@@ -452,7 +452,7 @@ try {
   await sleep(1800);
   await shot("containers");
   await page.click('[aria-label="Extensions"]');
-  await sleep(2500);
+  await page.locator(".ext-card").filter({ hasText: "demo-ext" }).first().waitFor({ timeout: 60_000 });
   await shot("extensions");
   await page.click('[aria-label="Settings"]');
   await sleep(600);

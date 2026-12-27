@@ -6,7 +6,7 @@ import type { Podman } from "./podman";
 import type { WireGuardLaunch } from "./wireguard";
 
 type Servers = Pick<WireGuardLaunch, "dns" | "fallback">;
-type Probe = Pick<ConnectionReport, "resolvers" | "handshakeAge" | "internet">;
+type Probe = Pick<ConnectionReport, "resolvers" | "handshakeAge" | "internet"> & { handshakes?: Record<string, number | null> };
 
 /** Only the trusted, read-only helper runs the probe. Pass IPs, never the WireGuard configuration. */
 export async function probeDns(podman: Podman, resources: string, helper: string, servers: Servers, full: boolean): Promise<Probe> {

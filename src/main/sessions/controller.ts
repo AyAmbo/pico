@@ -82,6 +82,7 @@ const UI_DIALOG_METHODS = new Set(["select", "confirm", "input", "editor"]);
 export interface EffectiveNet {
   mode: string;
   wireGuardProfileId?: string | null;
+  wireGuardRoutes?: ContainerConfig["wireGuardRoutes"];
   wireGuardDns?: ContainerConfig["wireGuardDns"];
   wireGuardHostPorts?: number[];
   subnets: string[];
@@ -708,6 +709,7 @@ export class SessionController {
           net: {
             mode: cmdInput.container.network,
             wireGuardProfileId: cmdInput.wireGuard ? cmdInput.container.wireGuardProfileId : undefined,
+            wireGuardRoutes: cmdInput.wireGuard ? cmdInput.container.wireGuardRoutes : undefined,
             wireGuardDns: cmdInput.wireGuard ? cmdInput.container.wireGuardDns : undefined,
             wireGuardHostPorts: cmdInput.wireGuard ? cmdInput.container.wireGuardHostPorts : undefined,
             subnets: cmdInput.lanSubnets,
@@ -1242,7 +1244,7 @@ export class SessionController {
       case "message_start": {
         const m = rec.message as PiMessage | undefined;
         if (m?.role === "assistant") {
-          this.stream = newStream(now);
+          this.stream = { ...newStream(now), messageTs: m.timestamp };
           this.pushStream();
         } else if (m && (m.role === "user" || m.role === "bashExecution" || m.role === "custom")) {
           this.queuePending(m);

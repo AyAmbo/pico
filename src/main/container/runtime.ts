@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { DnsMonitor, probeDns } from "./dns";
 import type { ConnectionReport, DnsStatus } from "@shared/wireguard";
@@ -65,7 +66,9 @@ export class ContainerRuntime {
     ) {
       throw Error("The connection changed during the test. Try again.");
     }
-    return { ...report, checkedAt: Date.now(), active: status.active, source: status.source, lookup: lookup.code === 0 && !!lookup.stdout.trim() };
+    const { handshakes, ...checks } = report;
+    const peers = network.wireGuard.tunnels?.map(({ name, networks }, i) => ({ name, networks, handshakeAge: handshakes?.["pico-wg" + (i || "")] ?? null }));
+    return { ...checks, peers, checkedAt: Date.now(), active: status.active, source: status.source, lookup: lookup.code === 0 && !!lookup.stdout.trim() };
   }
 
   /** Inspect by name, then act on the checked ID. A helper must belong to this particular session. */
@@ -140,18 +143,25 @@ export class ContainerRuntime {
     session: Owned | null,
     onLog?: (s: string) => void,
   ): Promise<string> {
-    if (helper?.state === "running" && (await this.podman.waitReady(helper.id, 1000))) return helper.id;
+    const vpn = network.wireGuard;
+    if (helper?.state === "running" && (await this.podman.waitReady(helper.id, 1000))) {
+      // The base interface can be ready before the optional route setup finishes.
+      if (!vpn?.tunnels || (await this.podman.exec(["exec", helper.id, "cmp", "-s", "/run/pico-vpn-init", "/run/pico-vpn-routes"])).code === 0)
+        return helper.id;
+    }
 
     // A stopped or partially initialized helper needs a fresh network namespace. A running
     // session would still be attached to the old one, so restart it after setup completes.
     if (session) await this.stopOne(session);
     if (helper) await this.stopOne(helper);
     const id = await this.start(helper, network.runArgs, onLog);
-    const vpn = network.wireGuard;
     if (vpn) {
-      const r = await this.podman.exec(["exec", "-i", "--user", "0", id, "/usr/local/bin/pico-wireguard", ...vpn.args], {
-        input: vpn.config,
-        timeoutMs: 20_000,
+      const command = vpn.tunnels
+        ? ["/usr/bin/python3", "-I", "-S", "-c", readFileSync(resolve(this.resources, "helper", "wireguard-routes.py"), "utf8")]
+        : ["/usr/local/bin/pico-wireguard", ...vpn.args];
+      const r = await this.podman.exec(["exec", "-i", "--user", "0", id, ...command], {
+        input: vpn.tunnels ? JSON.stringify(vpn.tunnels) : vpn.config,
+        timeoutMs: 20_000 + (vpn.tunnels?.length ?? 0) * 2000,
       });
       if (r.code !== 0) throw new Error(`Could not start WireGuard. Check the configuration and Podman support for kernel WireGuard. ${r.stderr.trim()}`);
     }

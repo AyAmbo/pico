@@ -1,3 +1,4 @@
+import { SkillLibrary } from "../pi/skill-library";
 import { probeModels } from "../pi/model-probe";
 import { fields, stringValue, parseModels } from "@shared/model-config";
 import { TemplateStore, readTemplateFile } from "../container/templates";
@@ -65,7 +66,8 @@ export function registerIpc(s: Services, windows: WindowManager): void {
     if (!d) throw new Error("No active profile");
     return d;
   };
-  const providerDir = (profileId: string) => {
+  const library = new SkillLibrary();
+  const checkedProfileDir = (profileId: string) => {
     if (sess().activeProfile?.id !== id(profileId, "profileId")) throw new Error("Active profile changed.");
     return profileDir();
   };
@@ -321,6 +323,49 @@ export function registerIpc(s: Services, windows: WindowManager): void {
       }),
     "grants:remove": (p) => sess().removeGrant(p.sessionId ? id(p.sessionId) : null, id(p.grantId)),
 
+    "skills:pick": async (p) => {
+      const dir = checkedProfileDir(p.profileId);
+      library.discard();
+      const options: Electron.OpenDialogOptions = p.folder
+        ? { title: "Choose a skill folder", properties: ["openDirectory"] }
+        : { title: "Choose a skill ZIP or SKILL.md", properties: ["openFile"], filters: [{ name: "Pi skills", extensions: ["zip", "md"] }] };
+      const win = getWindow();
+      const r = await (win ? dialog.showOpenDialog(win, options) : dialog.showOpenDialog(options));
+      if (r.canceled || !r.filePaths[0]) return null;
+      checkedProfileDir(p.profileId);
+      return library.review(dir, r.filePaths[0]);
+    },
+    "skills:discard": () => library.discard(),
+    "skills:read": (p) => library.read(checkedProfileDir(p.profileId), id(p.name)),
+    "skills:change": async (p) => {
+      const dir = checkedProfileDir(p.profileId),
+        sessionId = p.sessionId ? id(p.sessionId) : null;
+      const tree = sess().permissionTree(sessionId);
+      const a = p.action;
+      if (a.kind === "import") {
+        library.install(
+          dir,
+          a,
+          tree.inventory.skills.map((x) => x.name),
+        );
+        sess().reloadSkills();
+      } else if (a.kind === "edit" || a.kind === "remove") {
+        library.change(dir, a);
+        sess().reloadSkills();
+        return sess().permissionTree(sessionId);
+      } else if (a.kind !== "set") throw Error("Invalid skill action.");
+      const next = sess().permissionTree(sessionId);
+      if (a.kind === "import" && !a.enable) return next;
+      const keys = next.inventory.skills.filter((sk) => sk.group !== undefined && a.names.includes(sk.name)).map((sk) => sk.id);
+      if (!keys.length || keys.length !== a.names.length) throw Error("The skill library changed. Refresh and retry.");
+      const policy = sessionId ? next.override : next.defaults;
+      const skills = { ...policy?.skills };
+      for (const key of keys) {
+        if (a.enable === null) delete skills[key];
+        else skills[key] = a.enable === true;
+      }
+      return sessionId ? sess().setOverride(sessionId, { ...next.override, skills }) : sess().setDefaults({ skills });
+    },
     "policy:get": (p) => sess().permissionTree(p.sessionId ? id(p.sessionId) : null),
     "policy:setDefault": (p) => sess().setDefaults(obj(p.patch)),
     "policy:setOverride": (p) => sess().setOverride(id(p.sessionId), obj(p.override)),
@@ -408,9 +453,9 @@ export function registerIpc(s: Services, windows: WindowManager): void {
 
     "providers:list": () => s.providers.list(profileDir()),
     "providers:setApiKey": async (p) => {
-      const dir = providerDir(p.profileId);
+      const dir = checkedProfileDir(p.profileId);
       await s.providers.setApiKey(dir, token(p.provider, "provider"), p.apiKey == null ? null : str(p.apiKey, "apiKey", 10_000));
-      providerDir(p.profileId);
+      checkedProfileDir(p.profileId);
       // The provider list feeds the LAN allowlist: re-check container networks (restrictions apply now),
       // then restart running pi processes, which keep credentials in memory.
       try {
@@ -418,22 +463,22 @@ export function registerIpc(s: Services, windows: WindowManager): void {
       } finally {
         s.sessions.restartRunning();
       }
-      return s.providers.list(providerDir(p.profileId));
+      return s.providers.list(checkedProfileDir(p.profileId));
     },
     "providers:loginTerminal": (p) => {
-      providerDir(p.profileId);
+      checkedProfileDir(p.profileId);
       return s.startLoginTerminal(token(p.provider, "provider"));
     },
     "providers:models": () => s.providers.models(profileDir()),
-    "providers:inventory": (p) => s.providers.inventory(providerDir(p.profileId)),
-    "providers:config": (p) => s.providers.files.snapshot(providerDir(p.profileId)),
-    "providers:backup": (p) => s.providers.files.previous(providerDir(p.profileId)),
+    "providers:inventory": (p) => s.providers.inventory(checkedProfileDir(p.profileId)),
+    "providers:config": (p) => s.providers.files.snapshot(checkedProfileDir(p.profileId)),
+    "providers:backup": (p) => s.providers.files.previous(checkedProfileDir(p.profileId)),
     "providers:validate": (p) => {
-      providerDir(p.profileId);
+      checkedProfileDir(p.profileId);
       s.providers.files.validate(str(p.text, "models.json", 2_000_000));
     },
     "providers:save": async (p) => {
-      const dir = providerDir(p.profileId);
+      const dir = checkedProfileDir(p.profileId);
       const selection = p.defaultModel;
       const defaultModel = selection === null ? null : { provider: token(selection.provider, "provider"), model: str(selection.model, "model", 300) };
       const changed = s.providers.files.save(
@@ -443,12 +488,12 @@ export function registerIpc(s: Services, windows: WindowManager): void {
         p.reformat === true,
       );
       await s.sessions.applyContainerConfigToRunning();
-      providerDir(p.profileId);
+      checkedProfileDir(p.profileId);
       if (changed && p.restart === true) s.sessions.restartRunning(true);
       return s.providers.files.snapshot(dir);
     },
     "providers:probe": async (p) => {
-      const dir = providerDir(p.profileId);
+      const dir = checkedProfileDir(p.profileId);
       const c = sess().controller(id(p.sessionId));
       const worker = c.toolWorker();
       if (c.meta.runtime !== "container" || !worker || c.currentDriver === "none") throw new Error("Select an active container session first.");
@@ -464,7 +509,7 @@ export function registerIpc(s: Services, windows: WindowManager): void {
         dir,
         stringValue(fields(saved?.providers?.[provider]).baseUrl),
       );
-      providerDir(p.profileId);
+      checkedProfileDir(p.profileId);
       if (sess().controller(p.sessionId) !== c || c.toolWorker()?.name !== worker.name) throw new Error("The session stopped during the check.");
       return result;
     },

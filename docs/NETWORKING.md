@@ -26,6 +26,27 @@ Adding or removing a forward takes effect while the container is running. Forwar
 localhost and is saved with the session. Leaving the local port blank can give you a new URL the
 next time the container starts.
 
+## Connect multiple WireGuard networks
+
+Open **Container → WireGuard** for one session or **Settings → Containers → WireGuard** for profile defaults. Each connection uses a separate client `.conf` with one peer and no hooks. Pico sets up the tunnels in the container’s network helper. Your desktop’s network settings stay unchanged.
+
+For example, to reach two private networks and send other traffic through an internet VPN, use this setup.
+
+| Connection | Configuration | Destinations |
+| --- | --- | --- |
+| Primary | `internet.conf` | `0.0.0.0/0` and, if supported, `::/0` |
+| Additional tunnel | `office.conf` | `10.20.0.0/16` |
+| Additional tunnel | `lab.conf` | `10.30.0.0/16` or a single server such as `10.30.0.8/32` |
+
+1. Select or import your primary configuration. Only the primary can supply a default route. For private networks only, choose a primary that lists just its private prefixes under `AllowedIPs`.
+2. Choose **Add tunnel** for each additional network. Use **Import .conf files** to select several new configurations together. If no unused configurations are available, **Add tunnel** opens the file picker.
+3. Check **Networks** for each tunnel. Enter one or more comma-separated CIDR ranges. They must fit within that peer’s `AllowedIPs`. A full-tunnel file used here needs explicit, narrower ranges.
+4. Finish active jobs and choose **Apply routes**. This can replace the container. Open **Test connection** to check each peer. A private peer may first need traffic to one of its destinations before a handshake appears.
+
+There is no fixed tunnel count in pico. Give each tunnel distinct routes. With overlapping ranges the most specific VPN route wins, ahead of direct LAN access. A disconnected tunnel’s private routes stay blocked. Omit `ListenPort` or give each peer a different port. Use a separate client configuration for each simultaneous connection.
+
+DNS starts with the primary configuration. To resolve private names, select a **Custom** DNS server that can resolve them and whose address is routed through the right tunnel. All names use the session’s DNS settings. In a private-only setup, the public internet test can fail as expected.
+
 ## Use a local model with WireGuard
 
 In the session’s **Container** tab, choose **WireGuard** and import a full-tunnel client `.conf` with one peer and no hooks.
@@ -61,7 +82,7 @@ Both sets use the VPN. The selected resolver can see the names you look up. Duri
 
 Open the running session’s **Container → DNS settings → Test connection**. The report separates four checks.
 
-- **VPN handshake** shows how recently the peer responded. If there is no handshake, check the VPN configuration and whether another session is using its key.
+- **VPN handshake** shows how recently each peer responded. If there is no handshake, check the VPN configuration and whether another session is using its key.
 - **Internet** tests a TLS connection at `1.1.1.1` without using DNS. Some networks block this endpoint even when other sites work.
 - **Session DNS** checks whether the worker can resolve `example.com` with its system resolver.
 - **DNS servers** shows the route, UDP and TCP response times for each configured address. A manual test queries every listed server, including backups. The automatic check only contacts the backup when needed. Both use the fixed name `example.com`.

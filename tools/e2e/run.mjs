@@ -11,6 +11,8 @@ const tests = [
   "collaboration",
   "side-work",
   "long-chat",
+  "thinking",
+  "skills",
   "providers",
   "power",
   "wireguard",

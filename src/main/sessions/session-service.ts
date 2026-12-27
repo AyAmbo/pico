@@ -95,6 +95,7 @@ export function networkNarrowed(applied: EffectiveNet, want: EffectiveNet): bool
     return (
       applied.mode !== want.mode ||
       applied.wireGuardProfileId !== want.wireGuardProfileId ||
+      JSON.stringify(applied.wireGuardRoutes ?? []) !== JSON.stringify(want.wireGuardRoutes ?? []) ||
       JSON.stringify(applied.wireGuardDns) !== JSON.stringify(want.wireGuardDns) ||
       applied.subnets.some((net) => !want.subnets.includes(net)) ||
       !!applied.wireGuardHostPorts?.some((port) => !want.wireGuardHostPorts?.includes(port))
@@ -404,7 +405,7 @@ export class SessionService {
       endpointNames: this.modelEndpointHosts(profileDir),
       wireGuard:
         meta.runtime === "container" && container.network === "wireguard"
-          ? await planWireGuard(profileDir, container.wireGuardProfileId, container.wireGuardDns)
+          ? await planWireGuard(profileDir, container.wireGuardProfileId, container.wireGuardDns, container.wireGuardRoutes)
           : undefined,
       hostAgentDir,
       policy,
@@ -430,17 +431,27 @@ export class SessionService {
     const profileDir = ctx.profileDir;
     const paths = sessionPaths(profileDir, meta.id);
     const policy = this.d.policy.effective(profileDir, meta);
-    const bp = this.d.policy.bridgePolicy(policy, {
-      scopes: scopesFor(ctx.profileId, meta.id),
-      container: plan.runtime === "container",
-      workspaceHost: paths.workspace,
-      persistentTools: !!plan.env.PICO_TOOLS_DIR,
-      attachmentsHost: paths.attachments,
-      agentDirHost: join(profileDir, "agent"),
-      piAgentDir: plan.env.PI_CODING_AGENT_DIR!,
-      policyDirHost: paths.policyDir,
-      resourceReads: plan.resourceReads.filter((resource) => policy[resource.kind][resource.id] !== false).map((resource) => resource.path),
-    });
+    // A reimport gets a new identity. A removed copy's old overrides must
+    // neither enable it nor block the new slash command by name.
+    const installed = new Set(this.d.resources.get(profileDir).skills.map((s) => s.id));
+    const removed = (id: string) => /^pico-[a-f0-9-]{36}\|/.test(id) && !installed.has(id);
+    const activeSkills = Object.fromEntries(Object.entries(policy.skills).filter(([id]) => !removed(id)));
+    // A live pi still has the old command registered until its next restart.
+    for (const { kind, id } of plan.resourceReads) if (kind === "skills" && removed(id)) activeSkills[id] = false;
+    const bp = this.d.policy.bridgePolicy(
+      { ...policy, skills: activeSkills },
+      {
+        scopes: scopesFor(ctx.profileId, meta.id),
+        container: plan.runtime === "container",
+        workspaceHost: paths.workspace,
+        persistentTools: !!plan.env.PICO_TOOLS_DIR,
+        attachmentsHost: paths.attachments,
+        agentDirHost: join(profileDir, "agent"),
+        piAgentDir: plan.env.PI_CODING_AGENT_DIR!,
+        policyDirHost: paths.policyDir,
+        resourceReads: plan.resourceReads.filter(({ kind, id }) => (kind === "skills" ? activeSkills : policy[kind])[id] !== false).map(({ path }) => path),
+      },
+    );
     if (this.store === ctx.store && this.access)
       updateGuide(paths, meta, this.access.store.settings(meta.id), bp, this.d.policy.containerEffective(profileDir, meta));
     this.d.policy.writeBridgePolicy(paths.policyFile, bp);
@@ -644,6 +655,11 @@ export class SessionService {
   private ctx(): ProfileCtx {
     if (!this.store || !this.profile) throw new Error("No active profile");
     return { profileId: this.profile.id, profileDir: this.profileDir, store: this.store };
+  }
+
+  reloadSkills(): void {
+    this.d.resources.reloadSkills(this.ctx().profileDir);
+    for (const c of this.controllers.values()) c.refreshPolicy();
   }
 
   permissionTree(sessionId: string | null): PermissionTree {
@@ -898,6 +914,7 @@ export class SessionService {
       return {
         mode: container.network,
         wireGuardProfileId: container.wireGuardProfileId,
+        wireGuardRoutes: container.wireGuardRoutes,
         wireGuardDns: container.wireGuardDns,
         wireGuardHostPorts: container.wireGuardHostPorts,
         subnets: container.wireGuardLan ? [...new Set(subnets.filter(isPrivateLanSubnet))] : [],

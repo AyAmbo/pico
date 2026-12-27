@@ -15,6 +15,7 @@
 | Switch between chat and terminal during a task | [Chat and terminal](SESSIONS.md#chat-and-terminal) · [Keyboard shortcuts](SESSIONS.md#keyboard-shortcuts) |
 | Inspect a screenshot, trim a conversation or compare models | [Sessions and metrics](SESSIONS.md) |
 | Check a long-running job without interrupting it | [Side chat and diagnostics](SESSIONS.md#side-chat) |
+| Import, edit or group skills for one session or a profile | [Skill library](PERMISSIONS.md#import-and-manage-skills) |
 | Install my own extension or limit its tools | [Extensions](PERMISSIONS.md#extensions) · [Permission defaults](PERMISSIONS.md#choose-tool-permissions) |
 | Group sessions and let agents talk to each other | [Session groups](COLLABORATION.md) · [Messaging](COLLABORATION.md#messaging) |
 | Let an agent request a change to pico | [Pico permissions](COLLABORATION.md#pico-permissions) |
@@ -23,6 +24,7 @@
 
 - [Choose or create a template](CONTAINERS.md#choose-a-container-template), [install packages](CONTAINERS.md#install-software-inside-a-session) and [keep tools across container changes](CONTAINERS.md#keep-tools-across-container-changes).
 - [Forward a port](NETWORKING.md#preview-a-container-website), [limit network access](NETWORKING.md) or [reach a local model through a VPN](NETWORKING.md#use-a-local-model-with-wireguard).
+- [Connect multiple WireGuard networks](NETWORKING.md#connect-multiple-wireguard-networks) and [test the connection](NETWORKING.md#test-a-wireguard-connection).
 - [Watch resource use](CONTAINERS.md#manage-containers-across-profiles) and [keep background jobs running](CONTAINERS.md#background-jobs).
 
 ## Troubleshooting and development
