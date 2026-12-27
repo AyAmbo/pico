@@ -13,6 +13,7 @@ const tests = [
   "long-chat",
   "providers",
   "power",
+  "wireguard",
 ];
 if (process.argv.includes("--list")) {
   console.log(tests.join("\n"));

@@ -3,6 +3,7 @@ import { readJson, writeJson } from "../core/json-store";
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: "dark",
+  hardwareAcceleration: true,
   lightShade: 0,
   darkShade: 0,
   uiScale: 1,
@@ -25,6 +26,7 @@ const clamp = (v: unknown, lo: number, hi: number, d: number) => (typeof v === "
 export function sanitizeSettings(s: AppSettings): AppSettings {
   return {
     ...s,
+    hardwareAcceleration: s.hardwareAcceleration !== false,
     theme: s.theme === "light" || s.theme === "dark" || s.theme === "system" ? s.theme : "dark",
     lightShade: clamp(s.lightShade, 0, 1, 0),
     darkShade: clamp(s.darkShade, 0, 1, 0),

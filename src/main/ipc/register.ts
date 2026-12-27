@@ -370,6 +370,13 @@ export function registerIpc(s: Services, windows: WindowManager): void {
     "container:setDefaults": (p) => s.setContainerDefaults(obj(p.patch)),
     "container:setOverride": (p) => sess().setContainerOverride(id(p.sessionId), obj(p.override)),
     "container:detectLan": () => s.detectLan(),
+    "container:testWireGuard": async (p) => {
+      const c = sess().controller(id(p.sessionId));
+      const plan = c.launchPlan();
+      if (!plan || c.meta.pendingMountChange || c.appliedContainer()?.network !== "wireguard")
+        throw Error("Start this session with WireGuard and let pending changes finish before testing.");
+      return s.containers.testWireGuard(plan);
+    },
     "container:listWireGuard": () => listWireGuard(profileDir()),
     "container:importWireGuard": (p) => importWireGuard(profileDir(), str(p.path, "path", 4000)),
 

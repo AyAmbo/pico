@@ -9,6 +9,7 @@ import { useApp } from "../../stores/app";
 import { Segmented, Spinner, Toggle } from "../../components/primitives";
 import { toast } from "../../stores/ui";
 import { confirmDialog } from "../../components/dialogs";
+import { WireGuardDns } from "./WireGuardDns";
 import { SessionSoftware } from "./SessionSoftware";
 import { PortForwardPanel } from "./PortForwardPanel";
 import "./container.css";
@@ -70,7 +71,7 @@ const isCidr = (s: string) => /^(\d{1,3}\.){3}\d{1,3}\/\d{1,2}$/.test(s) || /^[0
 const isHost = (s: string) => /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(s) || /^[a-z0-9-]+$/i.test(s);
 
 /** Editor for container configuration. With `sessionId`, edits the session override. */
-export function ContainerSettings({ sessionId }: { sessionId: string | null }) {
+export function ContainerSettings({ sessionId, info }: { sessionId: string | null; info?: ContainerInfo | null }) {
   const [defaults, setDefaults] = useState<ContainerConfig | null>(null);
   const [override, setOverride] = useState<Partial<ContainerConfig>>({});
   const [choosingWireGuard, setChoosingWireGuard] = useState(false);
@@ -101,6 +102,7 @@ export function ContainerSettings({ sessionId }: { sessionId: string | null }) {
 
   if (!defaults) return <Spinner />;
   const cfg: ContainerConfig = { ...defaults, ...(sessionId ? override : {}) };
+  const vpn = vpnProfiles.find((profile) => profile.id === cfg.wireGuardProfileId);
   const network = choosingWireGuard ? "wireguard" : cfg.network;
   const detectedLan = network === "wireguard" ? lan.filter(isPrivateLanSubnet) : lan;
   const isOver = (k: keyof ContainerConfig) => !!sessionId && k in override;
@@ -256,6 +258,17 @@ export function ContainerSettings({ sessionId }: { sessionId: string | null }) {
               Use a full-tunnel client configuration. Give simultaneous sessions distinct WireGuard keys to avoid competing for the same peer.
             </span>
           </div>
+        )}
+        {network === "wireguard" && vpn && (
+          <WireGuardDns
+            key={JSON.stringify([sessionId, vpn.id, cfg.wireGuardDns])}
+            sessionId={sessionId}
+            profile={vpn}
+            value={cfg.wireGuardDns}
+            info={info}
+            reset={resetBtn("wireGuardDns")}
+            save={(wireGuardDns) => update({ wireGuardDns })}
+          />
         )}
         {network === "wireguard" && (
           <div className="grid-2" style={{ marginTop: 16 }}>
@@ -515,7 +528,7 @@ export function ContainerView({ session }: { session: SessionSummary }) {
           <h2 className="view-title">Configuration for this session</h2>
           <p className="muted view-desc">Inherits the profile defaults (Settings → Containers). Highlighted values are overridden for this session.</p>
         </div>
-        <ContainerSettings sessionId={session.id} />
+        <ContainerSettings key={session.id} sessionId={session.id} info={info} />
       </div>
     </div>
   );

@@ -430,13 +430,21 @@ const NET_LABEL: Record<string, string> = { full: "internet", lan: "LAN only", "
 
 /** Shows the network policy the container actually runs with (and a pending change). */
 function NetworkBadge({ sessionId }: { sessionId: string }) {
-  const [info, setInfo] = useState<{ applied: string | null; desired: string; pending: boolean } | null>(null);
+  const [info, setInfo] = useState<{ applied: string | null; desired: string; dnsNotice?: string } | null>(null);
   const s = useApp((st) => st.sessions.find((x) => x.id === sessionId));
   useEffect(() => {
     let alive = true;
     const load = () =>
       void invoke("session:containerInfo", { sessionId })
-        .then((i) => alive && setInfo({ applied: i.appliedNetwork, desired: i.effectiveConfig.network, pending: i.pending }))
+        .then(
+          (i) =>
+            alive &&
+            setInfo({
+              applied: i.appliedNetwork,
+              desired: i.effectiveConfig.network,
+              dnsNotice: i.dnsStatus?.warning ?? (i.dnsStatus?.source === "fallback" ? "Using backup DNS" : undefined),
+            }),
+        )
         .catch(() => undefined);
     load();
     const t = setInterval(load, 4000);
@@ -451,8 +459,8 @@ function NetworkBadge({ sessionId }: { sessionId: string }) {
   const changing = info.applied != null && info.applied !== info.desired;
   return (
     <span
-      className={`s-head-badge${current === "full" ? "" : " ok"}${changing ? " warn" : ""}`}
-      title={changing ? `Container network: ${NET_LABEL[current]} — switching to ${NET_LABEL[info.desired]}` : "Container network policy"}
+      className={`s-head-badge${current === "full" || current === "wireguard" ? "" : " ok"}${changing || info.dnsNotice ? " warn" : ""}`}
+      title={changing ? `Container network: ${NET_LABEL[current]} — switching to ${NET_LABEL[info.desired]}` : (info.dnsNotice ?? "Container network policy")}
     >
       <Wifi size={12} /> {NET_LABEL[current] ?? current}
       {changing && <> → {NET_LABEL[info.desired]}</>}

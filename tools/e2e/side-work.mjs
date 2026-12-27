@@ -76,6 +76,8 @@ try {
   assert.equal(existsSync(file), false);
   await ask("Check command", /No bash tool/);
   await side.getByLabel("Promote side chat").click();
+  // Promotion copies the workspace asynchronously before publishing the new session.
+  await page.locator(".s-item").nth(1).waitFor();
   const next = (await call("sessions:list")).find((s) => s.id !== sessionId);
   assert.ok(next);
   assert.match(readFileSync(join(data, "profiles/personal/sessions", next.id, "workspace/project.txt"), "utf8"), /project sample/);

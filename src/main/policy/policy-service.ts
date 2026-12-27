@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { BridgePolicyFile, ContainerConfig, Grant, Policy, PolicyOverride, SessionMeta } from "@shared/types";
 import { defaultPolicy, isUserEnvName, mergePolicy, normalizeOverride, sanitizePolicy } from "@shared/policy";
-import { wireGuardHostPorts } from "@shared/wireguard";
+import { DEFAULT_DNS, sanitizeDns, wireGuardHostPorts } from "@shared/wireguard";
 import { isApproved } from "./grant-approval";
 import { readJson, readJsonRaw, writeJson } from "../core/json-store";
 import { AGENT } from "../sessions/layout";
@@ -11,6 +11,7 @@ import { isValidHost } from "../container/network";
 export const DEFAULT_CONTAINER: ContainerConfig = {
   network: "full",
   wireGuardProfileId: null,
+  wireGuardDns: DEFAULT_DNS,
   wireGuardHostPorts: [],
   wireGuardLan: false,
   lanSubnets: [],
@@ -30,6 +31,7 @@ export function sanitizeContainer(c: Partial<ContainerConfig>): ContainerConfig 
   return {
     network: c.network === "lan" || c.network === "lan-allowlist" || c.network === "wireguard" ? c.network : "full",
     wireGuardProfileId: typeof c.wireGuardProfileId === "string" ? c.wireGuardProfileId.slice(0, 120) : null,
+    wireGuardDns: sanitizeDns(c.wireGuardDns),
     wireGuardHostPorts: wireGuardHostPorts(c.wireGuardHostPorts),
     wireGuardLan: c.wireGuardLan === true,
     lanSubnets: Array.isArray(c.lanSubnets) ? c.lanSubnets.filter((s) => typeof s === "string" && s.trim()).map((s) => s.trim()) : [],

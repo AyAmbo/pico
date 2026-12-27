@@ -39,7 +39,7 @@ import { SessionService } from "./sessions/session-service";
 const log = logger("services");
 
 export class Services {
-  readonly settings: SettingsStore;
+  private readonly accelerationAtLaunch: boolean;
   private readonly power: TurnPower;
   readonly podman = new Podman();
   readonly images: ImageService;
@@ -71,12 +71,22 @@ export class Services {
     readonly root: DataRoot,
     readonly dirs: AppDirs,
     readonly resourcesDir: string,
+    readonly settings: SettingsStore,
+    private readonly gpuDisabledByFlag: boolean,
   ) {
-    this.settings = new SettingsStore(dirs.settingsFile);
+    this.accelerationAtLaunch = settings.get().hardwareAcceleration && !gpuDisabledByFlag;
     this.ownerTag = createHash("sha256").update(root.dir).digest("hex").slice(0, 12);
     this.images = new ImageService(this.podman, join(resourcesDir, "container"));
     this.templates = new TemplateImages(this.podman, this.images, dirs.tmp, (p) => this.send("task:progress", p));
-    this.containers = new ContainerRuntime(this.podman, this.ownerTag);
+    this.containers = new ContainerRuntime(this.podman, this.ownerTag, resourcesDir, (name, status) => {
+      const session = Array.from(this.sessions.runningControllers()).find((c) => c.launchPlan()?.containerName === name);
+      this.toast(
+        status.warning || status.source === "fallback" ? "warning" : "info",
+        status.warning ? "Check WireGuard DNS" : status.source === "fallback" ? "Switched to backup DNS" : "Primary DNS restored",
+        status.warning ?? status.active.join(", "),
+        session?.meta.id,
+      );
+    });
     this.runtime = new PiRuntime({
       runtimeDir: dirs.runtime,
       binDir: dirs.runtimeBin,
@@ -210,6 +220,7 @@ export class Services {
     powerMonitor.off("suspend", this.power.suspend);
     powerMonitor.off("resume", this.power.resume);
     this.power.dispose();
+    this.containers.dispose();
     this.loginPty?.kill();
     this.profiles.dispose();
     await Promise.all([this.sessions.shutdown(), this.updater.shutdown().catch((err) => log.warn("Stopping pi update failed", err))]);
@@ -246,6 +257,8 @@ export class Services {
         dataDirWritable: this.root.writable,
         portable: this.root.portable,
         platform: `${process.platform}-${process.arch}`,
+        accelerationAtLaunch: this.accelerationAtLaunch,
+        gpuDisabledByFlag: this.gpuDisabledByFlag,
       },
       settings: this.settings.get(),
       profiles: this.profiles.list(),
@@ -262,6 +275,7 @@ export class Services {
   updateSettings(patch: Partial<AppSettings>): AppSettings {
     const allowed: (keyof AppSettings)[] = [
       "theme",
+      "hardwareAcceleration",
       "lightShade",
       "darkShade",
       "uiScale",
@@ -453,7 +467,19 @@ export class Services {
         : [undefined, await this.podman.inspectMounts(name)];
     const running = st.owner === this.ownerTag && (st.state === "running" || st.state === "paused");
     const portForwards = running ? this.containers.portStatuses(name, c.meta.portForwards) : c.meta.portForwards.map((port) => ({ ...port, boundPort: null }));
-    return { name, state: st.state, image: st.image, stats, mounts, network: effectiveConfig.network, effectiveConfig, appliedNetwork, pending, portForwards };
+    return {
+      name,
+      dnsStatus: running ? this.containers.dnsStatus(name) : undefined,
+      state: st.state,
+      image: st.image,
+      stats,
+      mounts,
+      network: effectiveConfig.network,
+      effectiveConfig,
+      appliedNetwork,
+      pending,
+      portForwards,
+    };
   }
 
   // ------------------------------------------------------------------ tasks & notices

@@ -2,14 +2,13 @@
 
 [pico home](README.md) · [Guides](docs/README.md) · [Screenshots](docs/GALLERY.md)
 
-## 0.1.18 · 26 December 2026
+## 0.1.19 · 27 December 2026
 
-**[Navigate long conversations](docs/SESSIONS.md#reading-long-conversations)**. Chat opens on recent work. Expand a finished turn to inspect its tools, search your prompts or switch to Detailed for the full sequence.
+**[Check a WireGuard connection](docs/NETWORKING.md#test-a-wireguard-connection)** from a running session’s Container tab. Check the VPN handshake, internet access and name resolution separately. Inspect UDP and TCP results for each DNS server.
 
-- Track working time, thinking, individual tool calls, compaction, pauses and approvals.
-- Keep a new session’s model and thinking level through setup and restarts, even before sending a message.
-- Choose **Diagnostics**, **Ask** or **Work** in [Side chat](docs/SESSIONS.md#side-chat). Inspect project files, run an independent task or edit a private copy. Empty replies get a single retry with tools disabled.
-- Retry failed image previews. Running tool cards no longer carry a side-chat shortcut.
+- Use the imported VPN servers, Cloudflare, Google or custom addresses. Choose a profile default or override it for one session.
+- Enable automatic fallback to switch to a backup through the VPN during DNS outages. The default keeps it off.
+- Turn off [hardware acceleration](docs/FAQ.md#can-i-save-gpu-memory-for-a-local-model) in Appearance to render the interface on the CPU after restarting pico.
 
 ## Earlier versions
 
@@ -17,6 +16,7 @@ Dates refer to the original builds. Several versions shipped on the same day.
 
 | Version | Date | What changed |
 | --- | --- | --- |
+| **0.1.18** | 26 Dec 2026 | [Fold long chats and jump between prompts](docs/SESSIONS.md#reading-long-conversations), track elapsed time, keep new-session model choices, retry images and use [side chat](docs/SESSIONS.md#side-chat) for diagnostics, questions or independent work. |
 | **0.1.17** | 26 Dec 2026 | [Keep active turns awake](docs/FAQ.md#laptop-sleep) on external power or battery and check stalled sessions after sleep. |
 | **0.1.16** | 25 Dec 2026 | [Provider and model editor](docs/PROVIDERS.md) with model import, bulk edits, backups and restart controls. Fixed branch controls after editing a prompt. |
 | **0.1.15** | 25 Dec 2026 | Added [side chats](docs/SESSIONS.md#side-chat), diagnostics, [session groups and Pico permissions](docs/COLLABORATION.md), optional messaging limits and temporary container keep-awake controls. |

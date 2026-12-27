@@ -95,6 +95,7 @@ export function networkNarrowed(applied: EffectiveNet, want: EffectiveNet): bool
     return (
       applied.mode !== want.mode ||
       applied.wireGuardProfileId !== want.wireGuardProfileId ||
+      JSON.stringify(applied.wireGuardDns) !== JSON.stringify(want.wireGuardDns) ||
       applied.subnets.some((net) => !want.subnets.includes(net)) ||
       !!applied.wireGuardHostPorts?.some((port) => !want.wireGuardHostPorts?.includes(port))
     );
@@ -401,7 +402,10 @@ export class SessionService {
       template: meta.runtime === "container" ? meta.template : undefined,
       legacyModels: meta.legacyModels,
       endpointNames: this.modelEndpointHosts(profileDir),
-      wireGuard: meta.runtime === "container" && container.network === "wireguard" ? await planWireGuard(profileDir, container.wireGuardProfileId) : undefined,
+      wireGuard:
+        meta.runtime === "container" && container.network === "wireguard"
+          ? await planWireGuard(profileDir, container.wireGuardProfileId, container.wireGuardDns)
+          : undefined,
       hostAgentDir,
       policy,
       activeGrants: this.d.policy.activeGrants(policy, scopesFor(ctx.profileId, meta.id)),
@@ -894,6 +898,7 @@ export class SessionService {
       return {
         mode: container.network,
         wireGuardProfileId: container.wireGuardProfileId,
+        wireGuardDns: container.wireGuardDns,
         wireGuardHostPorts: container.wireGuardHostPorts,
         subnets: container.wireGuardLan ? [...new Set(subnets.filter(isPrivateLanSubnet))] : [],
         hosts: [],

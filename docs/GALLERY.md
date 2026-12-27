@@ -53,6 +53,9 @@ Open an image to see it at full size. The examples use disposable profiles, a mo
 | --- | --- |
 | ![Running containers and resource use across profiles](screenshots/containers.png) | ![Resource, port forwarding and network settings](screenshots/container.png) |
 | Check CPU, memory, traffic and open ports. | Preview a website or limit network access. |
+| **[WireGuard DNS](NETWORKING.md#choose-wireguard-dns)** | **[Connection test](NETWORKING.md#test-a-wireguard-connection)** |
+| ![Custom VPN DNS servers with optional Google backup](screenshots/wireguard-dns.png) | ![Connection report for an offline test peer](screenshots/wireguard-test.png) |
+| Choose primary and backup DNS servers. | Distinguish an offline peer from a failed lookup. |
 | **[Templates](CONTAINERS.md#choose-a-container-template)** | **[Installed software](CONTAINERS.md#keep-tools-across-container-changes)** |
 | ![Built-in templates and their build status](screenshots/templates.png) | ![Software and storage used by one session](screenshots/software.png) |
 | Start with a built-in template or customize one. | Choose packages to restore after a container change. |
@@ -69,9 +72,9 @@ Open an image to see it at full size. The examples use disposable profiles, a mo
 
 ## Profiles and appearance
 
-| [Profiles](GETTING_STARTED.md#move-a-profile) | Appearance |
+| [Profiles](GETTING_STARTED.md#move-a-profile) | [Appearance](FAQ.md#can-i-save-gpu-memory-for-a-local-model) |
 | --- | --- |
 | ![Profile management and import options](screenshots/profiles.png) | ![Theme, background shade and font settings](screenshots/settings-light.png) |
-| Keep projects, credentials and extensions separate. | Adjust the theme, background shade and text size. |
+| Keep projects, credentials and extensions separate. | Adjust the theme, text size and hardware acceleration. |
 
 [Back to the gallery index](#screenshot-gallery) · [Get started](GETTING_STARTED.md)

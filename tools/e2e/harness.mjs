@@ -93,12 +93,12 @@ export function prepareDataDir(dir, { mockUrl, profileName = "Personal", extraPr
   writeFileSync(join(dir, "app.json"), JSON.stringify({ activeProfileId: "p1personal", window: { width: 1440, height: 900 } }, null, 2));
 }
 
-export async function launch({ data, env, dir }, appImage) {
+export async function launch({ data, env, dir }, appImage, switches = []) {
   const executablePath = appImage ? join(dir, "pico.AppImage") : undefined;
   if (executablePath) copyFileSync(appImage, executablePath);
   const app = await electron.launch({
     executablePath,
-    args: executablePath ? (process.getuid() === 0 ? ["--no-sandbox"] : []) : [join(root, "out/main/index.js"), "--no-sandbox"],
+    args: [...(executablePath ? (process.getuid() === 0 ? ["--no-sandbox"] : []) : [join(root, "out/main/index.js"), "--no-sandbox"]), ...switches],
     cwd: root,
     env: { ...env, PICO_DATA_DIR: data },
     timeout: 60_000,

@@ -2,6 +2,7 @@ import { app, dialog, Menu, session } from "electron";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appDirs, isWritableDir, rememberDataLocation, resolveDataRoot, resourcesDir } from "./app/paths";
+import { SettingsStore } from "./app/settings";
 import { WindowManager } from "./app/window-manager";
 import { initLog, logger } from "./core/log";
 import { registerIpc } from "./ipc/register";
@@ -20,7 +21,10 @@ app.setPath("logs", dirs.logs);
 app.setPath("temp", dirs.tmp);
 app.setName("pico");
 if (process.getuid?.() === 0) app.commandLine.appendSwitch("no-sandbox");
-if (app.commandLine.hasSwitch("disable-gpu")) app.disableHardwareAcceleration();
+// Electron locks in the graphics mode before ready. Keep command-line overrides temporary.
+const settings = new SettingsStore(dirs.settingsFile);
+const gpuDisabledByFlag = app.commandLine.hasSwitch("disable-gpu");
+if (gpuDisabledByFlag || !settings.get().hardwareAcceleration) app.disableHardwareAcceleration();
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -69,7 +73,7 @@ if (!app.requestSingleInstanceLock()) {
       );
 
       const res = resourcesDir({ isPackaged: app.isPackaged, appPath: app.getAppPath() });
-      services = new Services(root, dirs, res);
+      services = new Services(root, dirs, res, settings, gpuDisabledByFlag);
       windows = new WindowManager(services, res);
       registerIpc(services, windows);
       await services.init();

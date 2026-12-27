@@ -18,6 +18,16 @@ You can update them independently. Existing data folders keep their selected pi 
 
 A full tunnel sends traffic through the VPN. Add a [direct host port or LAN exception](NETWORKING.md#use-a-local-model-with-wireguard) for the model server.
 
+### Why do downloads hang with WireGuard?
+
+If direct connections work but websites time out, open **Container → DNS settings → Test connection**. A DNS server can accept TCP connections yet ignore normal UDP lookups. [Check individual servers](NETWORKING.md#test-a-wireguard-connection) and choose an alternative through the VPN.
+
+### Can I save GPU memory for a local model?
+
+Turn off **Settings → Appearance → Hardware acceleration**. Let active work finish, quit pico and reopen it. The choice applies to every profile in this installation. It only changes how pico draws the window. Your model server keeps its own GPU settings. CPU usage may increase and the desktop can still use GPU memory to display the window.
+
+For one launch, pass `--disable-gpu` to the AppImage. The command-line override leaves your saved preference unchanged.
+
 ### Why is the old context limit still showing?
 
 When saving [provider settings](PROVIDERS.md#save-and-recover), select **Restart pi when each session is idle**. For external edits to `models.json`, restart pi when prompted after work finishes. During a run the meter updates as messages and tool results arrive.
@@ -67,7 +77,7 @@ pico automatically reopens a crashed window and reconnects to the active session
 If the window stays black, press **Ctrl+Shift+R** in pico. If the shortcut doesn't respond, run the same AppImage again from its folder while pico is still running.
 
 ```bash
-./pico-0.1.18-x86_64.AppImage --recover-window
+./pico-0.1.19-x86_64.AppImage --recover-window
 ```
 
 Both actions replace the window while agents and containers continue running. Pico restores saved chat history and keeps a copy of draft text in memory. You may need to reattach unsent images or reenter unsaved settings. Closing pico normally ends the app and can interrupt running work.

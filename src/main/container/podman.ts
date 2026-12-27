@@ -119,7 +119,7 @@ export class Podman {
 
   /** Podman would share these files writable with a container joining the helper's network.
    * Bind them read-only instead. The firewall uses their contents on every fresh boot. */
-  async networkFiles(id: string, dnsDisabled: boolean): Promise<string[]> {
+  async networkFiles(id: string, dnsDisabled: boolean, resolverPath?: string): Promise<string[]> {
     const fmt = "{{json .HostsPath}}\n{{json .ResolvConfPath}}";
     const r = await this.exec(["inspect", "--type", "container", "--format", fmt, id], { timeoutMs: 15_000 });
     if (r.code !== 0) throw new Error(`Cannot inspect the network helper. ${r.stderr.trim()}`);
@@ -127,7 +127,7 @@ export class Podman {
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line) as string);
-    const dns = dnsDisabled ? "/dev/null" : resolver;
+    const dns = dnsDisabled ? "/dev/null" : (resolverPath ?? resolver);
     if (!hosts?.startsWith("/") || !dns?.startsWith("/") || hosts.includes(":") || dns.includes(":")) {
       throw new Error("Cannot safely mount the network helper's hosts and DNS files.");
     }

@@ -14,6 +14,9 @@
   font-size: 12.5px;
   margin: 10px 0 0;
 }
+.net-desc + .field {
+  margin-top: 14px;
+}
 .grid-4 {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
@@ -186,4 +189,55 @@
   cursor: pointer;
   width: fit-content;
   color: var(--accent-text);
+}
+
+.vpn-dns {
+  margin-top: 16px;
+  padding: 14px;
+  background: var(--bg-elev-2);
+  border-radius: var(--r-md);
+  overflow-wrap: anywhere;
+  gap: 10px;
+}
+.vpn-dns .input {
+  min-width: 0;
+  width: 100%;
+}
+.dns-settings,
+.dns-checks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 14px;
+}
+.dns-settings > .field:nth-child(2) {
+  justify-content: center;
+}
+.dns-checks {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 115px), 1fr));
+  font-size: 12px;
+  color: var(--muted);
+  margin: 12px 0;
+}
+.dns-checks b {
+  display: block;
+  color: var(--text);
+  font-size: 13px;
+}
+.dns-result {
+  display: flex;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  align-items: center;
+  font-size: 12px;
+  border-top: 1px solid var(--border);
+  padding: 8px 0;
+}
+.dns-result .grow {
+  flex: 1 1 145px;
+}
+.dns-result > span {
+  flex-basis: 110px;
+}
+.dns-result > span strong {
+  color: var(--text-2);
 }

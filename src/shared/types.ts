@@ -14,6 +14,7 @@ export interface WindowState {
 
 export interface AppSettings {
   theme: ThemeMode;
+  hardwareAcceleration: boolean;
   /** 0 = pure white, 1 = lightest allowed grey */
   lightShade: number;
   /** 0 = pure black, 1 = darkest allowed grey */
@@ -125,6 +126,9 @@ export type NetworkMode = "full" | "lan" | "lan-allowlist" | "wireguard";
 export interface WireGuardProfile {
   id: string;
   name: string;
+  dns: string[];
+  defaultDns: boolean;
+  ipv6: boolean;
 }
 
 export interface PortForward {
@@ -141,6 +145,7 @@ export interface PortForwardStatus extends PortForward {
 export interface ContainerConfig {
   network: NetworkMode;
   wireGuardProfileId: string | null;
+  wireGuardDns: import("./wireguard").DnsSettings;
   /** TCP ports reachable directly on Podman's host while WireGuard is active. */
   wireGuardHostPorts: number[];
   /** Allow private LAN subnets outside the tunnel. */

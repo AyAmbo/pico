@@ -52,7 +52,7 @@ export interface LaunchPlan {
   containerName: string;
   runArgs: string[];
   /** Restricted sessions join this container's network only after its firewall is ready. */
-  network?: { name: string; runArgs: string[]; wireGuard?: WireGuardLaunch; dnsDisabled: boolean };
+  network?: { name: string; runArgs: string[]; wireGuard?: WireGuardLaunch; resolverPath?: string; dnsDisabled: boolean };
   configHash: string;
   limits?: Pick<ContainerConfig, "cpus" | "memoryMb" | "pidsLimit">;
   legacyModels?: { stamp: string; endpoints: string };
@@ -114,7 +114,9 @@ function networkPlan(input: LaunchInput, session: string, labels: string[]): Lau
     else args.push("--dns", "none");
   }
   args.push(input.helperImage ?? input.image);
-  return { name, runArgs: args, wireGuard: vpn ? input.wireGuard : undefined, dnsDisabled: !vpn && !lanDns };
+  const wireGuard = vpn ? input.wireGuard : undefined;
+  const resolverPath = wireGuard?.fallback?.length ? join(input.paths.policyDir, "resolv.conf") : undefined;
+  return { name, runArgs: args, wireGuard, resolverPath, dnsDisabled: !vpn && !lanDns };
 }
 
 export function isExtensionEnabled(policy: Policy, e: ResourceEntry): boolean {
@@ -276,6 +278,7 @@ export function buildLaunchPlan(input: LaunchInput, knownExtensionTools: string[
       : { stamp: input.legacyModels ? "network:" + endpoints : (input.modelsVersion ?? ""), endpoints };
   const identity: unknown[] = [runArgs, legacyModels?.stamp ?? endpoints, network?.wireGuard?.version];
   if (network) identity.push(network.runArgs);
+  if (network?.resolverPath) identity.push(network.resolverPath, network.wireGuard?.fallback);
   const configHash = createHash("sha256").update(JSON.stringify(identity)).digest("hex").slice(0, 16);
   if (input.template && container) runArgs.splice(runArgs.length - 1, 0, ...limits);
   const label = ["--label", `pico.hash=${configHash}`];

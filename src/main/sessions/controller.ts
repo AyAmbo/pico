@@ -82,6 +82,7 @@ const UI_DIALOG_METHODS = new Set(["select", "confirm", "input", "editor"]);
 export interface EffectiveNet {
   mode: string;
   wireGuardProfileId?: string | null;
+  wireGuardDns?: ContainerConfig["wireGuardDns"];
   wireGuardHostPorts?: number[];
   subnets: string[];
   hosts: string[];
@@ -707,6 +708,7 @@ export class SessionController {
           net: {
             mode: cmdInput.container.network,
             wireGuardProfileId: cmdInput.wireGuard ? cmdInput.container.wireGuardProfileId : undefined,
+            wireGuardDns: cmdInput.wireGuard ? cmdInput.container.wireGuardDns : undefined,
             wireGuardHostPorts: cmdInput.wireGuard ? cmdInput.container.wireGuardHostPorts : undefined,
             subnets: cmdInput.lanSubnets,
             hosts: cmdInput.allowHosts,

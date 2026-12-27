@@ -89,6 +89,7 @@ function ShadeSlider({ theme, value, onChange }: { theme: "light" | "dark"; valu
 }
 
 function Appearance() {
+  const info = useApp((st) => st.state?.info);
   const s = useApp((st) => st.state?.settings);
   const update = useApp((st) => st.updateSettings);
   if (!s) return null;
@@ -148,6 +149,26 @@ function Appearance() {
             {Math.round(s.uiScale * 100)}%
           </span>
         </div>
+      </Row>
+      <Row
+        title="Hardware acceleration"
+        desc={
+          <>
+            Turn off to draw the interface on the CPU and save GPU memory. Your model server is unaffected.
+            {info?.gpuDisabledByFlag && (
+              <span style={{ display: "block" }} className="accent-text">
+                Software rendering forced by --disable-gpu for this launch.
+              </span>
+            )}
+            {info && s.hardwareAcceleration !== info.accelerationAtLaunch && (
+              <span style={{ display: "block" }} className="accent-text" role="status">
+                After your tasks finish, quit and reopen pico{info.gpuDisabledByFlag ? " without --disable-gpu" : ""} to apply this change.
+              </span>
+            )}
+          </>
+        }
+      >
+        <Toggle label="Hardware acceleration" on={s.hardwareAcceleration} onChange={(hardwareAcceleration) => void update({ hardwareAcceleration })} />
       </Row>
       <Row title="Chat text size" desc="Font size of conversations.">
         <div className="row">

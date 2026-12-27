@@ -34,8 +34,36 @@ By default all traffic goes through the VPN. To reach a local model, choose the 
 - **On this computer**, add `1234` under **Direct host ports (TCP)** for a provider at `http://host.containers.internal:1234/v1`. Use the port your server listens on. This gives the session direct TCP access to that port.
 - **On another LAN device**, enable **Allow direct LAN access** and use the server’s local IP. An empty subnet list uses detected private networks. Enter a CIDR such as `192.168.0.10/32` to allow a single device.
 
-Set profile defaults in **Settings → Containers**. DNS stays on the VPN, including when a resolver shares a subnet with a local device. If the file omits DNS, pico uses `1.1.1.1` through the tunnel. The host resolves the VPN endpoint at startup.
+DNS stays on the VPN, including when a resolver shares a subnet with a local device. The host resolves the VPN endpoint at startup.
 
 WireGuard needs Linux kernel support. Use a distinct client configuration for each simultaneous session. Imported files contain private keys and travel with the profile.
 
 A forward lets your browser reach a service **inside** a container. A direct host port lets the container reach a service **on your computer**. Enable only the direction you need.
+
+## Choose WireGuard DNS
+
+Choose **Settings → Containers → WireGuard** for profile defaults or **Container → WireGuard** in one session. Select an imported configuration, then open **DNS settings**. Finish active jobs and [save important files and tools](CONTAINERS.md#keep-tools-across-container-changes) before choosing **Apply DNS**. Changing the network configuration can replace the container.
+
+| Primary DNS | Servers |
+| --- | --- |
+| VPN configuration (default) | The imported `DNS` line in order, or `1.1.1.1` if omitted |
+| Cloudflare | `1.1.1.1`, `1.0.0.1` |
+| Google | `8.8.8.8`, `8.8.4.4` |
+| Custom | Up to eight comma-separated IP addresses. IPv6 requires an IPv6 tunnel. |
+
+The choice leaves the imported configuration intact. Changing the original file on disk does not update the copy in pico. The agent sees a read-only resolver file. Most Linux tools use only its first three entries. If your fourth server is the only one working, place that address first under **Custom** or use automatic fallback.
+
+**Automatic fallback** is off by default. To enable it, choose a backup with at least one different address and apply the change. Pico checks the primary servers over UDP at startup and roughly every 30 seconds. It uses up to three responding servers. If all fail, pico checks the backup and uses working backup servers until the primary recovers. A negative answer such as a filtered domain does not trigger a switch. If neither set works, pico keeps the last selection and warns you.
+
+Both sets use the VPN. The selected resolver can see the names you look up. During an outage, a public backup may receive private names and may be unable to resolve them. Choose a trusted resolver. Automatic switches keep the container and running jobs intact. A program that caches DNS settings may need a restart.
+
+## Test a WireGuard connection
+
+Open the running session’s **Container → DNS settings → Test connection**. The report separates four checks.
+
+- **VPN handshake** shows how recently the peer responded. If there is no handshake, check the VPN configuration and whether another session is using its key.
+- **Internet** tests a TLS connection at `1.1.1.1` without using DNS. Some networks block this endpoint even when other sites work.
+- **Session DNS** checks whether the worker can resolve `example.com` with its system resolver.
+- **DNS servers** shows the route, UDP and TCP response times for each configured address. A manual test queries every listed server, including backups. The automatic check only contacts the backup when needed. Both use the fixed name `example.com`.
+
+If internet access works and DNS fails, try a different primary resolver. If TCP succeeds while UDP times out, normal lookups can still fail. If names resolve but one site fails, check that site separately.

@@ -14,6 +14,7 @@ Include the pico and pi versions, Linux distribution, Podman version, session ty
 - Shell commands and extensions can use the container’s filesystem and network directly. Tool-level prompts cover calls made through pi’s tool interface. They cannot constrain arbitrary code running with the same access.
 - Host mode allows commands and extensions to run with your desktop user’s privileges. When host mode is enabled, extension operations may run locally if Podman is unavailable. Stop active host sessions before turning it off.
 - Direct LAN access and host-port exceptions allow connections outside the VPN. Configure only the endpoints the session needs. Local preview ports listen on loopback.
+- [WireGuard DNS settings](docs/NETWORKING.md#choose-wireguard-dns) control who receives the session’s system lookups. Automatic fallback is off by default. A backup can see requested domain names during an outage. Connection tests query the listed resolvers and contact a fixed TLS endpoint through the tunnel.
 - If pico cannot confirm that a worker stopped, treat its previous grants as active. Retry **Stop** and verify the worker’s status in Podman before relying on the change.
 
 ## Agent communication and side chats

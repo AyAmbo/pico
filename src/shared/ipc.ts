@@ -38,6 +38,8 @@ export interface AppInfo {
   dataDirWritable: boolean;
   portable: boolean;
   platform: string;
+  accelerationAtLaunch: boolean;
+  gpuDisabledByFlag: boolean;
 }
 
 export interface RuntimeInfo {
@@ -253,6 +255,7 @@ export interface IpcRequests {
   "container:getDefaults": [void, ContainerConfig];
   "container:setDefaults": [{ patch: Partial<ContainerConfig> }, ContainerConfig];
   "container:setOverride": [{ sessionId: string; override: Partial<ContainerConfig> }, ContainerConfig];
+  "container:testWireGuard": [{ sessionId: string }, import("./wireguard").ConnectionReport];
   "container:listWireGuard": [void, import("./types").WireGuardProfile[]];
   "container:importWireGuard": [{ path: string }, import("./types").WireGuardProfile];
   "container:detectLan": [void, string[]];
@@ -297,6 +300,7 @@ export interface ContainerInfo {
   portForwards: PortForwardStatus[];
   /** Network mode of the running container (null when none is applied yet) */
   appliedNetwork: string | null;
+  dnsStatus?: import("./wireguard").DnsStatus;
   /** Desired config not yet applied */
   pending: boolean;
 }
@@ -435,6 +439,7 @@ export const IPC_REQUEST_CHANNELS = [
   "container:setDefaults",
   "container:setOverride",
   "container:detectLan",
+  "container:testWireGuard",
   "container:listWireGuard",
   "container:importWireGuard",
   "packages:list",

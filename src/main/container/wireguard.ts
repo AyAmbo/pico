@@ -3,6 +3,7 @@ import { lookup } from "node:dns/promises";
 import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { isIP } from "node:net";
 import { basename, join } from "node:path";
+import { DEFAULT_DNS, resolveDns, type DnsSettings } from "@shared/wireguard";
 import { writeJson } from "../core/json-store";
 import { assertContainedDir, readNoFollow, readTextNoFollow } from "../core/safe-fs";
 
@@ -78,6 +79,7 @@ export function parseWireGuard(text: string) {
   return {
     addresses,
     dns,
+    defaultDns: !iface.has("DNS"),
     mtu: mtu ?? "1420",
     ipv6,
     endpointHost: endpoint[1] ?? endpoint[2]!,
@@ -127,7 +129,13 @@ export function listWireGuard(profileDir: string) {
       if (!file.endsWith(".json")) return [];
       const id = file.slice(0, -5);
       const config = NAME.test(id) ? readConfig(dir, id) : null;
-      return config ? [{ id, name: config.name }] : [];
+      if (!config) return [];
+      try {
+        const { dns, defaultDns, ipv6 } = parseWireGuard(config.conf);
+        return [{ id, name: config.name, dns, defaultDns, ipv6 }];
+      } catch {
+        return [];
+      }
     })
     .sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -136,30 +144,31 @@ export function importWireGuard(profileDir: string, path: string) {
   const input = readNoFollow(path, { maxBytes: MAX_CONF });
   if (!input || input.size !== input.data.length) throw new Error("Select a regular WireGuard configuration file under 64 KB.");
   const conf = input.data.toString("utf8");
-  parseWireGuard(conf);
+  const { dns, defaultDns, ipv6 } = parseWireGuard(conf);
   const dir = storage(profileDir);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const id = randomUUID();
   const name = basename(path).slice(0, 120);
   writeJson(join(dir, `${id}.json`), { name, conf }, 0o600);
-  return { id, name };
+  return { id, name, dns, defaultDns, ipv6 };
 }
 
 export interface WireGuardLaunch {
   dns: string[];
+  fallback?: string[];
   args: string[];
   config: string;
   version: string;
 }
 
-export async function planWireGuard(profileDir: string, id: string | null): Promise<WireGuardLaunch> {
+export async function planWireGuard(profileDir: string, id: string | null, settings: DnsSettings = DEFAULT_DNS): Promise<WireGuardLaunch> {
   const stored = id && NAME.test(id) ? readConfig(storage(profileDir), id) : null;
   if (!stored) throw new Error("Choose an imported WireGuard configuration in Container settings.");
   const conf = parseWireGuard(stored.conf);
   const endpoint = isIP(conf.endpointHost) ? conf.endpointHost : (await lookup(conf.endpointHost, { order: "ipv4first" })).address;
   const config = conf.configFor(endpoint);
   return {
-    dns: conf.dns,
+    ...resolveDns(settings, conf),
     args: [conf.mtu, conf.ipv6 ? "1" : "0", endpoint, conf.endpointPort, ...conf.addresses],
     config,
     version: createHash("sha256").update(stored.conf).digest("hex"),

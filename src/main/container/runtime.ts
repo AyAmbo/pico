@@ -1,3 +1,6 @@
+import { resolve } from "node:path";
+import { DnsMonitor, probeDns } from "./dns";
+import type { ConnectionReport, DnsStatus } from "@shared/wireguard";
 import type { PortForward } from "@shared/types";
 import { PortForwards } from "./port-forwards";
 import { logger } from "../core/log";
@@ -8,13 +11,62 @@ const log = logger("container");
 type Owned = PodmanState & { id: string };
 
 export class ContainerRuntime {
+  private monitors = new Map<string, DnsMonitor>();
   private forwards = new Map<string, PortForwards>();
 
   /** @param ownerTag `pico.root` label of the containers this installation created */
   constructor(
     private readonly podman: Podman,
     private readonly ownerTag: string,
+    private readonly resources = resolve("resources"),
+    private readonly onDnsChange?: (name: string, status: DnsStatus) => void,
   ) {}
+
+  dnsStatus(name: string) {
+    return this.monitors.get(name)?.status;
+  }
+
+  private closeDns(name: string) {
+    this.monitors.get(name)?.close();
+    this.monitors.delete(name);
+  }
+
+  dispose() {
+    for (const name of this.monitors.keys()) this.closeDns(name);
+  }
+
+  async testWireGuard(plan: LaunchPlan): Promise<ConnectionReport> {
+    const { network, containerName: name, configHash } = plan;
+    if (!network?.wireGuard) throw Error("Start a WireGuard session to test its connection.");
+    const session = await this.owned(name);
+    const helper = await this.owned(network.name, { networkFor: name });
+    if (
+      session?.state !== "running" ||
+      helper?.state !== "running" ||
+      helper.hash !== configHash ||
+      session.hash !== configHash ||
+      session.networkMode !== `container:${helper.id}`
+    ) {
+      throw Error("Wait for this WireGuard session to finish starting before testing.");
+    }
+    const monitor = this.monitors.get(name);
+    await monitor?.refresh();
+    const status = monitor?.status ?? { source: "primary" as const, active: network.wireGuard.dns };
+    const [report, lookup] = await Promise.all([
+      probeDns(this.podman, this.resources, helper.id, network.wireGuard, true),
+      // Also check libc in the worker, where the agent actually resolves names.
+      this.podman.exec(["exec", "--user", "65534:65534", session.id, "/usr/bin/timeout", "7", "/usr/bin/getent", "ahostsv4", "example.com."], {
+        timeoutMs: 9000,
+      }),
+    ]);
+    if (
+      (await this.owned(name, { expectedId: session.id }))?.state !== "running" ||
+      (monitor && (this.monitors.get(name) !== monitor || monitor.status !== status))
+    ) {
+      throw Error("The connection changed during the test. Try again.");
+    }
+    return { ...report, checkedAt: Date.now(), active: status.active, source: status.source, lookup: lookup.code === 0 && !!lookup.stdout.trim() };
+  }
 
   /** Inspect by name, then act on the checked ID. A helper must belong to this particular session. */
   private async owned(name: string, opts: { expectedId?: string; networkFor?: string; forLaunch?: boolean } = {}): Promise<Owned | null> {
@@ -146,6 +198,7 @@ export class ContainerRuntime {
       }
     };
     if (!network) {
+      this.closeDns(name);
       const id = await this.start(session, plan.runArgs, onLog);
       await verifyLimits(id);
       await this.ready(id);
@@ -163,13 +216,35 @@ export class ContainerRuntime {
     }
 
     try {
+      // The resolver bind mount must refer to the current monitor’s file. A worker
+      // left running across an app exit needs a fresh bind before monitoring resumes.
+      if (network.resolverPath && session && (session.state === "running" || session.state === "paused") && !this.monitors.has(name)) {
+        await this.stopOne(session);
+        session.state = "exited";
+      }
       const id = await this.prepareNetwork(network, helper, session, onLog);
+      if (network.resolverPath && network.wireGuard) {
+        const { dns, fallback } = network.wireGuard;
+        const current = this.monitors.get(name);
+        if (!current || current.helper !== id || !session || session.state === "exited" || helper?.state !== "running") {
+          this.closeDns(name);
+          const monitor = new DnsMonitor(
+            network.resolverPath,
+            id,
+            dns,
+            () => probeDns(this.podman, this.resources, id, { dns, fallback }, false),
+            (status) => this.onDnsChange?.(name, status),
+          );
+          this.monitors.set(name, monitor);
+          await monitor.refresh();
+        }
+      } else this.closeDns(name);
       const args = [...plan.runArgs];
       if (!session) {
         const mode = args.indexOf("--network");
         if (mode < 0 || args[mode + 1] !== `container:${network.name}`) throw new Error("Missing session network binding.");
         args[mode + 1] = `container:${id}`;
-        args.splice(args.length - 1, 0, ...(await this.podman.networkFiles(id, network.dnsDisabled)));
+        args.splice(args.length - 1, 0, ...(await this.podman.networkFiles(id, network.dnsDisabled, network.resolverPath)));
       }
       const workerId = await this.start(session, args, onLog);
       await verifyLimits(workerId);
@@ -178,6 +253,7 @@ export class ContainerRuntime {
         throw new Error("Could not verify the session's protected network.");
       }
     } catch (err) {
+      this.closeDns(name);
       // Preserve the writable layer of existing sessions. Clean up incomplete first launches.
       const cleanup = session ? this.stop(name, session.id) : this.remove(name);
       await cleanup.catch((error) => log.warn(`could not clean up ${name}`, error));
@@ -208,6 +284,7 @@ export class ContainerRuntime {
   private async finish(name: string, expectedId: string | undefined, remove: boolean): Promise<void> {
     const session = await this.owned(name, { expectedId });
     this.closePorts(name);
+    this.closeDns(name);
     const finishOne = (st: Owned) => (remove ? this.removeOne(st) : this.stopOne(st));
     if (session) await finishOne(session);
     if (session?.networkFor) return;
