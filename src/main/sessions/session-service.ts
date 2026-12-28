@@ -5,7 +5,7 @@ import { TemplateStore, type TemplateImages } from "../container/templates";
 import { type SoftwareService } from "../container/software";
 import { packageList, type ContainerTemplate, type SoftwareInfo } from "@shared/templates";
 import { cp, rm } from "node:fs/promises";
-import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
 import type { PermissionTree, SessionEventPayload } from "@shared/ipc";
 import type {
@@ -53,7 +53,7 @@ import { buildLaunchPlan, containerName, type LaunchPlan } from "./launch";
 import { AGENT, ensureSessionDirs, sessionPaths } from "./layout";
 import { newSessionMeta, SessionStore } from "./session-store";
 import { trashOrExplain } from "../profiles/profile-service";
-import { completeTranscript, listTranscripts, readTranscript, searchTranscript } from "./transcript";
+import { completeTranscript, listTranscripts, searchTranscript } from "./transcript";
 
 const log = logger("sessions");
 
@@ -613,20 +613,16 @@ export class SessionService {
   }
 
   async importJsonl(path: string): Promise<SessionSummary> {
-    const { header, entries } = readTranscript(path);
-    if (!header && !entries.length) throw new Error("Not a pi session file.");
+    const { data, entries } = completeTranscript(path);
     const firstUser = entries.find((e) => e.message?.role === "user");
     const text = firstUser?.message?.content;
     const title = typeof text === "string" ? text : Array.isArray(text) ? text.map((b) => (b.type === "text" ? b.text : "")).join(" ") : basename(path);
-    const meta = newSessionMeta(newId(), "container", autoTitle(title));
-    meta.template = new TemplateStore(this.profileDir).get();
-    const p = sessionPaths(this.profileDir, meta.id);
-    ensureSessionDirs(p);
-    copyFileSync(path, join(p.pi, basename(path)));
-    meta.activeTranscript = basename(path);
-    this.requireStore().save(meta);
-    this.notifyChanged();
-    return this.controller(meta.id).summary();
+    return this.create({ runtime: "container", title: autoTitle(title) }, async ({ pi }) => {
+      const file = join(pi, path.endsWith(".jsonl") ? basename(path) : "import.jsonl");
+      writeFileSync(file, data, { mode: 0o600 });
+      // The live transcript reader waits for a complete line before publishing a record.
+      if (data.at(-1) !== 10) appendFileSync(file, "\n");
+    });
   }
 
   search(query: string): { id: string; snippet: string }[] {

@@ -2,12 +2,12 @@
 
 [pico home](README.md) · [Guides](docs/README.md) · [Screenshots](docs/GALLERY.md)
 
-## 0.1.21 · 28 December 2026
+## 0.1.22 · 28 December 2026
 
-**[Window recovery](docs/FAQ.md#window-recovery)** now works when KDE Wayland keeps a software-rendered window hidden. Relaunching the same portable copy brings its window back. If a monitor is disconnected, pico restores the window on an available display.
+**[First launch](docs/GETTING_STARTED.md)** guides you to missing Podman, pi or model settings. Retry checks Podman again and shows a single error if the session still cannot start. Expand the build log below the main view without covering navigation.
 
-- Start using the interface while pico checks Podman. Session startup still waits for container cleanup.
-- See progress sooner on first launch. Pico unpacks its bundled pi in one pass and retries interrupted setup on the next launch.
+- Profile imports and duplicates appear only after a successful copy. Transcript imports keep the last complete message and flag damaged records before creating a session.
+- Light mode has higher contrast for status labels. Settings opens each section at the top and shows the actual interface size when the window limits zoom.
 
 ## Earlier versions
 
@@ -15,6 +15,7 @@ Dates refer to the original builds. Several versions shipped on the same day.
 
 | Version | Date | What changed |
 | --- | --- | --- |
+| **0.1.21** | 28 Dec 2026 | [Restore software-rendered windows on KDE Wayland](docs/FAQ.md#window-recovery), recover windows from disconnected monitors and speed up first launch. |
 | **0.1.20** | 28 Dec 2026 | [Import, edit and group skills](docs/PERMISSIONS.md#import-and-manage-skills), [connect multiple WireGuard networks](docs/NETWORKING.md#connect-multiple-wireguard-networks) and [keep thinking blocks open](docs/SESSIONS.md#reading-long-conversations) during a turn. |
 | **0.1.19** | 27 Dec 2026 | [WireGuard connection tests](docs/NETWORKING.md#test-a-wireguard-connection), DNS overrides and optional failover. Added a [hardware acceleration switch](docs/FAQ.md#can-i-save-gpu-memory-for-a-local-model). |
 | **0.1.18** | 26 Dec 2026 | [Fold long chats and jump between prompts](docs/SESSIONS.md#reading-long-conversations), track elapsed time, keep new-session model choices, retry images and use [side chat](docs/SESSIONS.md#side-chat) for diagnostics, questions or independent work. |

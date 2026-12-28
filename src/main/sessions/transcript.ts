@@ -94,7 +94,14 @@ export function completeTranscript(file: string) {
     .toString("utf8")
     .split("\n")
     .filter((line) => line.trim())
-    .map((line) => JSON.parse(line) as SessionEntry);
+    .map((line) => {
+      if (line.length > JsonlDecoder.MAX_RECORD) throw new Error("The transcript contains a record larger than pico can display.");
+      try {
+        return JSON.parse(line) as SessionEntry;
+      } catch {
+        throw new Error("The transcript contains incomplete or invalid JSON. Check the original file and try again.");
+      }
+    });
   if (header?.type !== "session" || !entries.every(isEntry)) throw new Error("The transcript contains invalid entries.");
   return { data, header, entries };
 }

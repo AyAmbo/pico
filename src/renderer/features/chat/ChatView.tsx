@@ -4,7 +4,7 @@ import { inheritGroup } from "../../stores/collaboration";
 import { openSide } from "../session/side";
 import { ChatImageScope } from "./ChatImage";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Box, Monitor, RefreshCw, SquareTerminal } from "lucide-react";
+import { Box, Monitor, SquareTerminal } from "lucide-react";
 import type { AssistantMetric, ImageContent, PiMessage, SessionEntry, SessionSummary } from "@shared/types";
 import { buildIndex, imagesOf, lastAssistantText, latestLeafUnder, textOf } from "@shared/chat-model";
 import { estimateTtft, ttftModel } from "@shared/metrics";
@@ -16,7 +16,8 @@ import { useApp } from "../../stores/app";
 import { useChat, useChatSession } from "../../stores/chat";
 import { toast, useUi } from "../../stores/ui";
 import { Logo, Spinner } from "../../components/primitives";
-import { newSession } from "../../App";
+import { newSession } from "../../lib/session-setup";
+import { RuntimeError } from "../session/RuntimeError";
 import { BranchRecovery } from "../session/BranchRecovery";
 import { renameSession } from "../sidebar/Sidebar";
 import {
@@ -555,14 +556,7 @@ function ChatConversation({ session }: { session: SessionSummary }) {
             )}
             {session.branchRecoveryAvailable && session.hostApproved && <BranchRecovery session={session} />}
             {session.status === "error" && !session.branchRecoveryAvailable && session.statusDetail && session.hostApproved && (
-              <div className="banner danger">
-                <span className="grow" style={{ whiteSpace: "pre-wrap" }}>
-                  {session.statusDetail}
-                </span>
-                <button className="btn sm" onClick={() => void call("session:restartRuntime", { sessionId: id }, "Restart failed")}>
-                  <RefreshCw size={14} /> Retry
-                </button>
-              </div>
+              <RuntimeError session={session} key={session.statusDetail} />
             )}
             {noRuntime && (
               <div className="banner warn">

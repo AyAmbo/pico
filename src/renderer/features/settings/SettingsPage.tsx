@@ -95,7 +95,15 @@ function Appearance() {
   const info = useApp((st) => st.state?.info);
   const s = useApp((st) => st.state?.settings);
   const update = useApp((st) => st.updateSettings);
+  const [zoom, setZoom] = useState(() => window.pico.zoomFactor());
+  useEffect(() => {
+    const updateZoom = () => setZoom(window.pico.zoomFactor());
+    updateZoom();
+    window.addEventListener("resize", updateZoom);
+    return () => window.removeEventListener("resize", updateZoom);
+  }, [s?.uiScale]);
   if (!s) return null;
+  const percent = Math.round(zoom * 100);
   return (
     <div className="card">
       <Row title="Theme" desc="Light = white & orange, dark = black & orange.">
@@ -137,7 +145,15 @@ function Appearance() {
       <Row title="Dark background" desc="From pure black to dark grey.">
         <ShadeSlider theme="dark" value={s.darkShade} onChange={(darkShade) => void update({ darkShade })} />
       </Row>
-      <Row title="Interface size" desc="Scales the whole app (Ctrl + / Ctrl − / Ctrl 0). In a small window, enlargement is limited so everything still fits.">
+      <Row
+        title="Interface size"
+        desc={
+          <>
+            Scales the whole app (Ctrl + / Ctrl − / Ctrl 0).{" "}
+            {percent < Math.round(s.uiScale * 100) && <strong>{percent}% applied to fit this window. Enlarge the window to use the selected size.</strong>}
+          </>
+        }
+      >
         <div className="row">
           <input
             type="range"
@@ -271,6 +287,8 @@ function Containers() {
   const state = useApp((s) => s.state);
   const update = useApp((s) => s.updateSettings);
   const [busy, setBusy] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const building = useUi((u) => u.tasks.some((task) => task.id === "image-build" && task.state === "running"));
   const p = state?.podman;
   if (!state || !p) return null;
   return (
@@ -283,36 +301,46 @@ function Containers() {
             {p.checking ? "Checking…" : p.available ? `v${p.version ?? "?"} · ${p.rootless ? "rootless" : "rootful"}` : "not available"}
           </span>
           <button
-            className="icon-btn sm"
-            aria-label="Refresh"
-            onClick={() => void invoke("app:refreshPodman", undefined).then(() => invoke("app:state", undefined).then(useApp.getState().setState))}
+            className="btn sm"
+            disabled={checking || !!p.checking}
+            onClick={async () => {
+              setChecking(true);
+              try {
+                const podman = await call("app:refreshPodman", undefined, "Could not check Podman");
+                if (podman) useApp.setState(({ state }) => (state ? { state: { ...state, podman } } : {}));
+              } finally {
+                setChecking(false);
+              }
+            }}
           >
-            <RefreshCw size={14} />
+            {checking ? <Spinner /> : <RefreshCw size={14} />} Refresh
           </button>
         </div>
         {!p.checking && !p.available && (
           <div className="banner danger" style={{ marginTop: 10 }}>
             <span className="grow">
-              {p.error ?? "podman not found"}. Install podman (e.g. <code>sudo apt install podman</code> or <code>sudo dnf install podman</code>) and press
-              refresh.
+              <strong>Podman is unavailable.</strong> {p.error}
+              <br />
+              Check that <code>podman info</code> works, then select Refresh. If needed, install Podman with <code>sudo apt install podman</code> or{" "}
+              <code>sudo dnf install podman</code>.
             </span>
           </div>
         )}
         <Row title="Runtime image" desc={<span className="mono">{p.imageTag}</span>}>
           <div className="row">
             <span className={`pill ${p.checking ? "" : p.imageReady ? "ok" : "warn"}`}>
-              {p.checking ? "Checking…" : p.imageReady ? "built" : "not built yet"}
+              {p.checking ? "Checking…" : building ? "Building…" : p.imageReady ? "built" : "not built yet"}
             </span>
             <button
               className="btn sm"
-              disabled={!p.available || busy}
+              disabled={!p.available || busy || building}
               onClick={async () => {
                 setBusy(true);
                 await call("app:buildImage", undefined, "Build failed");
                 setBusy(false);
               }}
             >
-              {busy ? <Spinner /> : <RefreshCw size={14} />} {p.imageReady ? "Rebuild" : "Build now"}
+              {busy || building ? <Spinner /> : <RefreshCw size={14} />} {p.imageReady ? "Rebuild" : "Build now"}
             </button>
           </div>
         </Row>
@@ -432,7 +460,7 @@ export function SettingsPage({ section }: { section?: SettingsSection }) {
             </button>
           ))}
         </nav>
-        <div className="page">
+        <div className="page" key={cur}>
           <div className="page-inner">
             <h2 className="view-title">{title}</h2>
             {cur === "appearance" && <Appearance />}

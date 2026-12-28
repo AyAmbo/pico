@@ -33,6 +33,7 @@ image="dist/pico-$(node -p 'require("./package.json").version')-x86_64.AppImage"
 xvfb-run -a npm run e2e
 xvfb-run -a node tools/e2e/tour.mjs "$scratch" "$scratch/tour"
 xvfb-run -a node tools/e2e/startup.mjs "$image"
+xvfb-run -a node tools/e2e/setup.mjs "$image"
 xvfb-run -a node tools/e2e/appimage-smoke.mjs "$image" "$scratch/package"
 xvfb-run -a node tools/e2e/shared-session.mjs "$image"
 xvfb-run -a node tools/e2e/collaboration.mjs "$image"
@@ -48,6 +49,8 @@ xvfb-run -a node tools/e2e/power.mjs "$image"
 xvfb-run -a node tools/e2e/wireguard.mjs "$image"
 (cd dist && sha256sum -c *.AppImage.sha256)
 ```
+
+The setup test simulates a Podman outage, checks navigation during a build, verifies contrast and zoom, imports sample transcripts and retries the failed session with real Podman.
 
 The packaged test copies the AppImage into a separate temporary installation. Set `PICO_TEST_PI_UPDATE` to another published pi version to install it with Podman, switch back to the bundled version, reselect the download and start a session. Include a rootless run with `PICO_TEST_FUSE=1` to verify that Podman can read bundled npm from the mounted AppImage. The window test deliberately crashes and freezes its own renderer.
 

@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "electron";
+import { contextBridge, ipcRenderer, webFrame, webUtils, type IpcRendererEvent } from "electron";
 import { IPC_EVENT_CHANNELS, IPC_REQUEST_CHANNELS, type PicoApi } from "@shared/ipc";
 
 const requests = new Set<string>(IPC_REQUEST_CHANNELS);
@@ -29,6 +29,7 @@ const api: PicoApi = {
       ipcRenderer.removeListener(channel, wrapped);
     };
   },
+  zoomFactor: () => webFrame.getZoomFactor(),
   pathForFile(file: File) {
     return webUtils.getPathForFile(file);
   },

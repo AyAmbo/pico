@@ -34,7 +34,7 @@ import { Logo, Menu, useMenu, type MenuItem } from "../../components/primitives"
 import { StatusIcon, statusLabel } from "../../components/StatusIcon";
 import { confirmDialog, promptDialog } from "../../components/dialogs";
 import { TemplatePicker } from "../container/TemplateSettings";
-import { newSession } from "../../App";
+import { newSession, useSessionAction } from "../../lib/session-setup";
 import { sessionRef, groupFor } from "@shared/collaboration";
 import { inheritGroup, useCollaboration, organize, SESSION_MIME, GROUP_MIME, changePico } from "../../stores/collaboration";
 import { GroupRow, GroupDialog } from "./Groups";
@@ -109,11 +109,6 @@ export function sessionMenuItems(s: SessionSummary): MenuItem[] {
   ];
 }
 
-/** On small windows the sidebar overlays the content; close it after navigating. */
-function closeIfOverlay() {
-  if (window.matchMedia("(max-width: 760px)").matches) void useApp.getState().updateSettings({ sidebarCollapsed: true });
-}
-
 function SessionItem({ s, active, snippet }: { s: SessionSummary; active: boolean; snippet?: string }) {
   const navigate = useUi((x) => x.navigate);
   const menu = useMenu();
@@ -130,15 +125,9 @@ function SessionItem({ s, active, snippet }: { s: SessionSummary; active: boolea
       }}
       tabIndex={0}
       aria-current={active ? "page" : undefined}
-      onClick={() => {
-        navigate({ kind: "session", id: s.id });
-        closeIfOverlay();
-      }}
+      onClick={() => navigate({ kind: "session", id: s.id })}
       onKeyDown={(e) => {
-        if (e.key === "Enter") {
-          navigate({ kind: "session", id: s.id });
-          closeIfOverlay();
-        }
+        if (e.key === "Enter") navigate({ kind: "session", id: s.id });
       }}
       onContextMenu={(e) => {
         e.preventDefault();
@@ -216,22 +205,25 @@ function ProfileSwitcher() {
 }
 
 export function Sidebar() {
+  const action = useSessionAction();
   const settings = useApp((s) => s.state?.settings);
   const sessions = useApp((s) => s.sessions);
   const updateSettings = useApp((s) => s.updateSettings);
   const route = useUi((s) => s.route);
   const navigate = useUi((s) => s.navigate);
   const focusTick = useUi((s) => s.searchFocusTick);
-  // Becoming narrow (window resize or a larger UI scale) turns the sidebar into an overlay: start
-  // it closed so it does not suddenly cover the session.
+  // A small window may already be narrow at launch. Dismiss its overlay when
+  // navigating, and when a resize or zoom change first enters this layout.
   useEffect(() => {
     const mq = window.matchMedia("(max-width: 760px)");
-    const onChange = (e: MediaQueryListEvent) => {
-      if (e.matches) void useApp.getState().updateSettings({ sidebarCollapsed: true });
+    const closeOverlay = () => {
+      const app = useApp.getState();
+      if (mq.matches && app.state && !app.state.settings.sidebarCollapsed) void app.updateSettings({ sidebarCollapsed: true });
     };
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, []);
+    closeOverlay();
+    mq.addEventListener("change", closeOverlay);
+    return () => mq.removeEventListener("change", closeOverlay);
+  }, [route]);
   const allowHost = settings?.allowHostSessions ?? false;
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<Map<string, string> | null>(null);
@@ -359,8 +351,8 @@ export function Sidebar() {
         </div>
 
         <div className="sb-new">
-          <button className="btn primary grow" onClick={() => void newSession()} title="New session (Ctrl+N)">
-            <Plus size={16} /> New session
+          <button className="btn primary grow" onClick={() => void newSession()} disabled={action.checking} title={`${action.label} (Ctrl+N)`}>
+            {!action.checking && !action.section && <Plus size={16} />} {action.label}
           </button>
           <button className="btn primary sb-new-more" aria-label="More new-session options" onClick={(e) => newMenu.openAt(e.currentTarget)}>
             <ChevronDown size={16} />
@@ -447,10 +439,7 @@ export function Sidebar() {
             className={`icon-btn${route.kind === "page" && route.page === "containers" ? " active" : ""}`}
             aria-label="Containers"
             title="Containers"
-            onClick={() => {
-              navigate({ kind: "page", page: "containers" });
-              closeIfOverlay();
-            }}
+            onClick={() => navigate({ kind: "page", page: "containers" })}
           >
             <Box size={18} />
           </button>

@@ -6,7 +6,7 @@ import { changePico, organize, useCollaboration, SESSION_MIME, GROUP_MIME } from
 import { Menu, Modal, useMenu } from "../../components/primitives";
 import { StatusIcon } from "../../components/StatusIcon";
 import { useUi } from "../../stores/ui";
-import { call } from "../../lib/api";
+import { createSession } from "../../lib/session-setup";
 const colors = { orange: "var(--accent-text)", green: "var(--ok)", blue: "var(--info)", violet: "#9b77db", pink: "#ce6084" };
 const icons = { folder: Folder, code: Code2, lab: FlaskConical, stack: Layers3 };
 export function GroupDialog() {
@@ -122,7 +122,7 @@ export function GroupRow({
     members.find((x) => x.unread);
   const [hover, setHover] = useState(false);
   const create = async () => {
-    const s = await call("sessions:create", {});
+    const s = await createSession();
     if (s) {
       await changePico({ kind: "move", id: g.id, sessionId: s.id }, s);
       useUi.getState().navigate({ kind: "session", id: s.id });

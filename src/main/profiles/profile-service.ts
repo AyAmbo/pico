@@ -1,5 +1,5 @@
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, statSync, watch, type FSWatcher } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, statSync, watch, type FSWatcher } from "node:fs";
+import { basename, dirname, join, sep } from "node:path";
 import type { Profile } from "@shared/types";
 import { readJsonRaw, writeJson } from "../core/json-store";
 import { logger } from "../core/log";
@@ -136,6 +136,11 @@ export class ProfileService {
   private adopt(folder: string): ProfileFile | null {
     const dir = join(this.root, folder);
     if (folder.startsWith(".") || !lstatSync(dir).isDirectory()) return null;
+    this.validateLayout(dir);
+    return this.readProfile(dir, folder);
+  }
+
+  private validateLayout(dir: string): void {
     // Symlinked infrastructure would let an imported profile redirect pico's writes elsewhere, and
     // anything but a real file/folder (FIFO, device, a folder named profile.json…) is malformed.
     const kinds: [string, "dir" | "file"][] = [
@@ -157,6 +162,9 @@ export class ProfileService {
       if (st.isSymbolicLink()) throw new Error(`${sub} is a symlink`);
       if (kind === "dir" ? !st.isDirectory() : !st.isFile()) throw new Error(`${sub} is not a ${kind === "dir" ? "folder" : "file"}`);
     }
+  }
+
+  private readProfile(dir: string, folder: string): ProfileFile | null {
     const file = join(dir, "profile.json");
     let data = readJsonRaw<ProfileFile>(file);
     if (!data || typeof data !== "object" || typeof data.id !== "string") {
@@ -252,45 +260,61 @@ export class ProfileService {
     return this.require(id);
   }
 
-  duplicate(id: string): Profile {
-    const p = this.require(id);
-    const folder = this.uniqueFolder(`${p.name}-copy`);
-    cpSync(this.dir(p), join(this.root, folder), { recursive: true, verbatimSymlinks: true });
-    const data: ProfileFile = { id: newId(), name: `${p.name} (copy)`, color: p.color, createdAt: new Date().toISOString(), version: 1 };
-    writeJson(join(this.root, folder, "profile.json"), data);
+  // A rescan (including after a crash) must never adopt half of a copy.
+  private publishCopy(data: ProfileFile, copy: (dir: string) => void): Profile {
+    const dest = join(this.root, this.uniqueFolder(data.name));
+    const staging = mkdtempSync(join(this.root, ".import-"));
+    try {
+      copy(staging);
+      this.validateLayout(staging);
+      for (const cache of [".host-agent", ".host-tooling"]) rmSync(join(staging, cache), { recursive: true, force: true });
+      writeJson(join(staging, "profile.json"), data);
+      renameSync(staging, dest);
+    } catch (error) {
+      rmSync(staging, { recursive: true, force: true });
+      throw error;
+    }
     this.refresh();
     return this.require(data.id);
   }
 
+  duplicate(id: string): Profile {
+    const p = this.require(id);
+    return this.publishCopy({ id: newId(), name: `${p.name} (copy)`, color: p.color, createdAt: new Date().toISOString(), version: 1 }, (dir) =>
+      cpSync(this.dir(p), dir, { recursive: true, verbatimSymlinks: true }),
+    );
+  }
+
   /** Import a profile folder from anywhere (copied in). */
   importFolder(src: string): Profile {
-    const source = resolve(src);
+    const source = realpathSync(src);
     if (!existsSync(source) || !statSync(source).isDirectory()) throw new Error("Not a folder");
-    if (resolve(source).startsWith(resolve(this.root))) throw new Error("This folder is already inside pico's profiles");
+    const root = realpathSync(this.root);
+    if (source === root || source.startsWith(root + sep)) throw new Error("This folder is already inside pico's profiles");
     const meta = readJsonRaw<ProfileFile>(join(source, "profile.json"));
-    const looksLikeAgent = existsSync(join(source, "settings.json")) || existsSync(join(source, "auth.json"));
-    const folder = this.uniqueFolder(meta?.name ?? basename(source));
-    const dest = join(this.root, folder);
-    if (meta || existsSync(join(source, "agent"))) {
-      cpSync(source, dest, { recursive: true, verbatimSymlinks: true });
-    } else if (looksLikeAgent) {
-      // A plain pi agent dir (e.g. ~/.pi/agent) becomes the agent dir of a new profile.
-      mkdirSync(join(dest, "sessions"), { recursive: true });
-      cpSync(source, join(dest, "agent"), { recursive: true, verbatimSymlinks: true, filter: (s) => !s.includes(`${source}/sessions`) });
-    } else {
+    const profile = !!meta || existsSync(join(source, "agent"));
+    if (!profile && !existsSync(join(source, "settings.json")) && !existsSync(join(source, "auth.json"))) {
       throw new Error("The folder is neither a pico profile nor a pi agent directory");
     }
-    const ids = new Set(this.cache.map((p) => p.id));
-    const id = meta && !ids.has(meta.id) ? meta.id : newId();
-    writeJson(join(dest, "profile.json"), {
-      id,
-      name: meta?.name ?? basename(source),
-      color: meta?.color ?? PROFILE_COLORS[1],
-      createdAt: meta?.createdAt ?? new Date().toISOString(),
-      version: 1,
-    });
-    this.refresh();
-    return this.require(id);
+    const id = typeof meta?.id === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(meta.id) && !this.get(meta.id) ? meta.id : newId();
+    return this.publishCopy(
+      {
+        id,
+        name: typeof meta?.name === "string" ? meta.name : basename(source),
+        color: meta?.color ?? PROFILE_COLORS[1]!,
+        createdAt: meta?.createdAt ?? new Date().toISOString(),
+        version: 1,
+      },
+      (dir) => {
+        if (profile) {
+          cpSync(source, dir, { recursive: true, verbatimSymlinks: true });
+        } else {
+          // A plain pi agent directory becomes the agent directory of a new profile.
+          mkdirSync(join(dir, "sessions"));
+          cpSync(source, join(dir, "agent"), { recursive: true, verbatimSymlinks: true, filter: (s) => s !== join(source, "sessions") });
+        }
+      },
+    );
   }
 
   /** Move the profile folder to the trash; deletes permanently only when `permanent` is set. */

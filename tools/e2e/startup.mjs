@@ -51,6 +51,12 @@ esac
   await app.close();
   app = undefined;
 
+  // Restore a saved high zoom with the sidebar expanded on a previously wider screen.
+  const prefs = join(data, "app.json");
+  writeFileSync(
+    prefs,
+    JSON.stringify({ ...JSON.parse(readFileSync(prefs, "utf8")), uiScale: 2, sidebarCollapsed: false, window: { width: 950, height: 600 } }),
+  );
   writeFileSync(gate, "");
   writeFileSync(env.PICO_PODMAN + ".calls", "");
   const restarted = await launch(installation, image);
@@ -64,6 +70,14 @@ esac
   rmSync(gate);
   await restarted.page.getByText("Podman unavailable in startup test").waitFor();
   assert.equal(readFileSync(env.PICO_PODMAN + ".calls", "utf8"), "info\n");
+  if (await restarted.page.evaluate(() => matchMedia("(max-width: 760px)").matches)) {
+    await restarted.page.locator(".welcome-cta").click();
+    await restarted.page.locator(".view-title").filter({ hasText: "Containers" }).waitFor();
+    await restarted.page.keyboard.press("Control+b");
+    await restarted.page.locator(".sb-foot").getByRole("button", { name: "Settings" }).click();
+    await restarted.page.locator(".view-title").filter({ hasText: "Appearance" }).waitFor();
+    await restarted.page.locator(".sb-backdrop").waitFor({ state: "detached" });
+  }
 
   await app.evaluate(({ app, BrowserWindow }) => {
     BrowserWindow.getAllWindows()[0].hide();

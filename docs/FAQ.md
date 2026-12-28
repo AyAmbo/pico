@@ -87,7 +87,7 @@ pico automatically reopens a crashed window and reconnects to the active session
 If the window stays black, press **Ctrl+Shift+R** in pico. If the shortcut doesn't respond, run the same AppImage again from its folder while pico is still running.
 
 ```bash
-./pico-0.1.21-x86_64.AppImage --recover-window
+./pico-0.1.22-x86_64.AppImage --recover-window
 ```
 
 Both actions replace the window while agents and containers continue running. Pico restores saved chat history and keeps a copy of draft text in memory. You may need to reattach unsent images or reenter unsaved settings. Closing pico normally ends the app and can interrupt running work.

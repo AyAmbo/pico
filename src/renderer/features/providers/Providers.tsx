@@ -87,7 +87,11 @@ export function Providers({ profileId }: { profileId: string }) {
     setLoading(true);
     try {
       const data = await invoke("providers:inventory", { profileId });
-      if (serial.current === request) setInventory(data);
+      if (serial.current === request) {
+        setInventory(data);
+        if (useApp.getState().state?.activeProfile?.id === profileId)
+          useApp.setState({ models: data.available == null ? "unknown" : data.available.length ? "ready" : "missing" });
+      }
     } catch (err) {
       if (serial.current === request) setError((err as Error).message);
     } finally {

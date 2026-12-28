@@ -43,7 +43,13 @@
 }
 
 :root[data-theme="light"] {
-  --accent-text: #c4500a;
+  /* Status text also appears on tinted badges and user-selected grey backgrounds. */
+  --ok: #024825;
+  --warn: #5f3200;
+  --danger: #7e1020;
+  --info: #123c78;
+  --paused: #303d51;
+  --accent-text: #823300;
   --accent-soft: rgba(255, 122, 26, 0.12);
   --accent-soft-2: rgba(255, 122, 26, 0.2);
   color-scheme: light;

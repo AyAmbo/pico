@@ -984,8 +984,8 @@ export class SessionController {
     log.error(`session ${this.meta.id} failed`, err);
     this.lastError = msg;
     this.outcome = "error";
-    // The branch recovery banner already carries the error and disappears on success.
-    if (!this.branchRecoveryAvailable) this.push({ kind: "notice", level: "error", message: msg });
+    // A stopped driver has its own persistent error banner and recovery action.
+    if (this.driver !== "none" && !this.branchRecoveryAvailable) this.push({ kind: "notice", level: "error", message: msg });
     this.changed();
   }
 

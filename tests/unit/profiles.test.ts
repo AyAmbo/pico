@@ -1,12 +1,45 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { ProfileService } from "../../src/main/profiles/profile-service";
 import { isHostSessionApproved, signHostSession } from "../../src/main/policy/grant-approval";
 
 describe("profile import (file manager)", () => {
+  it("only publishes complete copies, including after a failed import or duplication and rescan", () => {
+    const base = mkdtempSync(join(tmpdir(), "pico-copy-"));
+    onTestFinished(() => rmSync(base, { recursive: true, force: true }));
+    const root = join(base, "profiles");
+    const src = join(base, "work");
+    mkdirSync(join(src, "agent"), { recursive: true });
+    writeFileSync(join(src, "profile.json"), JSON.stringify({ id: "work", name: "Work" }));
+    const svc = new ProfileService(root, () => undefined);
+    // Copying a bare agent into its own subtree fails after making the sessions directory.
+    writeFileSync(join(base, "settings.json"), "{}");
+    expect(() => svc.importFolder(base)).toThrow();
+    expect(readdirSync(root)).toEqual([]);
+    symlinkSync(base, join(src, "sessions"));
+    expect(() => svc.importFolder(src)).toThrow(/symlink/);
+    rmSync(join(src, "sessions"));
+    const link = join(src, "agent", "credentials");
+    symlinkSync(base, link);
+    expect(() => svc.importFolder(src)).toThrow(/symlink/);
+    expect(svc.refresh()).toEqual([]);
+    expect(readdirSync(root)).toEqual([]);
+    rmSync(link);
+    const original = svc.importFolder(src);
+    expect(original.id).toBe("work");
+    symlinkSync(base, join(svc.dir(original), "agent", "credentials"));
+    expect(() => svc.duplicate(original.id)).toThrow();
+    rmSync(join(svc.dir(original), "agent", "credentials"));
+    expect(svc.refresh()).toEqual([original]);
+    expect(readdirSync(root)).toEqual([original.folder]);
+    const copy = svc.duplicate(original.id);
+    expect(copy.id).not.toBe(original.id);
+    expect(svc.refresh()).toHaveLength(2);
+  });
+
   it("skips malformed folders without breaking the scan or blocking", () => {
     const root = mkdtempSync(join(tmpdir(), "pico-profiles-"));
     // a folder named profile.json

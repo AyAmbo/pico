@@ -6,19 +6,19 @@ pico runs on **Linux x86_64**. The AppImage includes Electron and pi. You need [
 
 ## Run the AppImage
 
-Download `pico-0.1.21-x86_64.AppImage` and its `.sha256` file from **Releases**. Put both in a writable folder and open a terminal there. You can also [build them from source](BUILD.md).
+Download `pico-0.1.22-x86_64.AppImage` and its `.sha256` file from **Releases**. Put both in a writable folder and open a terminal there. You can also [build them from source](BUILD.md).
 
 ```bash
-sha256sum -c pico-0.1.21-x86_64.AppImage.sha256
-chmod +x pico-0.1.21-x86_64.AppImage
-./pico-0.1.21-x86_64.AppImage
+sha256sum -c pico-0.1.22-x86_64.AppImage.sha256
+chmod +x pico-0.1.22-x86_64.AppImage
+./pico-0.1.22-x86_64.AppImage
 ```
 
 Check that `sha256sum` prints **OK** before you launch the file. A checksum helps detect a damaged download. Only use builds from a source you trust.
 
 On first launch, pico creates a **Default** profile and uses the system `tar` command to unpack pi into `pico-data/runtime/` beside the AppImage. Choose a writable location that supports symbolic links. This one-time setup can take longer on a slow drive.
 
-The welcome screen checks Podman, pi, your model provider and the container image. Select any item to open its settings.
+The welcome screen checks Podman, pi, your model provider and the container image. If you see **Set up Podman**, open it, install or start Podman, then select **Refresh**. Once Podman is ready, pico may download and build the image while checking providers. Expand the progress bar at the bottom to see the build log.
 
 ## Connect a model
 
@@ -28,7 +28,7 @@ If the model server runs on the same computer, a container can use a URL such as
 
 ## Try a project
 
-1. Choose **New session**. Allow time for Podman to build the first image.
+1. Choose **New session**. If an existing session failed while Podman was unavailable, **Retry** checks again and reopens it.
 2. Open **Access → Give access to a folder…** and select a project. Leave it read-only for a first look. You can also work in the session’s own `/workspace`.
 3. In **Chat**, ask *“Find the test suite. How would I run just the import tests?”* Watch the tools the agent uses. Press **Ctrl+J** to see the same conversation in **Terminal**.
 4. To let the agent edit the project, review [folder access and tool permissions](PERMISSIONS.md) first.

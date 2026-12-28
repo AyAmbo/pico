@@ -7,6 +7,7 @@ import { applyTheme } from "../lib/theme";
 interface AppStore {
   state: AppState | null;
   sessions: SessionSummary[];
+  models: "checking" | "ready" | "missing" | "unknown";
   setState(s: AppState): void;
   setSessions(list: SessionSummary[]): void;
   updateSettings(patch: Partial<AppSettings>): Promise<void>;
@@ -15,9 +16,15 @@ interface AppStore {
 export const useApp = create<AppStore>((set, get) => ({
   state: null,
   sessions: [],
+  models: "checking",
   setState: (s) => {
     applyTheme(s.settings);
-    set({ state: s });
+    const previous = get().state;
+    const reset =
+      previous?.activeProfile?.id !== s.activeProfile?.id ||
+      previous?.podman.available !== s.podman.available ||
+      previous?.runtime.activeVersion !== s.runtime.activeVersion;
+    set({ state: s, models: reset ? "checking" : get().models });
   },
   setSessions: (sessions) => set({ sessions }),
   updateSettings: async (patch) => {

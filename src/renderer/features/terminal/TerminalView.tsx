@@ -9,6 +9,7 @@ import { call, invoke, on } from "../../lib/api";
 import { useApp } from "../../stores/app";
 import { useUi } from "../../stores/ui";
 import { useChatSession } from "../../stores/chat";
+import { RuntimeError } from "../session/RuntimeError";
 import { BranchRecovery } from "../session/BranchRecovery";
 import "./terminal.css";
 
@@ -137,6 +138,8 @@ export function TerminalView({ session }: { session: SessionSummary }) {
             <Spinner />
             <span>Starting pi…</span>
           </>
+        ) : session.status === "error" && session.statusDetail && session.hostApproved ? (
+          <RuntimeError session={session} key={session.statusDetail} />
         ) : session.hostApproved ? (
           <>
             <h3>{session.status === "error" ? "Could not open pi" : "pi is stopped"}</h3>

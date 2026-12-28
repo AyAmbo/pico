@@ -254,7 +254,14 @@ export function registerIpc(s: Services, windows: WindowManager, ready: Promise<
     },
     "session:approveHost": (p) => sess().approveHostSession(id(p.sessionId)),
     "session:restartRuntime": async (p) => {
-      const c = sess().controller(id(p.sessionId));
+      const sessionId = id(p.sessionId);
+      const c = sess().controller(sessionId);
+      if (c.meta.runtime === "container" && c.status === "error") {
+        await s.podmanStatus(true);
+        void s.broadcastState();
+        // The user may have stopped the session or switched profiles during the probe.
+        if (sess().controller(sessionId) !== c || c.status !== "error") return { ok: false };
+      }
       await c.stopRuntime();
       await c.ensureRpc();
       return { ok: true };

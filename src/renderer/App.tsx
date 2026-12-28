@@ -1,7 +1,8 @@
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, Info, X, XCircle } from "lucide-react";
-import { on, invoke, call } from "./lib/api";
+import { AlertTriangle, CheckCircle2, ChevronRight, Info, X, XCircle } from "lucide-react";
+import { on, invoke } from "./lib/api";
+import { newSession, useSetupCheck } from "./lib/session-setup";
 import { applyTheme } from "./lib/theme";
 import { refreshCollaboration } from "./stores/collaboration";
 import { useApp } from "./stores/app";
@@ -17,14 +18,6 @@ import { ExtensionsPage } from "./features/extensions/ExtensionsPage";
 import { SettingsPage } from "./features/settings/SettingsPage";
 import { ProfilesPage } from "./features/profiles/ProfilesPage";
 import { Welcome } from "./features/welcome/Welcome";
-
-export async function newSession(runtime?: "container" | "host", templateId?: string) {
-  const s = await call("sessions:create", { runtime, templateId }, "Could not create session");
-  if (s) {
-    useUi.getState().navigate({ kind: "session", id: s.id });
-    useUi.getState().focusComposer();
-  }
-}
 
 function Toasts() {
   const toasts = useUi((s) => s.toasts);
@@ -75,7 +68,7 @@ function Tasks() {
   const dismiss = useUi((s) => s.dismissTask);
   if (!tasks.length) return null;
   return (
-    <div className="tasks">
+    <div className="tasks" aria-label="Background tasks">
       {tasks.map((t) => (
         <div key={t.id} className="task">
           <div className="row">
@@ -86,19 +79,20 @@ function Tasks() {
             ) : (
               <XCircle size={16} color="var(--danger)" />
             )}
-            <b className="grow ellipsis">{t.title}</b>
+            <details className="grow">
+              <summary title={t.title}>
+                <ChevronRight size={14} />
+                <b className="ellipsis">{t.title}</b>
+                {t.message && <span className="muted ellipsis">{t.message}</span>}
+              </summary>
+              <div className="task-details">{t.log && <pre>{t.log.split("\n").slice(-12).join("\n")}</pre>}</div>
+            </details>
             {t.state !== "running" && (
               <button className="icon-btn sm" aria-label="Dismiss" onClick={() => dismiss(t.id)}>
                 <X size={14} />
               </button>
             )}
           </div>
-          {t.message && (
-            <div className="muted" style={{ fontSize: 12.5, marginTop: 6, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-              {t.message}
-            </div>
-          )}
-          {t.log && t.state !== "done" && <pre>{t.log.split("\n").slice(-12).join("\n")}</pre>}
         </div>
       ))}
     </div>
@@ -124,6 +118,7 @@ function Main() {
 }
 
 export function App() {
+  useSetupCheck();
   const state = useApp((s) => s.state);
   const setState = useApp((s) => s.setState);
   const setSessions = useApp((s) => s.setSessions);
@@ -242,9 +237,9 @@ export function App() {
       <Sidebar />
       <main className="main">
         <Main />
+        <Tasks />
       </main>
       <Toasts />
-      <Tasks />
       <DialogHost />
     </div>
   );

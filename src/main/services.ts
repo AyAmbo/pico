@@ -103,7 +103,13 @@ export class Services {
       resourcesDir,
       () => this.settings.get().allowHostSessions,
       () => this.podman.networkBackend(this.settings.get().networkBackend),
-      (p) => this.send("task:progress", p),
+      (p) => {
+        this.send("task:progress", p);
+        if (p.id === "image-build" && p.state === "done" && this.podmanCache && !this.podmanCache.imageReady) {
+          this.podmanCache.imageReady = true;
+          void this.broadcastState();
+        }
+      },
       dirs.tmp,
     );
     this.updater = new PiUpdater(

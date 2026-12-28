@@ -497,6 +497,8 @@ export const IPC_EVENT_CHANNELS = [
 export interface PicoApi {
   invoke<C extends IpcRequestChannel>(channel: C, payload: IpcPayload<C>): Promise<IpcResult<C>>;
   on<E extends IpcEventChannel>(channel: E, listener: (payload: IpcEvents[E]) => void): () => void;
+  /** Current zoom after the desktop window's size limit is applied. */
+  zoomFactor(): number;
   /** Absolute path of a File dropped/selected in the renderer */
   pathForFile(file: File): string;
 }
