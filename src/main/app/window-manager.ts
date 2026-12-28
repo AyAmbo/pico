@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { IpcResult } from "@shared/ipc";
 import { logger } from "../core/log";
 import type { Services } from "../services";
-import { bindZoom, createMainWindow } from "./window";
+import { bindZoom, createMainWindow, revealWindow } from "./window";
 
 const log = logger("window");
 
@@ -22,6 +22,7 @@ export class WindowManager {
   constructor(
     private readonly services: Services,
     private readonly resources: string,
+    private readonly initialized: Promise<void>,
   ) {}
 
   start(): void {
@@ -42,19 +43,30 @@ export class WindowManager {
     this.open();
   }
 
-  private open(keepMinimized = false): void {
+  activate(recover: boolean): void {
+    const win = this.services.window;
+    if (this.stopping || !win || win.isDestroyed()) return;
+    if (recover || win.webContents.isCrashed()) this.recover(false, recover);
+    else revealWindow(win);
+  }
+
+  private open(keepMinimized = false, center = false): void {
     const s = this.services;
     const previous = s.window;
-    const win = createMainWindow(s.settings.get(), join(import.meta.dirname, "../preload/index.cjs"), join(this.resources, "icons", "icon.png"), (ws) =>
+    const settings = s.settings.get();
+    // An explicit rescue must also work if the compositor reported stale coordinates.
+    const options = center ? { ...settings, window: { ...settings.window, x: undefined, y: undefined } } : settings;
+    const win = createMainWindow(options, join(import.meta.dirname, "../preload/index.cjs"), join(this.resources, "icons", "icon.png"), (ws) =>
       s.settings.update({ window: ws }),
     );
     s.window = win;
     win.on("focus", () => s.refreshWindow());
+    win.once("show", () => log.info("Window shown", { elapsedMs: Math.round(process.uptime() * 1000) }));
     s.applyZoom = bindZoom(win, () => s.settings.get().uiScale);
     // Construct the replacement before destroying a broken surface, otherwise
     // window-all-closed would quit pico and take the sessions with it.
     if (previous && !previous.isDestroyed()) {
-      if (keepMinimized && previous.isMinimized()) win.once("ready-to-show", () => win.minimize());
+      if (keepMinimized && previous.isMinimized()) win.once("show", () => win.minimize());
       previous.destroy();
     }
     const current = () => !this.stopping && s.window === win && !win.isDestroyed();
@@ -136,10 +148,19 @@ export class WindowManager {
       event.preventDefault();
       this.recover();
     });
-    // The HTML can finish loading even when the preload or React never starts.
-    this.loading = setTimeout(() => {
-      if (current()) void this.offerRecovery(win, "The pico window did not finish loading.");
-    }, 30_000);
+    // The renderer waits for startup IPC. Slow first-time setup on a portable
+    // drive is not a stalled window. Watch for UI readiness once IPC can respond.
+    void this.initialized.then(
+      () => {
+        if (!current() || failed) return;
+        this.loading = setTimeout(() => {
+          if (current()) void this.offerRecovery(win, "The pico window did not finish loading.");
+        }, 30_000);
+      },
+      () => {
+        /* The main process reports startup failures. */
+      },
+    );
     const load = process.env.ELECTRON_RENDERER_URL
       ? win.loadURL(process.env.ELECTRON_RENDERER_URL)
       : win.loadFile(join(import.meta.dirname, "../renderer/index.html"));
@@ -155,6 +176,7 @@ export class WindowManager {
     const view = this.resume;
     this.resume = null;
     if (view) log.info("Window restored");
+    else log.info("Interface ready", { elapsedMs: Math.round(process.uptime() * 1000) });
     return view;
   }
 
@@ -196,7 +218,7 @@ export class WindowManager {
     }
   }
 
-  recover(automatic = false): void {
+  recover(automatic = false, center = false): void {
     const s = this.services;
     if (this.stopping || !s.window) return;
     this.clearTimers();
@@ -206,7 +228,7 @@ export class WindowManager {
     this.resume = { profileId: s.activeProfile()?.id ?? null, sessionId: home ? null : sessionId };
     log.info("Reopening window", { automatic, home });
     try {
-      this.open(automatic);
+      this.open(automatic, center);
     } catch (error) {
       log.error("Could not reopen the window", error);
       if (s.window && !s.window.isDestroyed()) void this.offerRecovery(s.window, "The pico window could not be created.");

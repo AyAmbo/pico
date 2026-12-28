@@ -2,12 +2,12 @@
 
 [pico home](README.md) · [Guides](docs/README.md) · [Screenshots](docs/GALLERY.md)
 
-## 0.1.20 · 28 December 2026
+## 0.1.21 · 28 December 2026
 
-**[Import skills](docs/PERMISSIONS.md#import-and-manage-skills)** from a ZIP, folder or `SKILL.md`. Review the instructions and supporting files, organize skills into groups and enable them for a profile or a single session. You can edit the copy in pico without changing the original.
+**[Window recovery](docs/FAQ.md#window-recovery)** now works when KDE Wayland keeps a software-rendered window hidden. Relaunching the same portable copy brings its window back. If a monitor is disconnected, pico restores the window on an available display.
 
-- [Connect several WireGuard networks](docs/NETWORKING.md#connect-multiple-wireguard-networks) in the same container. Assign routes to each tunnel and check each peer’s handshake.
-- [Open a thinking block](docs/SESSIONS.md#reading-long-conversations) and keep your place when a tool runs or the answer finishes.
+- Start using the interface while pico checks Podman. Session startup still waits for container cleanup.
+- See progress sooner on first launch. Pico unpacks its bundled pi in one pass and retries interrupted setup on the next launch.
 
 ## Earlier versions
 
@@ -15,6 +15,7 @@ Dates refer to the original builds. Several versions shipped on the same day.
 
 | Version | Date | What changed |
 | --- | --- | --- |
+| **0.1.20** | 28 Dec 2026 | [Import, edit and group skills](docs/PERMISSIONS.md#import-and-manage-skills), [connect multiple WireGuard networks](docs/NETWORKING.md#connect-multiple-wireguard-networks) and [keep thinking blocks open](docs/SESSIONS.md#reading-long-conversations) during a turn. |
 | **0.1.19** | 27 Dec 2026 | [WireGuard connection tests](docs/NETWORKING.md#test-a-wireguard-connection), DNS overrides and optional failover. Added a [hardware acceleration switch](docs/FAQ.md#can-i-save-gpu-memory-for-a-local-model). |
 | **0.1.18** | 26 Dec 2026 | [Fold long chats and jump between prompts](docs/SESSIONS.md#reading-long-conversations), track elapsed time, keep new-session model choices, retry images and use [side chat](docs/SESSIONS.md#side-chat) for diagnostics, questions or independent work. |
 | **0.1.17** | 26 Dec 2026 | [Keep active turns awake](docs/FAQ.md#laptop-sleep) on external power or battery and check stalled sessions after sleep. |

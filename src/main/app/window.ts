@@ -1,14 +1,30 @@
 import { BrowserWindow, nativeTheme, screen, shell } from "electron";
 import type { AppSettings, WindowState } from "@shared/types";
+import { windowBounds } from "./window-bounds";
+
+function placement(ws: WindowState) {
+  return windowBounds(
+    ws,
+    screen.getPrimaryDisplay().workArea,
+    screen.getAllDisplays().map((d) => d.workArea),
+  );
+}
+
+export function revealWindow(win: BrowserWindow): void {
+  if (win.isMinimized()) win.restore();
+  if (!win.isMaximized() && !win.isFullScreen()) {
+    const bounds = win.getBounds();
+    const next = placement(bounds);
+    if (bounds.x !== next.x || bounds.y !== next.y) win.setBounds(next);
+  }
+  win.show();
+  win.focus();
+}
 
 export function createMainWindow(settings: AppSettings, preloadPath: string, iconPath: string, onState: (s: WindowState) => void): BrowserWindow {
   const ws = settings.window;
-  const area = screen.getPrimaryDisplay().workAreaSize;
   const win = new BrowserWindow({
-    width: Math.min(ws.width, area.width),
-    height: Math.min(ws.height, area.height),
-    x: ws.x,
-    y: ws.y,
+    ...placement(ws),
     minWidth: 720,
     minHeight: 480,
     show: false,
@@ -25,8 +41,17 @@ export function createMainWindow(settings: AppSettings, preloadPath: string, ico
       spellcheck: true,
     },
   });
-  if (ws.maximized) win.maximize();
-  win.once("ready-to-show", () => win.show());
+  // Some compositors never present the first frame of a hidden window.
+  // Show it on load as well, without stealing focus if already shown or minimized.
+  const show = () => {
+    win.removeListener("ready-to-show", show);
+    win.webContents.removeListener("did-finish-load", show);
+    if (win.isVisible() || win.isMinimized()) return;
+    if (ws.maximized) win.maximize();
+    if (!win.isVisible() && !win.isMinimized()) win.show();
+  };
+  win.once("ready-to-show", show);
+  win.webContents.once("did-finish-load", show);
 
   // All navigation stays inside the app; links open in the system browser.
   win.webContents.setWindowOpenHandler(({ url }) => {

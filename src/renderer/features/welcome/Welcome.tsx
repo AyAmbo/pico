@@ -25,28 +25,36 @@ export function Welcome() {
     {
       done: state.podman.available,
       label: "Podman available",
-      hint: state.podman.available ? `v${state.podman.version}` : (state.podman.error ?? "Install podman for isolated sessions"),
+      hint: state.podman.checking
+        ? "Checking Podman…"
+        : state.podman.available
+          ? `v${state.podman.version}`
+          : (state.podman.error ?? "Install podman for isolated sessions"),
       icon: <Box size={16} />,
       go: () => navigate({ kind: "page", page: "settings", section: "containers" }),
     },
     {
       done: !!state.runtime.activeVersion,
       label: "pi runtime installed",
-      hint: state.runtime.activeVersion ? `pi ${state.runtime.activeVersion}` : "Install pi from Settings",
+      hint: state.runtime.activeVersion ? `pi ${state.runtime.activeVersion}` : "Check tar and free space, restart pico or install pi from Settings",
       icon: <Cpu size={16} />,
       go: () => navigate({ kind: "page", page: "settings", section: "runtime" }),
     },
     {
       done: hasModel,
       label: "A model provider configured",
-      hint: hasModel ? "Ready" : "Add an API key, sign in, or configure a local endpoint",
+      hint: !providers ? "Checking providers…" : hasModel ? "Ready" : "Add an API key, sign in, or configure a local endpoint",
       icon: <KeyRound size={16} />,
       go: () => navigate({ kind: "page", page: "settings", section: "providers" }),
     },
     {
       done: state.podman.imageReady,
       label: "Container image built",
-      hint: state.podman.imageReady ? "Ready" : "Built automatically with your first session (needs internet once)",
+      hint: state.podman.checking
+        ? "Checking container image…"
+        : state.podman.imageReady
+          ? "Ready"
+          : "Built automatically with your first session (needs internet once)",
       icon: <Box size={16} />,
       go: () => navigate({ kind: "page", page: "settings", section: "containers" }),
     },

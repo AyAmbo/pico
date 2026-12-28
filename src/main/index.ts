@@ -27,6 +27,7 @@ const gpuDisabledByFlag = app.commandLine.hasSwitch("disable-gpu");
 if (gpuDisabledByFlag || !settings.get().hardwareAcceleration) app.disableHardwareAcceleration();
 
 if (!app.requestSingleInstanceLock()) {
+  log.info("Another instance owns this data folder or its lock is unavailable");
   app.quit();
 } else if (app.commandLine.hasSwitch("recover-window")) {
   // Recovery targets an existing instance. Never start the normal container
@@ -39,12 +40,9 @@ if (!app.requestSingleInstanceLock()) {
   let quitting = false;
 
   app.on("second-instance", (_event, argv) => {
-    if (argv.includes("--recover-window")) windows?.recover();
-    const window = services?.window;
-    if (window) {
-      if (window.isMinimized()) window.restore();
-      window.focus();
-    }
+    const recover = argv.includes("--recover-window");
+    log.info("Another launch requested the window", { recover });
+    windows?.activate(recover);
   });
 
   app
@@ -74,14 +72,20 @@ if (!app.requestSingleInstanceLock()) {
 
       const res = resourcesDir({ isPackaged: app.isPackaged, appPath: app.getAppPath() });
       services = new Services(root, dirs, res, settings, gpuDisabledByFlag);
-      windows = new WindowManager(services, res);
-      registerIpc(services, windows);
-      await services.init();
+      const ready = services.init();
+      windows = new WindowManager(services, res, ready);
+      registerIpc(services, windows, ready);
       windows.start();
-      log.info(`pico started; data dir ${root.dir} (portable=${root.portable})`);
+      await ready;
+      if (!quitting) log.info("pico started", { portable: root.portable, elapsedMs: Math.round(process.uptime() * 1000) });
     })
     .catch((err) => {
       log.error("startup failed", err);
+      if (!quitting)
+        dialog.showErrorBox(
+          "pico",
+          "Could not finish starting pico. Check the data folder and the latest startup messages in " + join(dirs.logs, "pico.log") + ".",
+        );
       app.exit(1);
     });
 

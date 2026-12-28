@@ -28,6 +28,8 @@ extraResources:
     to: resources/icons
   - from: build/pi-seed
     to: resources/pi-seed
+    filter:
+      - "*.tar"
 linux:
   syncDesktopName: true
   target:

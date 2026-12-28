@@ -1,5 +1,5 @@
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import type { RuntimeInfo } from "@shared/ipc";
@@ -188,8 +188,8 @@ export class PiRuntime {
     };
   }
 
-  /** Copy the pi bundled with the app into the runtime dir on first start. */
-  seedIfNeeded(): void {
+  /** Install only the bundled, build-time archive, never a downloaded file or a profile archive. */
+  async seedIfNeeded(): Promise<void> {
     if (this.installedVersions().length) return;
     // Packaged builds ship resources/pi-seed; development uses build/pi-seed (scripts/seed-pi.mjs).
     const seedRoot = [join(this.o.resourcesDir, "pi-seed"), join(this.o.resourcesDir, "..", "build", "pi-seed")].find((p) => existsSync(p)) ?? "";
@@ -197,16 +197,27 @@ export class PiRuntime {
       log.warn("no bundled pi seed found");
       return;
     }
-    for (const v of readdirSync(seedRoot)) {
-      const src = join(seedRoot, v);
-      const dest = join(this.versionsDir, v);
-      if (existsSync(dest)) continue;
-      log.info(`seeding pi ${v}`);
-      cpSync(src, `${dest}.staging`, { recursive: true, verbatimSymlinks: true });
-      renameSync(`${dest}.staging`, dest);
+    const archive = readdirSync(seedRoot).find((name) => name.endsWith(".tar") && isPiVersion(name.slice(0, -4)));
+    if (!archive) throw Error("Missing bundled pi archive. Rebuild the pi seed.");
+    const version = archive.slice(0, -4);
+    log.info(`seeding pi ${version}`);
+    // Never merge with files from an interrupted installation or expose a
+    // partial runtime to a worker. Cleanup only pico's own staging folders.
+    for (const name of readdirSync(this.o.runtimeDir)) {
+      if (/^\.pico-seed-[a-zA-Z0-9]{6}$/.test(name)) await rm(join(this.o.runtimeDir, name), { recursive: true, force: true });
     }
-    const first = this.installedVersions()[0];
-    if (first) this.activate(first);
+    const stage = await mkdtemp(join(this.o.runtimeDir, ".pico-seed-"));
+    try {
+      const r = await run("tar", ["--no-same-owner", "-xf", join(seedRoot, archive), "-C", stage], {
+        env: { ...process.env, TAR_OPTIONS: "" },
+        timeoutMs: 180_000,
+      });
+      if (r.code !== 0) throw Error("Could not unpack pi. Check tar, available space and support for symbolic links. " + r.stderr.slice(-360));
+      if (this.packageVersion(join(stage, "node_modules", PI_PACKAGE)) !== version) throw Error("The bundled pi version is incomplete.");
+      this.publish(stage, version);
+    } finally {
+      await rm(stage, { recursive: true, force: true });
+    }
   }
 
   activate(version: string): void {

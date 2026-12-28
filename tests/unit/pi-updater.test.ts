@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -48,12 +49,33 @@ function fixture() {
     expect(readdirSync(runtime.versionsDir)).toEqual(["1.0.0"]);
     expect(updater.busy).toBe(false);
   };
-  return { runtime, updater, info, exec, image, unchanged };
+  return { root, runtime, updater, info, exec, image, unchanged };
 }
 
 function stage(args: string[]) {
   return args.find((s) => s.includes(":/install:rw"))!.split(":")[0]!;
 }
+
+it("retries a damaged first-run archive and leaves an installed runtime alone", async () => {
+  const { root, runtime, unchanged } = fixture();
+  const seed = join(root, "resources", "pi-seed");
+  const archive = join(seed, "2.0.0.tar");
+  mkdirSync(seed);
+  writeFileSync(archive, "incomplete");
+  await runtime.seedIfNeeded();
+  unchanged();
+
+  rmSync(runtime.versionRoot("1.0.0"), { recursive: true });
+  await expect(runtime.seedIfNeeded()).rejects.toThrow("Could not unpack pi");
+  expect(runtime.installedVersions()).toEqual([]);
+  expect(readdirSync(join(root, "runtime")).some((p) => p.startsWith(".pico-seed-"))).toBe(false);
+
+  const source = join(root, "seed");
+  writePackage(source, "2.0.0");
+  execFileSync("tar", ["-cf", archive, "-C", source, "."]);
+  await runtime.seedIfNeeded();
+  expect(runtime.activeVersion()).toBe("2.0.0");
+});
 
 it("stages only the exact requested package and checks it offline before switching", async () => {
   const { runtime, updater, exec } = fixture();

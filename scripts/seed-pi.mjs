@@ -18,4 +18,7 @@ rmSync(seed, { recursive: true, force: true });
 mkdirSync(dest, { recursive: true });
 for (const file of ["package.json", "package-lock.json"]) copyFileSync(join(manifest, file), join(dest, file));
 execFileSync("npm", ["ci", "--prefix", dest, "--ignore-scripts", "--no-audit", "--no-fund", "--omit=dev"], { stdio: "inherit" });
+// A single stream avoids a FUSE lookup for every file on first launch.
+// Leave the unpacked seed in build/ for the dependency notices.
+execFileSync("tar", ["-cf", join(seed, version + ".tar"), "-C", dest, "."], { env: { ...process.env, TAR_OPTIONS: "" } });
 console.log(`Seeded pi ${version}`);

@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const tests = [
+  "startup",
   "branch-restore",
   "shared-session",
   "window-recovery",

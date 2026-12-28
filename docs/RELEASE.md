@@ -32,6 +32,7 @@ scratch="$(mktemp -d)"
 image="dist/pico-$(node -p 'require("./package.json").version')-x86_64.AppImage"
 xvfb-run -a npm run e2e
 xvfb-run -a node tools/e2e/tour.mjs "$scratch" "$scratch/tour"
+xvfb-run -a node tools/e2e/startup.mjs "$image"
 xvfb-run -a node tools/e2e/appimage-smoke.mjs "$image" "$scratch/package"
 xvfb-run -a node tools/e2e/shared-session.mjs "$image"
 xvfb-run -a node tools/e2e/collaboration.mjs "$image"
@@ -57,6 +58,8 @@ Open a streaming thinking block, scroll inside it and check both scroll position
 Verify the provider editor at 100%, 140% and 200% zoom. Check redaction, external file conflicts, backup recovery, model import from a LAN-only session and an idle restart.
 
 The power test hides the window, simulates system sleep notifications and stalls a model stream. On a laptop, also check display timeout, unplugging and reconnecting power during a turn, and the [desktop lid action](FAQ.md#laptop-sleep).
+
+Run `node tools/e2e/startup.mjs "$image"` in a KDE Wayland session too. Verify that both a normal and a maximized window appear with hardware acceleration off. Check two portable copies with separate data folders. Relaunching one should reveal only its own window. Check that starting a copy with a disconnected monitor brings its window back on screen.
 
 Test the graphics preference after relaunch and with the command-line override. Verify that DNS lookups can fail independently of the WireGuard handshake and a TCP connection. Confirm the default never contacts a backup and that opt-in failover and recovery keep the same worker. Inspect the DNS controls and report at all three zoom levels.
 

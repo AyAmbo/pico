@@ -53,6 +53,7 @@ function containerState(state: string): ContainerState {
 export class Podman {
   private bin: string | null = null;
   private infoCache: PodmanInfo | null = null;
+  private pendingInfo?: Promise<PodmanInfo>;
 
   async locate(): Promise<string | null> {
     if (this.bin) return this.bin;
@@ -68,6 +69,12 @@ export class Podman {
 
   async info(force = false): Promise<PodmanInfo> {
     if (this.infoCache && !force) return this.infoCache;
+    return (this.pendingInfo ??= this.readInfo().finally(() => {
+      this.pendingInfo = undefined;
+    }));
+  }
+
+  private async readInfo(): Promise<PodmanInfo> {
     const bin = await this.locate();
     if (!bin) {
       this.infoCache = { available: false, error: "podman is not installed (or not on PATH)" };

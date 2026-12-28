@@ -62,6 +62,8 @@ export class Services {
   /** Labels this installation's containers so another portable copy is never touched. */
   readonly ownerTag: string;
   private podmanCache: PodmanStatus | null = null;
+  private starting = true;
+  private closing = false;
   private loginPty: IPty | null = null;
   window: BrowserWindow | null = null;
   /** Re-applies the interface size to the window (set once the window exists). */
@@ -165,27 +167,34 @@ export class Services {
         log.warn(`credentials layout for ${p.name}`, err);
       }
     }
+    // Enumerate this installation's containers directly. A slow podman info
+    // must not delay the window or skip cleanup. Keep launches behind init().
+    const cleanup = this.stopLeftoverContainers();
+    void this.podmanStatus(false)
+      .then(() => {
+        if (!this.starting && !this.closing) return this.broadcastState();
+      })
+      .catch((err) => log.warn("Podman status failed", err));
     this.runtime.writeShims();
     await this.updater.cleanInterrupted().catch((err) => log.warn("Could not clean interrupted pi update", err));
     try {
-      this.runtime.seedIfNeeded();
+      await this.runtime.seedIfNeeded();
     } catch (err) {
       log.error("seeding pi failed", err);
     }
+    await cleanup;
+    if (this.closing) return;
     let profiles = this.profiles.list();
     if (!profiles.length) {
       this.profiles.create("Default");
       profiles = this.profiles.list();
     }
-    // Before any session can start: containers this installation left running have an unknown
-    // applied config — stop them (they are recreated on demand).
-    if ((await this.podman.info()).available) await this.stopLeftoverContainers();
     const s = this.settings.get();
     const active = profiles.find((p) => p.id === s.activeProfileId) ?? profiles[0] ?? null;
     if (active && active.id !== s.activeProfileId) this.settings.update({ activeProfileId: active.id });
     await this.sessions.setProfile(active, active ? this.profiles.dir(active) : "");
     this.profiles.watch();
-    void this.podmanStatus(true);
+    this.starting = false;
   }
 
   /** Containers from a previous run have unknown applied config: stop them (restarted on demand). */
@@ -217,6 +226,7 @@ export class Services {
   }
 
   async shutdown(): Promise<void> {
+    this.closing = true;
     powerMonitor.off("suspend", this.power.suspend);
     powerMonitor.off("resume", this.power.resume);
     this.power.dispose();
@@ -263,7 +273,7 @@ export class Services {
       settings: this.settings.get(),
       profiles: this.profiles.list(),
       activeProfile: this.activeProfile(),
-      podman: this.podmanCache ?? (await this.podmanStatus(false)),
+      podman: this.podmanCache ?? { checking: true, available: false, imageReady: false },
       runtime: this.runtime.info(),
     };
   }
@@ -300,6 +310,8 @@ export class Services {
   }
 
   private onProfilesChanged(profiles: Profile[]): void {
+    // Creating the first profile in init() also triggers this callback.
+    if (this.starting || this.closing) return;
     const active = this.settings.get().activeProfileId;
     if (active && !profiles.some((p) => p.id === active)) {
       // The active profile folder was moved out of pico-data — fall back to another one

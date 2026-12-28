@@ -215,6 +215,7 @@ export interface ManagedContainer {
 }
 
 export interface PodmanStatus {
+  checking?: boolean;
   available: boolean;
   version?: string;
   rootless?: boolean;

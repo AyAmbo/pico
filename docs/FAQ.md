@@ -70,6 +70,16 @@ If the whole window is frozen, press **Ctrl+Shift+R**. To distinguish system sle
 
 ## Window recovery
 
+### Why are there several pico processes but no window?
+
+Electron runs the interface and some services in separate processes. The AppImage also has a mount process. A single open copy can account for several entries in a system monitor.
+
+Launch the same AppImage again to bring its window back. Each portable copy uses its own `pico-data/` folder unless you override the location. A second launch with the same data folder brings back that copy. If the window is still missing, use the [recovery command below](#what-if-the-window-is-black-or-frozen).
+
+On KDE Wayland, older releases could keep a normal-sized window hidden when hardware acceleration was off. [Update pico](GETTING_STARTED.md#updates) to 0.1.21 or later. You can leave acceleration off. If you need to open an older build, fully quit that copy first and try launching it with `--ozone-platform=x11` on a desktop with XWayland.
+
+On a slow drive, the first launch may spend time unpacking pi. Check `pico-data/logs/pico.log` for the window and interface startup times.
+
 ### What if the window is black or frozen?
 
 pico automatically reopens a crashed window and reconnects to the active session. If the window crashes again within a minute, pico opens the home screen. A persistent freeze brings up a **Reopen window** prompt.
@@ -77,7 +87,7 @@ pico automatically reopens a crashed window and reconnects to the active session
 If the window stays black, press **Ctrl+Shift+R** in pico. If the shortcut doesn't respond, run the same AppImage again from its folder while pico is still running.
 
 ```bash
-./pico-0.1.20-x86_64.AppImage --recover-window
+./pico-0.1.21-x86_64.AppImage --recover-window
 ```
 
 Both actions replace the window while agents and containers continue running. Pico restores saved chat history and keeps a copy of draft text in memory. You may need to reattach unsent images or reenter unsaved settings. Closing pico normally ends the app and can interrupt running work.

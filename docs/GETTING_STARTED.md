@@ -6,17 +6,19 @@ pico runs on **Linux x86_64**. The AppImage includes Electron and pi. You need [
 
 ## Run the AppImage
 
-Download `pico-0.1.20-x86_64.AppImage` and its `.sha256` file from **Releases**. Put both in a writable folder and open a terminal there. You can also [build them from source](BUILD.md).
+Download `pico-0.1.21-x86_64.AppImage` and its `.sha256` file from **Releases**. Put both in a writable folder and open a terminal there. You can also [build them from source](BUILD.md).
 
 ```bash
-sha256sum -c pico-0.1.20-x86_64.AppImage.sha256
-chmod +x pico-0.1.20-x86_64.AppImage
-./pico-0.1.20-x86_64.AppImage
+sha256sum -c pico-0.1.21-x86_64.AppImage.sha256
+chmod +x pico-0.1.21-x86_64.AppImage
+./pico-0.1.21-x86_64.AppImage
 ```
 
 Check that `sha256sum` prints **OK** before you launch the file. A checksum helps detect a damaged download. Only use builds from a source you trust.
 
-On first launch, pico creates a **Default** profile and installs its bundled pi into `pico-data/runtime/` beside the AppImage. The welcome screen checks Podman, pi, your model provider and the container image. Select any item to open its settings.
+On first launch, pico creates a **Default** profile and uses the system `tar` command to unpack pi into `pico-data/runtime/` beside the AppImage. Choose a writable location that supports symbolic links. This one-time setup can take longer on a slow drive.
+
+The welcome screen checks Podman, pi, your model provider and the container image. Select any item to open its settings.
 
 ## Connect a model
 

@@ -2,7 +2,7 @@
 
 [pico home](../README.md) · [Guides](README.md) · [Screenshots](GALLERY.md) · [FAQ](FAQ.md)
 
-Use Linux x86_64, Node.js 22.22.3 or a compatible current LTS, npm, Python 3 and a C++ build toolchain. Podman, slirp4netns and WireGuard kernel support are needed for the integration tests. Electron tests need a graphical session or Xvfb.
+Use Linux x86_64, Node.js 22.22.3 or a compatible current LTS, npm, GNU tar, Python 3 and a C++ build toolchain. Podman, slirp4netns and WireGuard kernel support are needed for the integration tests. Electron tests need a graphical session or Xvfb.
 
 ```bash
 npm ci

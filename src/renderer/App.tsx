@@ -232,8 +232,8 @@ export function App() {
     );
   if (!state) {
     return (
-      <div className="empty" style={{ height: "100vh" }}>
-        <Spinner />
+      <div className="empty" style={{ height: "100vh" }} role="status">
+        <Spinner /> Starting pico…
       </div>
     );
   }

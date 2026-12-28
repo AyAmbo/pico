@@ -279,8 +279,8 @@ function Containers() {
         <div className="row wrap">
           <Box size={18} className="accent-text" />
           <h3 className="grow">Podman</h3>
-          <span className={`pill ${p.available ? "ok" : "danger"}`}>
-            {p.available ? `v${p.version ?? "?"} · ${p.rootless ? "rootless" : "rootful"}` : "not available"}
+          <span className={`pill ${p.checking ? "" : p.available ? "ok" : "danger"}`}>
+            {p.checking ? "Checking…" : p.available ? `v${p.version ?? "?"} · ${p.rootless ? "rootless" : "rootful"}` : "not available"}
           </span>
           <button
             className="icon-btn sm"
@@ -290,7 +290,7 @@ function Containers() {
             <RefreshCw size={14} />
           </button>
         </div>
-        {!p.available && (
+        {!p.checking && !p.available && (
           <div className="banner danger" style={{ marginTop: 10 }}>
             <span className="grow">
               {p.error ?? "podman not found"}. Install podman (e.g. <code>sudo apt install podman</code> or <code>sudo dnf install podman</code>) and press
@@ -300,7 +300,9 @@ function Containers() {
         )}
         <Row title="Runtime image" desc={<span className="mono">{p.imageTag}</span>}>
           <div className="row">
-            <span className={`pill ${p.imageReady ? "ok" : "warn"}`}>{p.imageReady ? "built" : "not built yet"}</span>
+            <span className={`pill ${p.checking ? "" : p.imageReady ? "ok" : "warn"}`}>
+              {p.checking ? "Checking…" : p.imageReady ? "built" : "not built yet"}
+            </span>
             <button
               className="btn sm"
               disabled={!p.available || busy}

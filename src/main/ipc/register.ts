@@ -58,7 +58,7 @@ function images(v: unknown, resolve: (ref: string) => ImageContent): ImageConten
   });
 }
 
-export function registerIpc(s: Services, windows: WindowManager): void {
+export function registerIpc(s: Services, windows: WindowManager, ready: Promise<void>): void {
   const getWindow = () => s.window;
   const sess = () => s.sessions;
   const profileDir = () => {
@@ -528,8 +528,11 @@ export function registerIpc(s: Services, windows: WindowManager): void {
   for (const channel of IPC_REQUEST_CHANNELS) {
     const handler = h[channel] as (payload: unknown, e: IpcMainInvokeEvent) => unknown;
     ipcMain.handle(channel, async (e, payload) => {
+      // The window can paint immediately. No session or profile operation
+      // may race startup cleanup. Validate the sender after waiting in case it was replaced.
+      if (channel !== "app:recoverWindow") await ready;
       const win = getWindow();
-      if (!win || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame) throw new Error("Unauthorized sender");
+      if (!win || win.isDestroyed() || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame) throw new Error("Unauthorized sender");
       try {
         return await handler(payload ?? {}, e);
       } catch (err) {
