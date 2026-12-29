@@ -9,7 +9,7 @@
 - [Unknown and Retry](docs/FAQ.md#why-is-the-container-status-unknown) identify containers that pico could not confirm stopped. A retry leaves other active sessions alone.
 - Tool requests focus **Details**. Confirmation dialogs focus **Cancel**. Keyboard navigation stays in the open dialog and skips hidden controls. Errors appear inside the active dialog.
 - Session menus support arrow keys. Opening a menu leaves the session stopped. Large text leaves room for the tool request, and code is easier to read in the light theme.
-- Added [signed checksums](docs/GETTING_STARTED.md#verify-a-signed-release), a [profile recovery guide](docs/GETTING_STARTED.md#back-up-and-restore) and [FUSE troubleshooting](docs/FAQ.md#the-appimage-reports-a-fuse-error).
+- Added [SHA-256 checksums for the AppImage and source archive](docs/GETTING_STARTED.md#check-the-downloads), a [profile recovery guide](docs/GETTING_STARTED.md#back-up-and-restore) and [FUSE troubleshooting](docs/FAQ.md#the-appimage-reports-a-fuse-error).
 
 The bundled npm installer still has [upstream advisories](docs/RELEASE.md#installer-dependency-review). Review them before distributing a build.
 

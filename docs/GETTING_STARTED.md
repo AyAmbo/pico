@@ -9,12 +9,12 @@ pico runs on **Linux x86_64**. The AppImage includes Electron and pi. You need [
 Download `pico-0.1.23-x86_64.AppImage` and its `.sha256` file from **Releases**. Put both in a writable folder and open a terminal there. You can also [build them from source](BUILD.md).
 
 ```bash
-sha256sum -c pico-0.1.23-x86_64.AppImage.sha256
-chmod +x pico-0.1.23-x86_64.AppImage
-./pico-0.1.23-x86_64.AppImage
+sha256sum -c pico-0.1.23-x86_64.AppImage.sha256 &&
+  chmod +x pico-0.1.23-x86_64.AppImage &&
+  ./pico-0.1.23-x86_64.AppImage
 ```
 
-Check that `sha256sum` prints **OK** before you launch the file. This checks for damage. To verify who signed the download, follow [Verify a signed release](#verify-a-signed-release) before running it. If startup reports a FUSE error, see [AppImage troubleshooting](FAQ.md#the-appimage-reports-a-fuse-error).
+These commands launch pico only if the SHA-256 check prints **OK**. If it fails, download both files again from the same trusted release. If startup reports a FUSE error, see [AppImage troubleshooting](FAQ.md#the-appimage-reports-a-fuse-error).
 
 On first launch, pico creates a **Default** profile and uses the system `tar` command to unpack pi into `pico-data/runtime/` beside the AppImage. Choose a writable location that supports symbolic links. This one-time setup can take longer on a slow drive.
 
@@ -41,20 +41,15 @@ If the model server runs on the same computer, a container can use a URL such as
 
 Running sessions keep their version until you restart them. If installation fails, your current version stays active. Use **Installed versions → Use this version** to switch back. Bundled startup and switching between installed versions work offline without Podman.
 
-## Verify a signed release
+## Check the downloads
 
-Starting with 0.1.23, the project signs a checksum list covering the AppImage and its source archive. Download `pico-0.1.23-SHA256SUMS` and its `.sig` file. Use a trusted copy of [pico-release-signers](pico-release-signers). Confirm the public key fingerprint through a channel you trust independently of the download. The initial Ed25519 fingerprint is `SHA256:ae0Gd/4QJMsuaWrLkj/p+831+aohV/hPdNO9AAy2qEU`.
-
-From the download folder, run each check in order with [OpenSSH](https://man.openbsd.org/ssh-keygen). Stop on any error or unexpected fingerprint.
+The AppImage has its own `.sha256` file. To check the attached source archive or both downloads, save `pico-0.1.23-SHA256SUMS` in the same folder and run the following command there.
 
 ```bash
-awk '{print $2, $3}' pico-release-signers | ssh-keygen -lf -
-ssh-keygen -Y verify -f pico-release-signers -I pico-release -n pico-release \
-  -s pico-0.1.23-SHA256SUMS.sig < pico-0.1.23-SHA256SUMS
 sha256sum --check --ignore-missing pico-0.1.23-SHA256SUMS
 ```
 
-Look for a good signature and an **OK** line for the exact file you plan to use. The last command skips files you did not download.
+Look for **OK** beside each file you plan to use. The command skips missing files. A checksum detects damaged downloads but cannot confirm who published them.
 
 ## Move a profile
 
