@@ -17,6 +17,24 @@ const log = logger("sandbox");
 export const SANDBOX_AGENT = "/pico/agent";
 export const SANDBOX_WORK = "/pico/work";
 
+// Limit the npm compatibility shim to pi package management. Keep extension trees
+// portable across host/container paths, and never let a package select another pnpm.
+function packageEnv(helper: string, path: string, store: string): Record<string, string> {
+  return {
+    PATH: `${helper}/installer:${path}`,
+    PNPM_CONFIG_NODE_LINKER: "hoisted",
+    PNPM_CONFIG_PACKAGE_IMPORT_METHOD: "copy",
+    PNPM_CONFIG_PREFER_SYMLINKED_EXECUTABLES: "false",
+    PNPM_CONFIG_STORE_DIR: store,
+    PNPM_CONFIG_IGNORE_SCRIPTS: "true",
+    PNPM_CONFIG_IGNORE_PNPMFILE: "true",
+    PNPM_CONFIG_PM_ON_FAIL: "ignore",
+    PNPM_CONFIG_RUNTIME_ON_FAIL: "ignore",
+    PNPM_CONFIG_AUTO_INSTALL_PEERS: "false",
+    PNPM_CONFIG_STRICT_PEER_DEPENDENCIES: "false",
+  };
+}
+
 export interface SandboxOptions {
   /** Network for this run: "none" (default) or the configured backend */
   network?: boolean;
@@ -82,13 +100,25 @@ export class Sandbox {
     assertContainedDir(agentDir, profileDir);
     if (existsSync(join(agentDir, "credentials"))) assertContainedDir(join(agentDir, "credentials"), profileDir);
     const args = ["run", "--rm", "-i", "--security-opt", "label=disable", "--network", o.network ? await this.networkBackend() : "none"];
+    if (o.writableAgent) args.push("--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=128", "--memory=1g", "--cpus=2");
     args.push("-v", `${agentDir}:${SANDBOX_AGENT}:${o.writableAgent ? "rw" : "O"}`);
     const creds = join(agentDir, "credentials");
-    // Read-write even for queries: pi takes its (shared) credentials lock to read auth.json.
-    if (existsSync(creds)) args.push("-v", `${creds}:${SANDBOX_AGENT}/credentials:rw`);
+    if (existsSync(creds)) {
+      // The extension installer has network access but doesn't need model credentials.
+      if (o.writableAgent) args.push("--tmpfs", `${SANDBOX_AGENT}/credentials:rw,noexec,nosuid,nodev,mode=0700`);
+      // Other commands take a shared credentials lock even for read-only queries.
+      else args.push("-v", `${creds}:${SANDBOX_AGENT}/credentials:rw`);
+    }
     args.push("-v", `${spec.hostRoot}:/pico/runtime:ro`, "-v", `${join(this.resourcesDir, "helper")}:/pico/helper:ro`);
     if (o.workDir) args.push("-v", `${o.workDir}:${SANDBOX_WORK}:rw`);
-    const env = { PI_CODING_AGENT_DIR: SANDBOX_AGENT, PI_SKIP_VERSION_CHECK: "1", HOME: "/tmp", ...(o.network ? {} : { PI_OFFLINE: "1" }), ...o.env };
+    const env = {
+      PI_CODING_AGENT_DIR: SANDBOX_AGENT,
+      PI_SKIP_VERSION_CHECK: "1",
+      HOME: "/tmp",
+      ...(o.writableAgent ? packageEnv("/pico/helper", "/usr/local/bin:/usr/bin:/bin", "/tmp/pico-store") : {}),
+      ...(o.network ? {} : { PI_OFFLINE: "1" }),
+      ...o.env,
+    };
     for (const [k, v] of Object.entries(env)) args.push("-e", `${k}=${v}`);
     args.push(
       "-w",
@@ -127,6 +157,7 @@ export class Sandbox {
     // else gets the sanitized tooling dir and an empty working directory (no project settings).
     const toolingDir = o.writableAgent ? join(profileDir, "agent") : await prepareHostToolingDir(profileDir);
     const env: Record<string, string> = {
+      ...(o.writableAgent ? packageEnv(join(this.resourcesDir, "helper"), this.runtime.nodeEnv().PATH!, join(this.tmpRoot, "pnpm-store")) : {}),
       PI_CODING_AGENT_DIR: toolingDir,
       PI_SKIP_VERSION_CHECK: "1",
       ...(o.network ? {} : { PI_OFFLINE: "1" }),

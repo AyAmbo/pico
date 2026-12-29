@@ -17,7 +17,11 @@ copyFileSync(source, appImage);
 const { piVersion } = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).pico;
 prepareDataDir(dataDir, { mockUrl: process.env.MOCK_URL });
 if (process.env.PICO_TEST_FUSE === "1") delete installation.env.APPIMAGE_EXTRACT_AND_RUN;
-else installation.env.APPIMAGE_EXTRACT_AND_RUN = "1";
+else {
+  // Identical extracted AppImages otherwise share temporary files until either one exits.
+  installation.env.APPIMAGE_EXTRACT_AND_RUN = "1";
+  installation.env.TMPDIR = installation.dir;
+}
 const app = await electron.launch({
   executablePath: appImage,
   args: process.getuid() === 0 ? ["--no-sandbox"] : [],
@@ -36,9 +40,10 @@ try {
   console.log("dataDir", st.info.dataDir, "portable", st.info.portable, "pi", st.runtime.activeVersion);
   if (st.info.dataDir !== dataDir) throw new Error(`data dir mismatch: ${st.info.dataDir}`);
   if (!existsSync(join(dataDir, "runtime", "pi", piVersion))) throw new Error("pi was not seeded next to the AppImage");
-  const npmVersion = execFileSync(join(dataDir, "runtime", "bin", "npm"), ["--version"], { encoding: "utf8", timeout: 15_000 }).trim();
-  if (!/^\d+\.\d+\.\d+/.test(npmVersion)) throw new Error(`Invalid bundled npm version: ${npmVersion}`);
-  console.log("bundled npm", npmVersion);
+  const pnpmVersion = execFileSync(join(dataDir, "runtime", "bin", "pnpm"), ["--version"], { encoding: "utf8", timeout: 15_000 }).trim();
+  if (!/^\d+\.\d+\.\d+/.test(pnpmVersion)) throw new Error(`Invalid bundled pnpm version: ${pnpmVersion}`);
+  if (existsSync(join(dataDir, "runtime", "bin", "npm"))) throw new Error("The old npm shim is still installed");
+  console.log("bundled pnpm", pnpmVersion);
   const target = process.env.PICO_TEST_PI_UPDATE;
   if (target) {
     if (st.runtime.installedVersions.includes(target)) throw new Error(`Use a fresh portable data folder to test installing pi ${target}`);
@@ -52,6 +57,19 @@ try {
     if ((await switchTo(st.runtime.activeVersion)).activeVersion !== st.runtime.activeVersion) throw new Error("Could not roll back pi");
     if ((await switchTo(target)).activeVersion !== target) throw new Error("Could not reselect the installed pi version");
     console.log("installed pi", runtime.activeVersion, "and verified rollback to", st.runtime.activeVersion);
+  }
+  if (process.env.PICO_TEST_EXTENSION === "1") {
+    const source = "npm:pi-subagents@0.91.0";
+    const change = async (command) => {
+      const result = await page.evaluate(([cmd, spec]) => window.pico.invoke(cmd, { source: spec }), [command, source]);
+      if (!result.ok) throw new Error(result.message);
+    };
+    const installed = () => page.evaluate(() => window.pico.invoke("packages:list", { checkUpdates: false }));
+    await change("packages:install");
+    if (!(await installed()).some((p) => p.source === source && p.installedVersion === "0.91.0")) throw new Error("Missing extension");
+    await change("packages:remove");
+    if ((await installed()).some((p) => p.source === source)) throw new Error("Extension is still listed");
+    console.log("installed and removed", source);
   }
   const s = await page.evaluate(() => window.pico.invoke("sessions:create", { title: "AppImage smoke test" }));
   await page.click(".s-item >> nth=0");

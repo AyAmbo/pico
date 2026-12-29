@@ -13,11 +13,13 @@ asarUnpack:
 extraResources:
   - from: build/THIRD_PARTY_NOTICES.txt
     to: THIRD_PARTY_NOTICES.txt
-  # A parent-relative filter keeps npm's own node_modules tree in the bundle.
-  - from: node_modules
-    to: resources
+  - from: resources/installer
+    to: resources/installer
     filter:
-      - npm/**
+      - pnpm
+      - installer.sha256
+      - LICENSE
+      - THIRD-PARTY-NOTICES.md
   - from: resources/container
     to: resources/container
   - from: resources/bridge

@@ -1,6 +1,6 @@
 // Template files are portable data, never fragments of a Containerfile or shell commands.
 export const BASES = {
-  minimal: { name: "Minimal", description: "Node.js, Python 3, Git, curl, jq, ripgrep and fd.", extra: [] },
+  minimal: { name: "Minimal", description: "Node.js, pnpm, Python 3, Git, curl, jq, ripgrep and fd.", extra: [] },
   standard: { name: "Standard", description: "Python with pip and Pillow, ImageMagick, PDF tools and text recognition.", extra: [] },
   developer: {
     name: "Developer",

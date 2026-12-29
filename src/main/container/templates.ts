@@ -108,17 +108,16 @@ export function templateRecipe(baseImage: string, template: TemplateDraft): stri
     lines.push(
       "RUN " +
         JSON.stringify([
-          "npm",
-          "install",
+          "/usr/bin/env",
+          "PNPM_HOME=/opt/pico-npm",
+          "PATH=/opt/pico-npm/bin:/usr/local/bin:/usr/bin:/bin",
+          "/usr/local/bin/pnpm",
+          "add",
           "--global",
-          "--prefix=/opt/pico-npm",
           "--ignore-scripts",
-          "--no-audit",
-          "--no-fund",
-          "--cache=/tmp/npm-cache",
+          "--ignore-pnpmfile",
           ...npm,
         ]),
-      "RUN rm -rf /tmp/npm-cache",
     );
   return lines.join("\n") + "\n";
 }

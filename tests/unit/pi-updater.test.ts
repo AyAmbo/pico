@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -21,9 +21,9 @@ function writePackage(dir: string, version: string) {
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), "pico update test-"));
   onTestFinished(() => rmSync(root, { force: true, recursive: true }));
-  const npm = join(root, "resources", "npm", "bin");
-  mkdirSync(npm, { recursive: true });
-  writeFileSync(join(npm, "npm-cli.js"), "");
+  const bin = join(root, "resources", "installer");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "pnpm"), "");
   const runtime = new PiRuntime({
     runtimeDir: join(root, "runtime"),
     binDir: join(root, "bin"),
@@ -56,6 +56,18 @@ function stage(args: string[]) {
   return args.find((s) => s.includes(":/install:rw"))!.split(":")[0]!;
 }
 
+it("replaces the old portable npm shim without looking up a host package manager", () => {
+  const { root, runtime } = fixture();
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "npm"), "stale launcher");
+  writeFileSync(runtime.installer(), "#!/bin/sh\necho portable-installer\n");
+  chmodSync(runtime.installer(), 0o755);
+  runtime.writeShims();
+  expect(existsSync(join(bin, "npm"))).toBe(false);
+  expect(execFileSync(join(bin, "pnpm"), ["--version"], { encoding: "utf8", env: { PATH: bin } }).trim()).toBe("portable-installer");
+});
+
 it("retries a damaged first-run archive and leaves an installed runtime alone", async () => {
   const { root, runtime, unchanged } = fixture();
   const seed = join(root, "resources", "pi-seed");
@@ -79,6 +91,12 @@ it("retries a damaged first-run archive and leaves an installed runtime alone", 
 
 it("stages only the exact requested package and checks it offline before switching", async () => {
   const { runtime, updater, exec } = fixture();
+  const invoke = exec.getMockImplementation()!;
+  exec.mockImplementationOnce(async (args) => {
+    const manifest = JSON.parse(readFileSync(join(stage(args), "package.json"), "utf8"));
+    expect(manifest.dependencies).toEqual({ [PI_PACKAGE]: "2.0.0" });
+    return invoke(args);
+  });
   await updater.install("2.0.0", quiet);
   expect(exec).toHaveBeenCalledTimes(2);
   const install = exec.mock.calls[0]![0];
@@ -91,15 +109,19 @@ it("stages only the exact requested package and checks it offline before switchi
         "--timeout",
         "--read-only",
         "--cap-drop=ALL",
+        "--memory=1g",
+        "--cpus=2",
         "--security-opt=no-new-privileges",
         "--http-proxy=false",
         "--unsetenv-all",
       ]),
     );
   }
-  expect(install).toEqual(expect.arrayContaining(["pasta", "--ignore-scripts", "--no-bin-links", PI_PACKAGE + "@2.0.0"]));
+  expect(install).toEqual(
+    expect.arrayContaining(["pasta", "--ignore-scripts", "--ignore-pnpmfile", "--prod", "--store-dir=/tmp/store", "--registry=https://registry.npmjs.org/"]),
+  );
   expect(install.filter((arg) => arg === "-v")).toHaveLength(2);
-  expect(install).toContainEqual(expect.stringContaining(":/opt/pico-npm:ro,"));
+  expect(install).toContainEqual(expect.stringContaining(":/opt/pico-pnpm:ro,"));
   expect(verify.filter((arg) => arg === "-v")).toHaveLength(1);
   expect(verify).toContainEqual(expect.stringContaining(":/install:ro,"));
   expect(verify).toEqual(expect.arrayContaining(["none", "--version"]));
@@ -120,14 +142,14 @@ it("requires Podman for every new installation and keeps offline rollback availa
   expect(exec).not.toHaveBeenCalled();
 });
 
-it("does not substitute an npm installation from the host if an AppImage is incomplete", async () => {
+it("does not substitute a pnpm installation from the host if an AppImage is incomplete", async () => {
   const { runtime, updater, exec, unchanged } = fixture();
   vi.stubEnv("APPIMAGE", "pico.AppImage");
   onTestFinished(() => {
     vi.unstubAllEnvs();
   });
-  rmSync(runtime.findNpmCli()!);
-  await expect(updater.install("2.0.0", quiet)).rejects.toThrow("bundled npm installer is missing");
+  rmSync(runtime.installer());
+  await expect(updater.install("2.0.0", quiet)).rejects.toThrow("bundled pnpm installer is missing");
   expect(exec).not.toHaveBeenCalled();
   unchanged();
 });
@@ -169,7 +191,10 @@ it("contains failures in image setup, download, verification and activation, the
   image.mockRejectedValueOnce(new Error("image unavailable"));
   await expect(updater.install("2.0.0", quiet)).rejects.toThrow("image unavailable");
   unchanged();
-  exec.mockResolvedValueOnce({ ...success, code: 1, stderr: "npm error code ETARGET" });
+  exec.mockResolvedValueOnce({ ...success, code: 1, stderr: "ERR_PNPM_NO_MATURE_MATCHING_VERSION" });
+  await expect(updater.install("2.0.0", quiet)).rejects.toThrow("24 hours");
+  unchanged();
+  exec.mockResolvedValueOnce({ ...success, code: 1, stdout: "ERR_PNPM_NO_MATCHING_VERSION" });
   await expect(updater.install("2.0.0", quiet)).rejects.toThrow("unavailable from npm");
   unchanged();
   exec

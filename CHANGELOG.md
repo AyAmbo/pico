@@ -2,16 +2,14 @@
 
 [pico home](README.md) · [Guides](docs/README.md) · [Screenshots](docs/GALLERY.md)
 
-## 0.1.23 · 29 December 2026
+## 0.1.24 · 29 December 2026
 
-**Stop takes priority.** A pending restart yields when you stop a session, switch profiles or quit pico. Idle restarts wait for turns, shell commands, side chats, approvals and idle holds. Revoking access can still interrupt work.
+**A smaller installer dependency tree.** Pico uses a pinned native pnpm build for pi updates and default extension installs. The AppImage still includes pi 1.11.0 for offline startup. Switching back to an installed version works offline too.
 
-- [Unknown and Retry](docs/FAQ.md#why-is-the-container-status-unknown) identify containers that pico could not confirm stopped. A retry leaves other active sessions alone.
-- Tool requests focus **Details**. Confirmation dialogs focus **Cancel**. Keyboard navigation stays in the open dialog and skips hidden controls. Errors appear inside the active dialog.
-- Session menus support arrow keys. Opening a menu leaves the session stopped. Large text leaves room for the tool request, and code is easier to read in the light theme.
-- Added [SHA-256 checksums for the AppImage and source archive](docs/GETTING_STARTED.md#check-the-downloads), a [profile recovery guide](docs/GETTING_STARTED.md#back-up-and-restore) and [FUSE troubleshooting](docs/FAQ.md#the-appimage-reports-a-fuse-error).
-
-The bundled npm installer still has [upstream advisories](docs/RELEASE.md#installer-dependency-review). Review them before distributing a build.
+- Update and extension containers run with two CPUs and 1 GiB of memory. Pico checks a new pi installation offline before switching.
+- Keep using `npm:` sources, Git repositories and local extension folders. The default installer skips lifecycle scripts. Install extensions that ship ready to run.
+- New session images include Node.js and pnpm. Existing tools in a template session’s home stay on the command path. For a project requiring `npm ci` or `npx`, add `npm` to the template’s **npm packages**. See [container templates](docs/CONTAINERS.md#keep-tools-across-container-changes).
+- Builds check both lockfiles and packaged contents. CI audits the compiled installer separately from JavaScript dependencies.
 
 ## Earlier versions
 
@@ -19,6 +17,7 @@ Dates refer to the original builds. Several versions shipped on the same day.
 
 | Version | Date | What changed |
 | --- | --- | --- |
+| **0.1.23** | 29 Dec 2026 | Kept Stop final, protected running work, improved approvals and keyboard navigation, and added [backup and recovery instructions](docs/GETTING_STARTED.md#back-up-and-restore) and SHA-256 checksums. |
 | **0.1.22** | 28 Dec 2026 | [First launch](docs/GETTING_STARTED.md) guides setup. Podman retry, build progress, profile and transcript imports, status contrast and zoom navigation improved. |
 | **0.1.21** | 28 Dec 2026 | [Restore software-rendered windows on KDE Wayland](docs/FAQ.md#window-recovery), recover windows from disconnected monitors and speed up first launch. |
 | **0.1.20** | 28 Dec 2026 | [Import, edit and group skills](docs/PERMISSIONS.md#import-and-manage-skills), [connect multiple WireGuard networks](docs/NETWORKING.md#connect-multiple-wireguard-networks) and [keep thinking blocks open](docs/SESSIONS.md#reading-long-conversations) during a turn. |

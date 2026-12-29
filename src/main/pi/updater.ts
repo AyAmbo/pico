@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { lstat, readdir, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import type { NetworkBackend } from "@shared/types";
@@ -11,7 +11,7 @@ import { isPiVersion, PI_PACKAGE, type PiRuntime } from "./runtime";
 
 const log = logger("pi-update");
 const INSTALL = "/install";
-const NPM = "/opt/pico-npm";
+const INSTALLER = "/opt/pico-pnpm";
 const STAGING = ".pico-update-";
 
 type Progress = (line: string) => void;
@@ -79,43 +79,57 @@ export class PiUpdater {
       if (!info.available) throw new Error(`Installing pi requires Podman, even in host mode. ${info.error ?? "Check Podman and retry."}`);
       const network = await this.podman.networkBackend(this.network());
       if (!["pasta", "slirp4netns", "bridge"].includes(network)) throw new Error("Unsupported update network.");
-      const cli = this.runtime.findNpmCli();
-      if (!cli) throw new Error("The bundled npm installer is missing. Reinstall pico and try again.");
-      const npm = dirname(dirname(cli));
-      if (work.includes(":") || npm.includes(":")) throw new Error("Podman cannot mount an update path containing a colon.");
+      const installer = this.runtime.installer();
+      if (!existsSync(installer)) throw new Error("The bundled pnpm installer is missing. Reinstall pico and try again.");
+      if (work.includes(":") || installer.includes(":")) throw new Error("Podman cannot mount an update path containing a colon.");
       const image = await this.ensureImage();
       const stage = join(work, "install");
       mkdirSync(stage, { mode: 0o700 });
-      writeFileSync(join(stage, "package.json"), JSON.stringify({ name: "pico-pi-runtime", private: true }));
+      writeFileSync(join(stage, "package.json"), JSON.stringify({ name: "pico-pi-runtime", private: true, dependencies: { [PI_PACKAGE]: version } }));
+      // Keep the content store outside the installation. Copied, hoisted files work on portable
+      // drives and let checkInstallation reject every link, including links inside .bin.
+      // Pi publishes its sibling packages together. Allow that release immediately
+      // while retaining pnpm's default waiting period for third-party dependencies.
+      writeFileSync(
+        join(stage, "pnpm-workspace.yaml"),
+        [
+          "nodeLinker: hoisted",
+          "packageImportMethod: copy",
+          "preferSymlinkedExecutables: false",
+          "minimumReleaseAgeExclude: ['@earendil-works/pi-*']",
+          "",
+        ].join("\n"),
+      );
 
       onLog("Installing pi in a temporary Podman container…\n");
       await this.runWorker(
         image,
         network,
         900,
-        ["-v", `${npm}:${NPM}:ro,nodev,nosuid,noexec`, "-v", `${stage}:${INSTALL}:rw,nodev,nosuid,noexec`],
+        ["-v", `${installer}:${INSTALLER}:ro,nodev,nosuid`, "-v", `${stage}:${INSTALL}:rw,nodev,nosuid,noexec`],
         [
-          `${NPM}/bin/npm-cli.js`,
+          INSTALLER,
           "install",
-          "--prefix",
-          INSTALL,
           "--registry=https://registry.npmjs.org/",
+          "--store-dir=/tmp/store",
           "--ignore-scripts",
-          "--no-bin-links",
-          "--no-audit",
-          "--no-fund",
-          "--no-update-notifier",
-          "--logs-max=0",
-          "--save-exact",
-          "--omit=dev",
-          `${PI_PACKAGE}@${version}`,
+          "--ignore-pnpmfile",
+          "--prod",
+          "--reporter=append-only",
         ],
         onLog,
       );
 
       onLog("Checking the installed files and starting pi offline…\n");
       const entry = await checkInstallation(stage, version);
-      const reported = await this.runWorker(image, "none", 30, ["-v", `${stage}:${INSTALL}:ro,nodev,nosuid`], [join(INSTALL, entry), "--version"], onLog);
+      const reported = await this.runWorker(
+        image,
+        "none",
+        30,
+        ["-v", `${stage}:${INSTALL}:ro,nodev,nosuid`],
+        ["/usr/local/bin/node", join(INSTALL, entry), "--version"],
+        onLog,
+      );
       if (reported.trim() !== version) throw new Error(`The installed pi CLI did not report version ${version}.`);
       if (this.closing) throw new Error("Update cancelled while closing pico.");
 
@@ -127,7 +141,14 @@ export class PiUpdater {
     }
   }
 
-  private async runWorker(image: string, network: string, seconds: number, mounts: string[], args: string[], onLog: Progress): Promise<string> {
+  private async runWorker(
+    image: string,
+    network: string,
+    seconds: number,
+    mounts: string[],
+    [entrypoint, ...args]: [string, ...string[]],
+    onLog: Progress,
+  ): Promise<string> {
     if (!this.work || this.closing) throw new Error("Update cancelled while closing pico.");
     // Keep Podman's own timeout in case the app exits before its process timer fires.
     const options = [
@@ -144,6 +165,8 @@ export class PiUpdater {
       "--cap-drop=ALL",
       "--security-opt=no-new-privileges",
       "--pids-limit=128",
+      "--cpus=2",
+      "--memory=1g",
       "--http-proxy=false",
       "--unsetenv-all",
       "-e",
@@ -154,7 +177,7 @@ export class PiUpdater {
       "-w",
       INSTALL,
       "--entrypoint",
-      "/usr/local/bin/node",
+      entrypoint,
       image,
       ...args,
     ];
@@ -165,7 +188,10 @@ export class PiUpdater {
         // The task already displays the worker's output. Keep the summary short and actionable.
         if (result.code === 125) throw new Error("Podman could not run the pi update container. Check the container settings and retry.");
         if (network === "none") throw new Error("The new pi version failed its offline startup check and was not activated.");
-        if (/\bETARGET\b/.test(result.stderr)) throw new Error("The requested package version is unavailable from npm. Check for updates and try again.");
+        if (/ERR_PNPM_NO_MATURE_MATCHING_VERSION/.test(result.stderr + result.stdout))
+          throw new Error("A dependency is less than 24 hours old. Try again later. The active version is unchanged.");
+        if (/ERR_PNPM_NO_MATCHING_VERSION|ERR_PNPM_FETCH_404/.test(result.stderr + result.stdout))
+          throw new Error("The requested package version is unavailable from npm. Check for updates and try again.");
         throw new Error("Pi installation failed. The active version is unchanged.");
       }
       return result.stdout;
@@ -177,7 +203,7 @@ export class PiUpdater {
   }
 }
 
-/** npm runs with bin links disabled. Validate after its last writer exits, before reading any package paths. */
+/** Validate after its last writer exits, before reading any package paths. */
 async function checkInstallation(stage: string, version: string): Promise<string> {
   const dirs = [stage];
   while (dirs.length) {

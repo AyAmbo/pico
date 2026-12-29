@@ -2,7 +2,7 @@
 
 [pico home](../README.md) · [Guides](README.md) · [Screenshots](GALLERY.md) · [FAQ](FAQ.md)
 
-Use Linux x86_64, Node.js 22.22.3 or a compatible current LTS, npm, GNU tar, Python 3 and a C++ build toolchain. Podman, slirp4netns and WireGuard kernel support are needed for the integration tests. Electron tests need a graphical session or Xvfb.
+Use Linux x86_64, Node.js 22.22.3 or a compatible current LTS, npm, GNU tar, Python 3 and a C++ build toolchain. Podman with slirp4netns builds the native installer for development, integration tests and packaging. Integration tests also need WireGuard kernel support. Electron tests need a graphical session or Xvfb.
 
 ```bash
 npm ci
@@ -10,6 +10,8 @@ npm run check              # TypeScript, formatting, unit tests and build
 npm run seed:pi            # install the locked pi seed for development
 npm run dev                # use ./pico-data in the checkout
 ```
+
+`npm run installer` builds pnpm from a pinned source archive in a temporary build container. Podman caches the layers after the first build. Allow extra time and several GiB of disk space. Neither Rust nor pnpm is needed on the host. See the [installer review](RELEASE.md#installer-dependency-review) for the audit steps.
 
 `npm run dist` creates the AppImage and SHA-256 file in `dist/`. Fresh installations start with pi 1.11.0. Existing data folders keep their selected pi version until you change it in Settings.
 

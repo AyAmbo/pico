@@ -9,6 +9,7 @@ playwright-report/
 .DS_Store
 
 resources/pi-seed/
+resources/installer/
 
 # Private configuration, credentials and local test output
 .env

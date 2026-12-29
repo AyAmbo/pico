@@ -15,8 +15,8 @@ mkdir -p /tmp/smallnpm
 echo '{"name":"pico-local-test","version":"1.0.0","bin":{"pico-local-test":"index.js"}}' >/tmp/smallnpm/package.json
 printf '#!/usr/bin/env node\\nconsole.log(42)\\n' >/tmp/smallnpm/index.js
 cd /tmp/smallnpm
-npm pack --silent --offline
-npm install --global --no-audit --ignore-scripts --offline ./pico-local-test-1.0.0.tgz
+pnpm pack
+pnpm add --global --ignore-scripts --offline ./pico-local-test-1.0.0.tgz
 python3 - <<'PY'
 from zipfile import ZipFile
 with ZipFile('/tmp/pico_test_tools-1.0-py3-none-any.whl','w') as archive:

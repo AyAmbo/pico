@@ -8,32 +8,30 @@ Build from a clean Linux x86_64 checkout. Use a disposable test account or VM fo
 
 - Verify the source revision, version in `package.json`, lockfiles, MIT license, generated bridge and images. Confirm the pi version in `scripts/pi-seed/package.json` agrees with `pico.piVersion`.
 - Run a secret scanner over both the checkout and its complete Git history. Check author metadata, remote addresses, generated files and screenshot text separately.
-- Review advisories in all three scopes. Production-only npm reports exclude packages that are bundled explicitly, including the npm CLI used to install pi. Inspect its actual directory under `dist/linux-unpacked/resources/resources/npm`. Review high-severity results before distributing a build.
+- Review the production, seed and build dependency trees. Audit the native installer separately using `cargo-audit` with binary scanning support.
 
 ```bash
 npm ci
 npm run check
 git diff --exit-code -- resources/bridge
+npm run seed:pi
 npm run test:integration
 npm run dist
+cargo audit bin dist/linux-unpacked/resources/resources/installer/pnpm
 npm audit --omit=dev
 npm audit --prefix scripts/pi-seed
 npm audit
 ```
 
-CI runs on Linux pushes and pull requests. It fails on high or critical audit findings in the production dependency tree or pi seed, and critical findings in the full development tree. A successful CI run still requires review of outstanding advisories and the packaged contents.
+CI runs on Linux pushes and pull requests. It fails on high or critical findings in any npm scope and on vulnerabilities reported for the native installer. A successful CI run still requires review of outstanding advisories and the packaged contents.
 
 ### Installer dependency review
 
-For 0.1.23 the production tree and the offline pi seed have no reported findings. The full audit reports 17 moderate and four high findings. The AppImage separately ships npm 12.2.3. All four high package names occur in that installer.
+The [installer recipe](../scripts/installer/Containerfile) builds the Linux pnpm CLI from pinned upstream source and checks both the archive and the resulting Cargo lockfile. It applies the upstream dependency update for [RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620.html). Remove that step when upgrading to a release which already contains the fix.
 
-- [promzard](https://github.com/advisories/GHSA-fc4x-77cm-c82f) 4.0.0 is a dependency of `init-package-json` 9.0.0. That path creates new packages. Pico’s updater uses `npm install` and does not run `npm init`. The advisory lists no patched version.
-- [tar](https://github.com/advisories/GHSA-jmj2-9c5q-vw73) 7.5.22 handles downloads, so its advisories matter during updates. The build toolchain also uses tar 7.5.24. npm 12 uses the version 7 stream API. A forced major-version override would change that API.
-- The other two high package names, `init-package-json` and `npm`, inherit findings through dependencies. There is no newer stable npm release at the time of this review.
+The build embeds dependency metadata with `cargo-auditable`. Verify that `cargo audit bin` reads the embedded inventory. An audit of the upstream workspace includes unrelated tools and test dependencies. Review warnings and check the version and license notices in `resources/installer`. Confirm the runtime image has the same pnpm checksum as the AppImage and excludes the retired npm CLI.
 
-The [updater](../src/main/pi/updater.ts) uses a temporary Podman worker with a read-only system, no user profile, disabled install scripts, an isolated staging directory and an offline startup check. These precautions reduce exposure. They do not fix the upstream packages or cover user-enabled host tools. Keep host sessions off for untrusted projects.
-
-Before public distribution, check for a fixed CLI, repeat all three audits, inspect packaged versions and repeat the rootless update and rollback test. Never force an npm downgrade to clear the report.
+`npm run check` checks both JavaScript lockfiles. `npm run dist` inspects the unpacked application, its installer digest and the pi archive before writing the checksum. When updating Electron Builder, review the scoped tar, node-gyp and minimatch overrides and remove them when upstream supports the fixed versions.
 
 ## Desktop checks
 
@@ -67,7 +65,7 @@ The setup test simulates a Podman outage, checks navigation during a build, veri
 
 The recovery test restores a closed profile in a separate installation and imports a second copy. It checks the workspace, transcript, attachments, model settings and fresh machine approvals. It also checks failed container inventory, retry, keyboard navigation and a cancelled deletion.
 
-The packaged test copies the AppImage into a separate temporary installation. Set `PICO_TEST_PI_UPDATE` to another published pi version to install it with Podman, switch back to the bundled version, reselect the download and start a session. Include a rootless run with `PICO_TEST_FUSE=1` to verify that Podman can read bundled npm from the mounted AppImage. The window test deliberately crashes and freezes its own renderer.
+The packaged test copies the AppImage into a separate temporary installation. Set `PICO_TEST_PI_UPDATE` to another published pi version to install it with Podman, switch back to the bundled version, reselect the download and start a session. Include a rootless run with `PICO_TEST_FUSE=1` to verify that Podman can run the packaged installer from the mounted AppImage. Set `PICO_TEST_EXTENSION=1` to install and remove a pinned registry extension in the temporary profile. The window test deliberately crashes and freezes its own renderer.
 
 Check prompt navigation, older pages and tool expansion after returning from Terminal. Test empty-response retries, denied writes, private copies and promotion. Confirm the collaboration test can answer and cancel a side question while a parent tool runs. Check a fresh profile for absent Pico tools, revoke an active grant and verify that a group change removes access. Inspect the panel and permission controls at 100%, 140% and 200% zoom in both themes.
 

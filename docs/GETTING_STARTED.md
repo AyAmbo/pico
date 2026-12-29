@@ -6,12 +6,12 @@ pico runs on **Linux x86_64**. The AppImage includes Electron and pi. You need [
 
 ## Run the AppImage
 
-Download `pico-0.1.23-x86_64.AppImage` and its `.sha256` file from **Releases**. Put both in a writable folder and open a terminal there. You can also [build them from source](BUILD.md).
+Download `pico-0.1.24-x86_64.AppImage` and its `.sha256` file from **Releases**. Put both in a writable folder and open a terminal there. You can also [build them from source](BUILD.md).
 
 ```bash
-sha256sum -c pico-0.1.23-x86_64.AppImage.sha256 &&
-  chmod +x pico-0.1.23-x86_64.AppImage &&
-  ./pico-0.1.23-x86_64.AppImage
+sha256sum -c pico-0.1.24-x86_64.AppImage.sha256 &&
+  chmod +x pico-0.1.24-x86_64.AppImage &&
+  ./pico-0.1.24-x86_64.AppImage
 ```
 
 These commands launch pico only if the SHA-256 check prints **OK**. If it fails, download both files again from the same trusted release. If startup reports a FUSE error, see [AppImage troubleshooting](FAQ.md#the-appimage-reports-a-fuse-error).
@@ -37,16 +37,16 @@ If the model server runs on the same computer, a container can use a URL such as
 
 **Update pico** by closing the app, verifying the new AppImage and placing it beside the existing `pico-data/` folder. Launch the new file. Back up your data before upgrading.
 
-**Update pi** separately inside the app. Choose **Settings → pi runtime → Update pi**. Pico downloads the new version in a temporary Podman container and tests it offline before switching. The download uses its own connection, independent of session VPNs and LAN restrictions. The first update may need to build the pico container image.
+**Update pi** separately inside the app. Choose **Settings → pi runtime → Update pi**. Pico downloads the new version in a temporary Podman container and tests it offline before switching. The download uses its own connection, independent of session VPNs and LAN restrictions. The first update may need to build the pico container image. Pi’s own packages can be installed immediately. A newly published third-party dependency may require a 24-hour wait.
 
 Running sessions keep their version until you restart them. If installation fails, your current version stays active. Use **Installed versions → Use this version** to switch back. Bundled startup and switching between installed versions work offline without Podman.
 
 ## Check the downloads
 
-The AppImage has its own `.sha256` file. To check the attached source archive or both downloads, save `pico-0.1.23-SHA256SUMS` in the same folder and run the following command there.
+The AppImage has its own `.sha256` file. To check the attached source archive or both downloads, save `pico-0.1.24-SHA256SUMS` in the same folder and run the following command there.
 
 ```bash
-sha256sum --check --ignore-missing pico-0.1.23-SHA256SUMS
+sha256sum --check --ignore-missing pico-0.1.24-SHA256SUMS
 ```
 
 Look for **OK** beside each file you plan to use. The command skips missing files. A checksum detects damaged downloads but cannot confirm who published them.

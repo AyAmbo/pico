@@ -11,7 +11,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -31,11 +31,16 @@ jobs:
         run: |
           npm audit --omit=dev --audit-level=high
           npm audit --prefix scripts/pi-seed --audit-level=high
-          npm audit --audit-level=critical
+          npm audit --audit-level=high
       - name: Install Linux test dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y podman slirp4netns passt fuse-overlayfs xvfb xauth libgtk-3-0t64 libnss3 libasound2t64
+      - name: Build and audit the native installer
+        run: |
+          npm run installer
+          cargo install cargo-audit --version 0.23.0 --locked
+          cargo audit bin resources/installer/pnpm
       - run: npm run test:integration
       - name: Run Electron with a disposable model endpoint
         run: |

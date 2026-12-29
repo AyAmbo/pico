@@ -13,10 +13,21 @@ If startup mentions `libfuse.so.2`, install the FUSE 2 compatibility library. On
 If you cannot install packages or use FUSE, [verify the download](GETTING_STARTED.md#run-the-appimage), then run the following in the AppImage folder.
 
 ```bash
-./pico-0.1.23-x86_64.AppImage --appimage-extract-and-run
+./pico-0.1.24-x86_64.AppImage --appimage-extract-and-run
 ```
 
 This extracts the app into temporary storage on every launch. Allow extra startup time and free space. Run pico as your regular user.
+
+Two identical AppImages using this fallback can share the same extracted files. Closing one can remove files the other still needs. For simultaneous copies, give each launch a separate temporary directory. Normal FUSE launches already have separate mounts.
+
+```bash
+(
+  export TMPDIR
+  TMPDIR="$(mktemp -d)" || exit 1
+  ./pico-0.1.24-x86_64.AppImage --appimage-extract-and-run
+  rmdir "$TMPDIR" 2>/dev/null || true
+)
+```
 
 ### Where are my settings and sessions?
 
@@ -105,7 +116,7 @@ pico automatically reopens a crashed window and reconnects to the active session
 If the window stays black, press **Ctrl+Shift+R** in pico. If the shortcut doesn't respond, run the same AppImage again from its folder while pico is still running.
 
 ```bash
-./pico-0.1.23-x86_64.AppImage --recover-window
+./pico-0.1.24-x86_64.AppImage --recover-window
 ```
 
 Both actions replace the window while agents and containers continue running. Pico restores saved chat history and keeps a copy of draft text in memory. You may need to reattach unsent images or reenter unsaved settings. Closing pico normally ends the app and can interrupt running work.

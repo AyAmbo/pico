@@ -15,7 +15,7 @@ const appImage = process.argv[2] && resolve(process.argv[2]);
 const app = await electron.launch({
   executablePath: appImage,
   args: appImage ? (process.getuid() === 0 ? ["--no-sandbox"] : []) : [resolve("out/main/index.js"), "--no-sandbox"],
-  env: { ...installation.env, PICO_DATA_DIR: data, APPIMAGE_EXTRACT_AND_RUN: "1" },
+  env: { ...installation.env, PICO_DATA_DIR: data, APPIMAGE_EXTRACT_AND_RUN: "1", TMPDIR: installation.dir },
   timeout: 120_000,
 });
 try {

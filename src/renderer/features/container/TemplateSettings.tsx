@@ -112,8 +112,8 @@ export function RecipeEditor({ initial, change, close, saved }: { close: () => v
           </label>
         ))}
         <span className="hint">
-          Separate names with spaces or commas. Use Debian names, Python wheels or npm registry packages. npm install scripts are disabled. Saving doesn’t
-          download software or change existing sessions.
+          Separate names with spaces or commas. Use Debian names, Python wheels or npm registry packages. pnpm skips install scripts. Add npm here if your
+          project needs the npm CLI. Saving doesn’t download software or change existing sessions.
         </span>
         {error && (
           <div role="alert" className="banner danger">

@@ -1,6 +1,5 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import type { RuntimeInfo } from "@shared/ipc";
 import { readJsonRaw, writeJson, writeText } from "../core/json-store";
@@ -38,7 +37,7 @@ export interface PiRuntimeOptions {
  * Manages the pi installation used by pico:
  *   runtime/pi/<version>/node_modules/@earendil-works/pi-coding-agent  (immutable per version)
  *   runtime/active.json  { version }
- *   runtime/bin/{node,npm}  shims running Electron as node
+ *   runtime/bin/{node,pnpm}  shims for portable host tooling
  */
 export class PiRuntime {
   // Keep runtime trees handed out to sessions intact for the rest of this app run.
@@ -77,38 +76,22 @@ export class PiRuntime {
     return join(this.o.binDir, "node");
   }
 
-  get npmBin(): string {
-    return join(this.o.binDir, "npm");
+  installer(): string {
+    return join(this.o.resourcesDir, "installer", "pnpm");
   }
 
-  /** (Re)write node/npm shims — the AppImage mount path changes every launch. */
+  /** (Re)write node/pnpm shims — the AppImage mount path changes every launch. */
   writeShims(): void {
     mkdirSync(this.o.binDir, { recursive: true });
     const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
     const node = `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec ${q(this.o.execPath)} "$@"\n`;
     writeFileSync(this.nodeBin, node);
     chmodSync(this.nodeBin, 0o755);
-    const npmCli = this.findNpmCli();
-    const npm = npmCli
-      ? `#!/bin/sh\nexec ${q(this.nodeBin)} ${q(npmCli)} "$@"\n`
-      : '#!/bin/sh\necho "pico: npm is missing from this build. Reinstall pico and try again." >&2\nexit 127\n';
-    writeFileSync(this.npmBin, npm);
-    chmodSync(this.npmBin, 0o755);
-  }
-
-  findNpmCli(): string | null {
-    // Packaged npm lives outside ASAR with its own vendored dependencies.
-    const bundled = join(this.o.resourcesDir, "npm", "bin", "npm-cli.js");
-    if (existsSync(bundled)) return bundled;
-    if (process.env.APPIMAGE) return null;
-    try {
-      // npm exports its manifest, but it does not export its CLI as a module subpath.
-      const manifest = createRequire(import.meta.url).resolve("npm/package.json");
-      const cli = join(dirname(manifest), "bin", "npm-cli.js");
-      return existsSync(cli) ? cli : null;
-    } catch {
-      return null;
-    }
+    // Remove the obsolete launcher in pico's private shim directory on upgrade.
+    rmSync(join(this.o.binDir, "npm"), { force: true });
+    const pnpm = join(this.o.binDir, "pnpm");
+    writeFileSync(pnpm, `#!/bin/sh\nexec ${q(this.installer())} "$@"\n`);
+    chmodSync(pnpm, 0o755);
   }
 
   installedVersions(): string[] {

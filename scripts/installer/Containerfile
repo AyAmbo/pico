@@ -1,0 +1,25 @@
+# Build the Linux CLI from the upstream release with one compatible lockfile fix.
+# Use bookworm's glibc for the same binary on the desktop and in the session image.
+FROM docker.io/library/rust@sha256:10e9d0e7bc695c6f844ec35262b0a51f29fcb879180c638b4e819acff2e6b4a1 AS builder
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates git g++ make cmake pkg-config perl python3 \
+    && rm -rf /var/lib/apt/lists/*
+RUN cargo install cargo-auditable --locked --version 0.7.8
+WORKDIR /src
+ARG VERSION=12.31.0
+RUN curl -fsSL --retry 3 "https://codeload.github.com/pnpm/pnpm/tar.gz/refs/tags/v${VERSION}" -o /tmp/source.tar.gz \
+ && echo "5b0163792888cbbb9540fce420214e2de4c2f0f7d0293718fa3ca2a356dd8de8  /tmp/source.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/source.tar.gz --strip-components=1
+# RUSTSEC-2026-0620. Remove this update once the release includes the fix.
+RUN cargo update -p curve25519-dalek@4.1.3 --precise 4.1.4 \
+ && echo "5369e1439d946b6b14fea1997baa26c206c6a43cd604020c72794cd7991a2d89  Cargo.lock" | sha256sum -c - \
+ && cargo tree --locked -p pnpm-cli -e normal,build >/dev/null
+ENV CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8
+RUN cargo auditable build --locked --release -p pnpm-cli --bin pnpm \
+ && mkdir /installer && cp target/release/pnpm pnpm/LICENSE pnpm/npm/pnpm/THIRD-PARTY-NOTICES.md /installer/
+# The upstream source directory itself pins a different package manager.
+WORKDIR /installer
+RUN test "$(./pnpm --version)" = "$VERSION" && sha256sum pnpm > installer.sha256
+
+FROM scratch
+COPY --from=builder /installer /installer
+ENTRYPOINT ["/installer/pnpm"]

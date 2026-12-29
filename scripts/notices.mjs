@@ -1,4 +1,4 @@
-// Preserve notices for dependencies folded into JS bundles as well as npm and the offline pi seed.
+// Preserve notices for dependencies folded into JS bundles and the offline pi seed. The native installer ships its own notices.
 import { existsSync, readFileSync, readdirSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 

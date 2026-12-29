@@ -1,0 +1,21 @@
+#!/bin/bash
+# Only on PATH for pi's extension manager. Older pi releases default to npm.
+# pnpm accepts pi's --prefix and uninstall syntax, but not npm's peer/audit flags.
+set -eu
+args=()
+for arg in "$@"; do
+  case "$arg" in
+    --legacy-peer-deps|--no-audit|--no-fund) ;;
+    --prefix)
+      # pi passes an absolute extension directory. pnpm records the store path
+      # even in copy mode. Keep that path identical when a profile moves.
+      mkdir -p -- "${PNPM_CONFIG_STORE_DIR:?}"
+      cd -- "$PNPM_CONFIG_STORE_DIR"
+      export PNPM_CONFIG_STORE_DIR=/proc/self/cwd/store
+      args+=("$arg")
+      ;;
+    --omit=dev) args+=(--prod) ;;
+    *) args+=("$arg") ;;
+  esac
+done
+exec pnpm "${args[@]}"

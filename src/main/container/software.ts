@@ -28,6 +28,16 @@ for (const path of [root+"/.local/lib/node_modules","/usr/local/lib/node_modules
     else if(!["npm","corepack"].includes(name))npm.push(name);
   }
 }
+const pnpmHome=root+"/.local/pnpm";
+if(fs.existsSync(pnpmHome+"/global") && fs.existsSync("/usr/local/bin/pnpm")){
+  try {
+    const tools=execFileSync("/usr/local/bin/pnpm",["list","--global","--json","--depth=0"],{
+      cwd:"/tmp",encoding:"utf8",timeout:5000,
+      env:{HOME:"/tmp",PNPM_HOME:pnpmHome,PATH:pnpmHome+"/bin:/usr/local/bin:/usr/bin:/bin"},
+    });
+    for(const entry of JSON.parse(tools))npm.push(...Object.keys(entry.dependencies||{}));
+  } catch { /* An incomplete global install must not hide the rest of the inventory. */ }
+}
 const pip=[];
 for(const lib of [root+"/python/lib",root+"/.local/lib","/usr/local/lib"]){
   for(const version of list(lib).filter(s=>/^python3[.]\\d+$/.test(s))){

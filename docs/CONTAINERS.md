@@ -33,7 +33,9 @@ Podman caches each distinct build on the current computer. Built-ins build on fi
 
 **Existing sessions keep their original container setup until you opt in.** To migrate one, first open **Container → Installed software** and check any extra APT packages you want to restore. Copy other important files to `/workspace` and finish background jobs before you apply a template. A replacement discards the old container’s writable system layer.
 
-A template session keeps its home in `/pico/tools`. Use `python3 -m pip install …` in Standard’s active virtual environment, `npm install -g …` for command-line packages, and `~/.local/bin` for standalone executables. These files stay with the session even if Podman replaces the container. A fork starts with its own tools directory. Keep project dependencies in the workspace.
+A template session keeps its home in `/pico/tools`. Use `python3 -m pip install …` in Standard’s active virtual environment, `pnpm add -g …` for command-line packages, and `~/.local/bin` for standalone executables. These files stay with the session even if Podman replaces the container. A fork starts with its own tools directory. Keep project dependencies in the workspace.
+
+New images include Node.js and pnpm. The **npm packages** field still uses npm registry names. If a project requires the exact npm CLI or `npx`, add `npm` to that field in a copy of the template and build it. This opts the template into npm’s own dependencies. Keep existing project lockfiles and use the package manager the project specifies. Older images can retain their original tools until replaced.
 
 **Installed software** shows detected additions and disk usage. **Clear cache** removes the session’s download and application cache. **Save to template** opens a list of package names for review. It does not copy files, secrets or package sources. Review private names before building against a public registry.
 

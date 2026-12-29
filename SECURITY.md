@@ -33,12 +33,18 @@ Review the package names in a template before building it. Pico generates a Cont
 
 Each template session has a persistent home under `/pico/tools`. Its files can include credentials, configuration, executable programs and shell startup files. Treat the folder as sensitive when moving or sharing profiles. Recreating the container keeps these files. APT restore uses the running worker’s own user and network permissions, including its LAN or VPN rules.
 
+## Extension installation
+
+Pico runs pi’s extension manager in a temporary container with the profile’s agent directory writable. The normal model credential directory is hidden for installs. Configuration, including custom model files and package manager commands, can still contain secrets. Install only trusted extensions. Host fallback requires explicitly enabling host sessions and has the host user’s privileges.
+
+The default manager uses pnpm with lifecycle scripts and pnpm hooks disabled. Custom commands configured in pi can change this behavior. An extension that needs a build should ship compiled files. Session templates can install additional software, including npm, with its own dependency risks.
+
 ## Pi updates
 
-Installing a new pi version always requires Podman, even in host mode. Pico checks version metadata on the desktop. The installer uses its own network connection, outside any session VPN or LAN restrictions. Pico passes the bundled npm folder read-only and a fresh writable staging folder. It does not share session files, profile credentials, proxy environment variables or host npm configuration.
+Installing a new pi version always requires Podman, even in host mode. Pico checks version metadata on the desktop. The installer uses its own network connection, outside any session VPN or LAN restrictions. Pico mounts the native pnpm executable read-only alongside a fresh writable staging folder. Update workers drop all capabilities, disable package scripts and run with limits of 2 CPUs, 1 GiB of memory and 128 processes. It does not share session files, profile credentials, proxy environment variables or host npm configuration.
 
 Pico checks the staged files, package identity and CLI path, then runs the CLI version check in a second container with networking disabled and the installation mounted read-only. These checks detect incomplete or unexpected installs. They cannot establish that the published code is trustworthy. The selected pi release can later run on the desktop, including during provider sign-in.
 
 ## Distribution
 
-Install from a trusted source and check the release checksum. The AppImage bundles the pi seed and npm separately from Electron’s production dependencies. Maintainers should review all three dependency scopes as described in the [release checklist](docs/RELEASE.md).
+Install from a trusted source and check the release checksum. The AppImage bundles the pi seed and pnpm separately from Electron’s production dependencies. Maintainers should review all three dependency scopes as described in the [release checklist](docs/RELEASE.md).

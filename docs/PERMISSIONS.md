@@ -39,7 +39,7 @@ Use a UTF-8 `SKILL.md` with a YAML header containing `name` and `description`. T
 
 ## Extensions
 
-Install a package from npm or Git in **Extensions**, or use a local folder for an extension you maintain.
+Install a package from npm or Git in **Extensions**, or use a local folder for an extension you maintain. Registry sources still use `npm:`, for example `npm:pi-subagents`. Pico includes pnpm and skips package lifecycle scripts by default. Choose a ready-to-run release. Newly published packages may take 24 hours to become available.
 
 Go to **Extensions → Install from folder…** and choose the extension’s folder. You can also paste
 an absolute folder path into **Package source** and click **Install**. Pico copies the folder into the

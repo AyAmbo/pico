@@ -15,6 +15,8 @@ assert.equal(process.cwd(), "/install");
 assert.equal(process.env.HOME, "/tmp");
 assert.equal(process.env.HTTPS_PROXY, undefined);
 assert.equal(process.env.NPM_TOKEN, undefined);
+for (const name of ["npm","npx","corepack"]) assert.equal(fs.existsSync("/usr/local/bin/"+name), false);
+assert.equal(fs.existsSync("/usr/local/lib/node_modules/npm"), false);
 assert.equal(fs.existsSync("/pico/agent"), false);
 assert.equal(fs.existsSync("/pico/runtime"), false);
 assert.equal(fs.existsSync("/pico/session"), false);
@@ -24,20 +26,24 @@ assert.throws(() => fs.writeFileSync("/etc/pico-test", "x"));
 `;
 
 const verify = `${checks}
-assert.equal(fs.existsSync("/opt/pico-npm"), false);
+assert.equal(fs.existsSync("/opt/pico-pnpm"), false);
 assert.throws(() => fs.writeFileSync("/install/extra", "x"));
 assert.deepEqual(fs.readdirSync("/sys/class/net"), ["lo"]);
 assert.equal(process.argv[2], "--version");
 console.log("2.0.0");
 `;
 
-const installer = `${checks}
+const installer = `#!/usr/local/bin/node
+${checks}
 assert.ok(fs.readdirSync("/sys/class/net").some(name => name !== "lo"));
-assert.throws(() => fs.writeFileSync("/opt/pico-npm/extra", "x"));
+assert.throws(() => fs.writeFileSync("/opt/pico-pnpm", "x"));
+assert.equal(fs.readFileSync("/sys/fs/cgroup/memory.max", "utf8").trim(), "1073741824");
+const [quota, period] = fs.readFileSync("/sys/fs/cgroup/cpu.max", "utf8").split(" ").map(Number);
+assert.equal(quota / period, 2);
 assert.ok(process.argv.includes("--ignore-scripts"));
-assert.deepEqual(fs.readdirSync("/install"), ["package.json"]);
+assert.deepEqual(fs.readdirSync("/install").sort(), ["package.json", "pnpm-workspace.yaml"]);
 const name = "@earendil-works/pi-coding-agent";
-const version = process.argv.at(-1).split("@").pop();
+const version = require("/install/package.json").dependencies[name];
 const path = "/install/node_modules/" + name;
 fs.mkdirSync(path, { recursive: true });
 fs.writeFileSync(path + "/package.json", JSON.stringify({name, version, bin: {pi:"cli.js"}}));
@@ -65,10 +71,10 @@ it("installs from scratch in Podman, verifies offline and retains the working ve
     async () => image.tag(),
     () => "slirp4netns",
   );
-  const bin = join(root, "npm", "bin");
+  const bin = join(root, "installer");
   try {
     mkdirSync(bin, { recursive: true });
-    writeFileSync(join(bin, "npm-cli.js"), installer);
+    writeFileSync(join(bin, "pnpm"), installer, { mode: 0o755 });
     vi.stubEnv("HTTPS_PROXY", "http://example.invalid");
     vi.stubEnv("NPM_TOKEN", "test-token");
     await updater.install("2.0.0", () => {});
@@ -78,7 +84,7 @@ it("installs from scratch in Podman, verifies offline and retains the working ve
     expect(readdirSync(runtime.versionsDir)).toEqual(["2.0.0"]);
 
     // Close pico with the installer still running.
-    writeFileSync(join(bin, "npm-cli.js"), 'console.log("installer-ready"); setTimeout(() => {}, 30_000)');
+    writeFileSync(join(bin, "pnpm"), '#!/usr/local/bin/node\nconsole.log("installer-ready"); setTimeout(() => {}, 30_000)');
     const progress = vi.fn();
     const job = updater.install("2.0.2", progress).catch((err: Error) => err);
     await vi.waitFor(() => expect(progress).toHaveBeenCalledWith(expect.stringContaining("installer-ready")), { timeout: 15_000 });

@@ -51,7 +51,7 @@ const topics = {
   templates:
     "Settings → Templates creates reusable container recipes with apt, pip and npm packages. Choose a template when creating a session, or use Container → Installed software to switch an existing one. Switching can replace the container. Save files first. Changes to a template do not silently update existing sessions.",
   software:
-    "For a templated worker, /pico/tools persists across container replacements. Use python3 -m pip, npm install -g and ~/.local/bin. Use Container → Installed software to remember installed apt packages. A template is useful for recurring dependencies. Package downloads follow normal network restrictions.",
+    "For a templated worker, /pico/tools persists across container replacements. Use python3 -m pip, pnpm add -g and ~/.local/bin. For projects requiring the npm CLI, add npm to the template’s npm packages. Use Container → Installed software to remember installed apt packages. A template is useful for recurring dependencies. Package downloads follow normal network restrictions.",
   containers:
     "A running command can be silent. Use Side chat to check progress. Stopping, deleting, changing network settings or replacing a worker may end background processes. Check the idle timeout in Container before leaving long jobs unattended. Save logs and checkpoints in the workspace.",
   sessions:

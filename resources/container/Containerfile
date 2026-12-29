@@ -1,11 +1,18 @@
 # pico runtime image. pi itself is NOT baked in: the managed pi runtime is mounted
 # read-only at /pico/runtime so pi updates never require an image rebuild.
-FROM docker.io/library/node:22-bookworm-slim
+FROM docker.io/library/node:22-bookworm-slim AS node
+FROM docker.io/library/debian:bookworm-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      bash ca-certificates curl git ripgrep fd-find jq less procps python3 iptables iproute2 wireguard-tools tini util-linux openssh-client unzip xz-utils \
+      libstdc++6 bash ca-certificates curl git ripgrep fd-find jq less procps python3 iptables iproute2 wireguard-tools tini util-linux openssh-client unzip xz-utils \
  && ln -s /usr/bin/fdfind /usr/local/bin/fd \
  && rm -rf /var/lib/apt/lists/*
+# Copy only the Node executable. Corepack and npm are not runtime dependencies.
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=pico-installer pnpm /usr/local/bin/pnpm
+COPY --from=pico-installer LICENSE THIRD-PARTY-NOTICES.md /usr/local/share/doc/pnpm/
+COPY --from=pico-installer installer.sha256 /usr/local/share/doc/pnpm/
+RUN cd /usr/local/bin && sha256sum -c /usr/local/share/doc/pnpm/installer.sha256 && chmod 0755 pnpm && node --version && pnpm --version
 COPY pico-init pico-run pico-wireguard /usr/local/bin/
 RUN chmod 0755 /usr/local/bin/pico-init /usr/local/bin/pico-run /usr/local/bin/pico-wireguard && mkdir -p /workspace /grants /pico
 ENV PICO_CONTAINER=1 TERM=xterm-256color LANG=C.UTF-8
