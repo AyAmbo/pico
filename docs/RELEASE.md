@@ -23,6 +23,18 @@ npm audit
 
 CI runs on Linux pushes and pull requests. It fails on high or critical audit findings in the production dependency tree or pi seed, and critical findings in the full development tree. A successful CI run still requires review of outstanding advisories and the packaged contents.
 
+### Installer dependency review
+
+For 0.1.23 the production tree and the offline pi seed have no reported findings. The full audit reports 17 moderate and four high findings. The AppImage separately ships npm 12.2.3. All four high package names occur in that installer.
+
+- [promzard](https://github.com/advisories/GHSA-fc4x-77cm-c82f) 4.0.0 is a dependency of `init-package-json` 9.0.0. That path creates new packages. Pico’s updater uses `npm install` and does not run `npm init`. The advisory lists no patched version.
+- [tar](https://github.com/advisories/GHSA-jmj2-9c5q-vw73) 7.5.22 handles downloads, so its advisories matter during updates. The build toolchain also uses tar 7.5.24. npm 12 uses the version 7 stream API. A forced major-version override would change that API.
+- The other two high package names, `init-package-json` and `npm`, inherit findings through dependencies. There is no newer stable npm release at the time of this review.
+
+The [updater](../src/main/pi/updater.ts) uses a temporary Podman worker with a read-only system, no user profile, disabled install scripts, an isolated staging directory and an offline startup check. These precautions reduce exposure. They do not fix the upstream packages or cover user-enabled host tools. Keep host sessions off for untrusted projects.
+
+Before public distribution, check for a fixed CLI, repeat all three audits, inspect packaged versions and repeat the rootless update and rollback test. Never force an npm downgrade to clear the report.
+
 ## Desktop checks
 
 Use the [mock provider setup](BUILD.md#run-the-tests) and run these commands while it is active. The tour needs an IPv4 mock server on the local network and an IPv4 LAN resolver. Set `MOCK_DNS` explicitly if the first system resolver is unsuitable.
@@ -34,6 +46,7 @@ xvfb-run -a npm run e2e
 xvfb-run -a node tools/e2e/tour.mjs "$scratch" "$scratch/tour"
 xvfb-run -a node tools/e2e/startup.mjs "$image"
 xvfb-run -a node tools/e2e/setup.mjs "$image"
+xvfb-run -a node tools/e2e/recovery.mjs "$image"
 xvfb-run -a node tools/e2e/appimage-smoke.mjs "$image" "$scratch/package"
 xvfb-run -a node tools/e2e/shared-session.mjs "$image"
 xvfb-run -a node tools/e2e/collaboration.mjs "$image"
@@ -51,6 +64,8 @@ xvfb-run -a node tools/e2e/wireguard.mjs "$image"
 ```
 
 The setup test simulates a Podman outage, checks navigation during a build, verifies contrast and zoom, imports sample transcripts and retries the failed session with real Podman.
+
+The recovery test restores a closed profile in a separate installation and imports a second copy. It checks the workspace, transcript, attachments, model settings and fresh machine approvals. It also checks failed container inventory, retry, keyboard navigation and a cancelled deletion.
 
 The packaged test copies the AppImage into a separate temporary installation. Set `PICO_TEST_PI_UPDATE` to another published pi version to install it with Podman, switch back to the bundled version, reselect the download and start a session. Include a rootless run with `PICO_TEST_FUSE=1` to verify that Podman can read bundled npm from the mounted AppImage. The window test deliberately crashes and freezes its own renderer.
 
@@ -75,6 +90,26 @@ Check that a pre-template session keeps its container on upgrade. Verify a templ
 - Compare the tagged or proposed commit to a fresh clone. Verify the rendered README, links and each image against the checked-out files.
 - Check the AppImage, its SHA-256 file, Electron and Chromium notices and the generated third-party notices. Verify startup with a writable data directory on the target desktop.
 - Keep the candidate private until release review and approval are complete. A checksum detects accidental changes but does not authenticate the publisher.
+
+### Sign the downloads
+
+Once both tags are verified, create the source archive from `publication`. Use the dedicated private signing key outside the checkout. Verify [the public identity](pico-release-signers) before signing. Keep an encrypted backup of the private key separately. Only the public identity belongs in the repository.
+
+```bash
+v="pico-$(node -p 'require("./package.json").version')"
+git -c tar.umask=0022 archive --format=tar.gz --prefix="$v/" -o "dist/$v-source.tar.gz" publication
+(
+  cd dist
+  sha256sum -c "$v-x86_64.AppImage.sha256" &&
+    sha256sum "$v-x86_64.AppImage" "$v-source.tar.gz" > "$v-SHA256SUMS" &&
+    ssh-keygen -Y sign -f "$PICO_RELEASE_KEY" -n pico-release "$v-SHA256SUMS" &&
+    ssh-keygen -Y verify -f ../docs/pico-release-signers -I pico-release -n pico-release \
+      -s "$v-SHA256SUMS.sig" < "$v-SHA256SUMS" &&
+    sha256sum --check "$v-SHA256SUMS"
+)
+```
+
+Attach the source archive, signed checksum list, detached signature and public signers file alongside the AppImage and its checksum. Repeat [signature and file verification](GETTING_STARTED.md#verify-a-signed-release) on fresh downloads from both repositories. Publish the fingerprint through an independent trusted channel.
 
 ## Record a version
 

@@ -149,10 +149,10 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
 
   const running = s?.status === "running" || s?.status === "waiting";
   // Stop also covers startup, compaction and `!` commands that run while the agent is idle.
-  const stoppable = running || s?.status === "paused" || s?.status === "starting" || !!chat?.live.isCompacting || !!chat?.bash.some((b) => !b.done);
+  const stoppable =
+    running || s?.status === "paused" || s?.status === "starting" || !!s?.shellActive || !!chat?.live.isCompacting || !!chat?.bash.some((b) => !b.done);
   const container = s?.runtime === "container";
   const stopNow = (wakeId?: string) => {
-    if (!wakeId && chat?.bash.some((b) => !b.done)) void call("session:abortBash", { sessionId });
     // Queued messages come back into the composer instead of being lost.
     void call("session:abort", { sessionId, wakeId }, "Stop failed").then(
       (r) => r?.restored.length && useChat.getState().appendToEditor(sessionId, r.restored.join("\n")),
@@ -213,11 +213,16 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
       disabled: s.driver !== "shared" || running,
       onClick: () => void call("session:compact", { sessionId }, "Compaction failed"),
     },
-    { label: "Restart pi", icon: <RefreshCw size={15} />, onClick: () => void call("session:restartRuntime", { sessionId }, "Restart failed") },
+    {
+      label: "Restart pi",
+      disabled: s.status === "unknown",
+      icon: <RefreshCw size={15} />,
+      onClick: () => void call("session:restartRuntime", { sessionId }, "Restart failed"),
+    },
     {
       label: container ? "Stop pi & container" : "Stop pi",
       icon: <Power size={15} />,
-      disabled: s.status === "stopped",
+      disabled: s.status === "stopped" || (s.status === "unknown" && !s.statusDetail),
       onClick: () => void call("session:stop", { sessionId }, "Stop failed"),
     },
     { separator: true, label: "" },
@@ -278,7 +283,7 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
             </h1>
           )}
           <div className="s-head-sub">
-            <span className={`status-text st-${s.status}`}>{statusLabel(s.status)}</span>
+            <span className={`status-text st-${s.status}`}>{s.restarting ? "Restarting" : s.shellActive ? "Running command" : statusLabel(s.status)}</span>
             <span className="s-head-badge" title={container ? "Runs in an isolated podman container" : "Runs directly on the host — no isolation"}>
               {container ? <Box size={12} /> : <Monitor size={12} />}
               {container ? "container" : "host"}
@@ -334,7 +339,7 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
               className="icon-btn"
               aria-label="Pause"
               title="Pause (freeze the agent)"
-              disabled={s.status === "stopped" || s.status === "starting"}
+              disabled={s.status === "stopped" || s.status === "unknown" || s.status === "starting"}
               onClick={() => void call("session:pause", { sessionId }, "Pause failed")}
             >
               <Pause size={17} />

@@ -78,7 +78,14 @@ export function RecipeEditor({ initial, change, close, saved }: { close: () => v
       <div className="template-editor">
         <label className="field">
           Template name
-          <input autoFocus className="input" value={name} maxLength={64} placeholder="My development environment" onChange={(e) => setName(e.target.value)} />
+          <input
+            data-initial-focus
+            className="input"
+            value={name}
+            maxLength={64}
+            placeholder="My development environment"
+            onChange={(e) => setName(e.target.value)}
+          />
         </label>
         <label className="field">
           Base template
@@ -351,7 +358,7 @@ export function TemplatePicker({ close, create }: { close: () => void; create: (
         <div className="template-editor">
           <label className="field">
             Container template
-            <select autoFocus className="select" value={value || catalog.defaultId} onChange={(e) => setValue(e.target.value)}>
+            <select data-initial-focus className="select" value={value || catalog.defaultId} onChange={(e) => setValue(e.target.value)}>
               {catalog.templates.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.name}

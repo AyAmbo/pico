@@ -160,6 +160,9 @@
   color: var(--accent-text);
 }
 @container session (max-width:899px) {
+  .session-panes:has(.side-chat) > .s-body {
+    interactivity: inert;
+  }
   .side-chat {
     position: absolute;
     inset: 0 0 0 auto;

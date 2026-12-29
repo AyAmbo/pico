@@ -147,6 +147,183 @@ describe("work during display sleep", () => {
   });
 });
 
+function barrier() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+describe("session restart ordering", () => {
+  it.each(["stop", "dispose"] as const)("yields to a later %s while a restart waits on Podman", async (action) => {
+    const { controller, start, stop } = activeSession();
+    const entered = barrier();
+    const gate = barrier();
+    stop.mockImplementationOnce(async () => {
+      entered.resolve();
+      await gate.promise;
+    });
+    const restart = controller.restartRuntime();
+    await entered.promise;
+    const teardown = action === "stop" ? controller.stopRuntime() : controller.dispose();
+    gate.resolve();
+    expect(await restart).toBe(false);
+    await teardown;
+    expect(start).not.toHaveBeenCalled();
+    expect(controller.status).toBe("stopped");
+    if (action === "dispose") {
+      await expect(controller.ensureRpc()).rejects.toThrow("no longer active");
+      expect(await controller.restartRuntime()).toBe(false);
+    } else await controller.ensureRpc();
+    expect(start).toHaveBeenCalledTimes(action === "stop" ? 1 : 0);
+  });
+
+  it("keeps Stop agent enabled during restart shutdown and honours it", async () => {
+    const { controller, start, stop } = activeSession();
+    const entered = barrier(),
+      gate = barrier();
+    stop.mockImplementationOnce(async () => {
+      entered.resolve();
+      await gate.promise;
+    });
+    const pending = controller.restartRuntime();
+    await entered.promise;
+    expect(controller.summary()).toMatchObject({ status: "starting", restarting: true, workInProgress: true });
+    vi.mocked(controller.abort).mockRestore();
+    await controller.abort();
+    gate.resolve();
+    expect(await pending).toBe(false);
+    expect(start).not.toHaveBeenCalled();
+    expect(controller.status).toBe("stopped");
+  });
+
+  it("cancels queued prompts and shell commands on startup abort", async () => {
+    const { controller, start, state } = activeSession();
+    vi.mocked(controller.abort).mockRestore();
+    state.busy = false;
+    state.driver = "none";
+    const gate = barrier(),
+      entered = barrier();
+    start.mockImplementationOnce(async () => {
+      entered.resolve();
+      await gate.promise;
+    });
+    const initial = controller.ensureRpc();
+    await entered.promise;
+    const prompt = controller.prompt("do not send", undefined);
+    const bash = controller.rpcCall("bash");
+    const result = Promise.allSettled([initial, prompt, bash]);
+    await controller.abort();
+    gate.resolve();
+    expect((await result).map((r) => r.status)).toEqual(["rejected", "rejected", "rejected"]);
+    expect(start).toHaveBeenCalledOnce();
+  });
+
+  it("reconciles an additional change made while attaching a replacement driver", async () => {
+    const { controller, start, state } = activeSession();
+    state.busy = false;
+    start.mockImplementationOnce(async () => {
+      controller.meta.pendingMountChange = false;
+      state.driver = "shared";
+      state.rpc = {};
+      controller.markConfigChanged();
+      await controller.applyRuntimeChanges(false);
+    });
+    await controller.applyRuntimeChanges(false);
+    await state.ops;
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  it("cancels a delayed probe and queued start on Stop", async () => {
+    const { controller, state, start } = activeSession();
+    Object.assign(state, { driver: "none", busy: false, outcome: "error" });
+    const gate = barrier();
+    const entered = barrier();
+    const retry = controller.restartRuntime(() => {
+      entered.resolve();
+      return gate.promise;
+    });
+    await entered.promise;
+    const queued = controller.ensureRpc();
+    const teardown = controller.stopRuntime();
+    gate.resolve();
+    expect(await retry).toBe(false);
+    await expect(queued).rejects.toThrow("cancelled");
+    await teardown;
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("waits for the last side question, shell command and hold, then applies once", async () => {
+    const { controller, state, start } = activeSession();
+    const shell = barrier();
+    const side = barrier();
+    state.rpc = { call: (name: string) => (name === "bash" ? shell.promise : side.promise) };
+    const command = controller.rpcCall("bash");
+    const ask = controller.sideCall("ask", async () => ({ params: {}, read: async () => {} }));
+    controller.holdIdle({ until: Date.now() + 60000 });
+    await controller.applyRuntimeChanges(false);
+    state.finishRun(false);
+    controller.holdIdle();
+    side.resolve();
+    await ask;
+    await state.ops;
+    expect(start).not.toHaveBeenCalled();
+    shell.resolve();
+    await command;
+    await state.ops;
+    expect(start).toHaveBeenCalledOnce();
+  });
+
+  it("protects the preparation of a side chat, including cancellation by Stop", async () => {
+    const { controller, state, start } = activeSession();
+    state.busy = false;
+    const call = vi.fn();
+    state.rpc = { call };
+    const gate = barrier();
+    const ask = controller.sideCall("copy", async () => {
+      await gate.promise;
+      return { params: {}, read: async () => {} };
+    });
+    await controller.applyRuntimeChanges(false);
+    expect(start).not.toHaveBeenCalled();
+    await controller.stopRuntime();
+    gate.resolve();
+    await expect(ask).rejects.toThrow("cancelled");
+    expect(call).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("checks again when work starts between request and execution", async () => {
+    const { controller, state, start } = activeSession();
+    state.busy = false;
+    const update = controller.applyRuntimeChanges(false);
+    state.onRpcEvent({ type: "compaction_start" });
+    await update;
+    expect(start).not.toHaveBeenCalled();
+    state.onRpcEvent({ type: "compaction_end" });
+    await state.ops;
+    expect(start).toHaveBeenCalledOnce();
+  });
+
+  it("does not revive a session stopped while an automatic restart was closing pi", async () => {
+    const { controller, state, start } = activeSession();
+    state.busy = false;
+    const entered = barrier();
+    const gate = barrier();
+    vi.spyOn(controller, "stopDriver").mockImplementationOnce(async () => {
+      entered.resolve();
+      await gate.promise;
+    });
+    const change = controller.applyRuntimeChanges(false);
+    await entered.promise;
+    const stop = controller.stopRuntime();
+    gate.resolve();
+    await Promise.all([change, stop]);
+    expect(start).not.toHaveBeenCalled();
+  });
+});
+
 describe("access changes", () => {
   it("restarts once when abort settles the turn during revocation", async () => {
     const { controller, state, start, stop } = activeSession();
@@ -161,7 +338,7 @@ describe("access changes", () => {
     stop.mockRejectedValueOnce(new Error("stop failed"));
     await expect(controller.applyRuntimeChanges(true)).rejects.toThrow("Retry Stop");
     await state.ops;
-    expect(controller.summary()).toMatchObject({ status: "error", pendingMountChange: true });
+    expect(controller.summary()).toMatchObject({ status: "unknown", pendingMountChange: true });
     expect(start).not.toHaveBeenCalled();
     state.startDriver = realStart;
     await expect(controller.ensureRpc()).rejects.toThrow("Retry Stop");
@@ -214,6 +391,17 @@ async function disposableSession() {
   await service.setProfile({ id: "profile", folder: "profile", createdAt: "", name: "Profile", color: "" }, dir);
   return { store, service, remove, dir, paths: sessionPaths(dir, meta.id) };
 }
+
+it.each(["switch", "shutdown"])("invalidates old controller references on %s", async (action) => {
+  const { service } = await disposableSession();
+  const controller = service.controller("source");
+  const restart = controller.restartRuntime();
+  const close = action === "switch" ? service.setProfile(null, "") : service.shutdown();
+  await close;
+  expect(await restart).toBe(false);
+  await expect(controller.ensureRpc()).rejects.toThrow("no longer active");
+  expect(controller.currentDriver).toBe("none");
+});
 
 it("retains a session and its files until container removal succeeds", async () => {
   const { store, service, remove } = await disposableSession();

@@ -213,39 +213,40 @@ export class SideChats {
         approve,
         check,
       );
-      const access = await project.prepare();
-      check();
-      if (copy && !existing?.copy) {
-        // A cancelled Work request may already have edited this copy. Keep it
-        // reachable from history even if inference fails before the final text.
-        const record = existing ?? { id: sideId, title: text.trim().slice(0, 68), updatedAt: Date.now(), messages: [] };
-        save(c, [{ ...record, copy: true }, ...load(c).filter((t) => t.id !== sideId)]);
-      }
-      const activity = await this.activity(c);
-      check();
       const user: SideMessage = { role: "user", text, at: Date.now() };
-      const result = await c.sideCall<SideMessage>(
-        requestId,
-        {
-          model,
-          mode,
-          access,
-          thinking: action.thinking,
-          text,
-          context: sideContext(c, activity),
-          history: existing?.messages.slice(-12).map((m) => ({ role: m.role, text: m.text.slice(-3200), at: m.at })) ?? [],
-        },
-        async (name, args) => {
-          check();
-          if (access.names.includes(name)) return project.run(name, args);
-          const before = typeof args.before === "string" ? args.before : undefined;
-          if (name === "pico_parent_history") return c.recentHistory(10, before, true);
-          const context = sideContext(c, await this.activity(c, name === "pico_process_list" || name === "pico_container_status"));
-          check();
-          if (!Object.hasOwn(context, name)) throw Error("Unsupported read-only lookup.");
-          return context[name as keyof typeof context];
-        },
-      );
+      const result = await c.sideCall<SideMessage>(requestId, async () => {
+        const access = await project.prepare();
+        check();
+        if (copy && !existing?.copy) {
+          // A cancelled Work request may already have edited this copy. Keep it
+          // reachable from history even if inference fails before the final text.
+          const record = existing ?? { id: sideId, title: text.trim().slice(0, 68), updatedAt: Date.now(), messages: [] };
+          save(c, [{ ...record, copy: true }, ...load(c).filter((t) => t.id !== sideId)]);
+        }
+        const activity = await this.activity(c);
+        check();
+        return {
+          params: {
+            model,
+            mode,
+            access,
+            thinking: action.thinking,
+            text,
+            context: sideContext(c, activity),
+            history: existing?.messages.slice(-12).map((m) => ({ role: m.role, text: m.text.slice(-3200), at: m.at })) ?? [],
+          },
+          read: async (name, args) => {
+            check();
+            if (access.names.includes(name)) return project.run(name, args);
+            const before = typeof args.before === "string" ? args.before : undefined;
+            if (name === "pico_parent_history") return c.recentHistory(10, before, true);
+            const context = sideContext(c, await this.activity(c, name === "pico_process_list" || name === "pico_container_status"));
+            check();
+            if (!Object.hasOwn(context, name)) throw Error("Unsupported read-only lookup.");
+            return context[name as keyof typeof context];
+          },
+        };
+      });
       check();
       if (typeof result?.text !== "string" || !result.text.trim()) throw Error("No answer from the side model.");
       const next = load(c);

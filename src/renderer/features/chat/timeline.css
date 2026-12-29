@@ -10,7 +10,15 @@
   overflow-anchor: none;
 }
 .chat-scroll-wrap {
-  container-type: inline-size;
+  container-type: size;
+}
+/* At high zoom a pending approval can take all the space above the composer. */
+@container (height < 90px) {
+  .chat-scroll-wrap > .chat-navigator,
+  .chat-scroll-wrap > .jump-bottom,
+  .chat-scroll-wrap > .prompt-rail {
+    display: none;
+  }
 }
 .chat-navigator,
 .working-time,

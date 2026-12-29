@@ -138,8 +138,10 @@ export function TerminalView({ session }: { session: SessionSummary }) {
             <Spinner />
             <span>Starting pi…</span>
           </>
-        ) : session.status === "error" && session.statusDetail && session.hostApproved ? (
+        ) : (session.status === "error" || session.status === "unknown") && session.statusDetail && session.hostApproved ? (
           <RuntimeError session={session} key={session.statusDetail} />
+        ) : session.status === "unknown" ? (
+          <p>Container status unknown</p>
         ) : session.hostApproved ? (
           <>
             <h3>{session.status === "error" ? "Could not open pi" : "pi is stopped"}</h3>

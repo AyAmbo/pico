@@ -134,6 +134,10 @@ try {
   check("approval card shown for ask tool", true);
   check("status waiting while approval pending", (await status(s1.id)).status === "waiting");
   await shot("approval");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector(".approval-json", { timeout: 3000 });
+  check("Enter opens details without granting the request", (await status(s1.id)).status === "waiting");
+  await page.getByRole("button", { name: "Hide details" }).click();
   await page.click('.dock-card.approval >> text="Allow once"');
   await waitStatus(s1.id, ["finished"]);
   check("tool runs after approval", (await status(s1.id)).status === "finished");
@@ -154,10 +158,50 @@ try {
   const sendBox = await page.locator('[aria-label="Send"]').first().boundingBox();
   const allowBox = await page.locator('.dock-card.approval >> text="Allow once"').boundingBox();
   check("Send and the approval stay visible at 200% in the smallest window", inView(sendBox) && inView(allowBox), JSON.stringify({ vp, sendBox, allowBox }));
+  const transcript = await page.locator(".chat-scroll-wrap").boundingBox();
+  const navigator = await page.locator(".chat-navigator").boundingBox();
+  const jump = await page
+    .locator(".jump-bottom")
+    .boundingBox({ timeout: 500 })
+    .catch(() => null);
+  const inside = (b) => !b || (transcript && b.y >= transcript.y && b.y + b.height <= transcript.y + transcript.height + 1);
+  check("Transcript controls stay clear of the timer and session tabs", inside(navigator) && inside(jump));
   await shot("zoom200-approval");
   check("sidebar does not cover the session after becoming narrow", (await page.locator(".sb-backdrop").count()) === 0);
-  await inv("app:setSettings", { uiScale: 1 });
+  await resize(1280, 880);
+  await inv("app:setSettings", { chatFontSize: 24 });
+  await sleep(500);
+  const requestVisible = await page.locator(".approval").evaluate((card) =>
+    [".row b", ".approval-sum", ".btn.primary"].every((sel) => {
+      const el = card.querySelector(sel);
+      const b = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2));
+    }),
+  );
+  check("Large text keeps the tool name, request and approval visible", requestVisible);
   await resize(1440, 900);
+  await inv("app:setSettings", { chatFontSize: 15 });
+  for (const overlay of [".side-chat", ".sidebar"]) {
+    if (overlay === ".side-chat") await page.locator(".side-open").click();
+    else await page.keyboard.press("Control+k");
+    const panel = page.locator(overlay);
+    await panel
+      .locator(overlay === ".side-chat" ? "textarea" : "input")
+      .first()
+      .focus();
+    await page.locator(".approval .btn.primary").evaluate((el) => el.focus());
+    const insidePanel = () => panel.evaluate((el) => el.contains(document.activeElement));
+    let contained = await insidePanel();
+    for (let i = 0; i < 18 && contained; i++) {
+      await page.keyboard.press("Tab");
+      contained = await insidePanel();
+    }
+    check(`${overlay} keeps keyboard focus away from the covered approval`, contained);
+    if (overlay === ".side-chat") await page.locator(".side-open").click();
+    else await page.keyboard.press("Control+b");
+    await sleep(350);
+  }
+  await inv("app:setSettings", { uiScale: 1 });
   await inv("app:setSettings", { sidebarCollapsed: false });
   await sleep(500);
   await page.click('.dock-card.approval >> text="Deny"');

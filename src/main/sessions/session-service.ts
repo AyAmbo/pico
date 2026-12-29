@@ -71,6 +71,7 @@ export interface SessionServiceDeps {
   settings: () => AppSettings;
   execPath: string;
   ownerTag: string;
+  unverified?(name: string): boolean;
   emit(sessionId: string, epoch: string, seq: number, events: SessionEventPayload[]): void;
   emitTerminal(sessionId: string, viewId: string, data: string): void;
   sessionsChanged(list: SessionSummary[]): void;
@@ -197,9 +198,13 @@ export class SessionService {
     if (failures.length) throw new AggregateError(failures, "Could not stop all sessions. Retry Stop before switching profiles.");
   }
 
+  private unverified(meta: SessionMeta, profileId: string) {
+    return meta.runtime === "container" && !!this.d.unverified?.(containerName(this.d.ownerTag, profileId, meta.id));
+  }
+
   private stoppedSummary(m: SessionMeta, profileId: string): SessionSummary {
     const hostApproved = m.runtime !== "host" || isHostSessionApproved(m.hostApproval, sessionScope(profileId, m.id));
-    return { ...m, hostApproved, status: "stopped", driver: "none" };
+    return { ...m, hostApproved, status: this.unverified(m, profileId) ? "unknown" : "stopped", driver: "none" };
   }
 
   private requireStore(): SessionStore {
@@ -288,6 +293,7 @@ export class SessionService {
       syncPorts: (name, ports, strictPort) => this.d.containers.syncPorts(name, ports, strictPort),
       checkContainer: (name, id) => this.d.containers.checkOwned(name, id),
       stopContainer: (name, expectedId) => this.d.containers.stop(name, expectedId),
+      unverified: (meta) => this.unverified(meta, ctx.profileId),
       hostApproved: (meta) => isHostSessionApproved(meta.hostApproval, sessionScope(ctx.profileId, meta.id)),
       removeContainer: (name, expectedId) => this.d.containers.remove(name, expectedId),
       pauseContainer: (name) => this.d.containers.pause(name),

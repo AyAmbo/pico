@@ -144,6 +144,31 @@
   border-radius: 50%;
   background: var(--warn);
 }
+.s-body:has(> .session-requests) > .chat {
+  container: approval-chat / size;
+  overflow: clip;
+}
+@container approval-chat (max-height: 225px) {
+  .chat > .dock {
+    overflow-y: auto;
+    max-height: 100%;
+    padding-bottom: 6px;
+  }
+  .chat .dock-inner {
+    flex-shrink: 0;
+    gap: 4px;
+  }
+  .chat .composer {
+    padding: 4px 8px;
+    gap: 0;
+  }
+  .chat .composer textarea {
+    max-height: 1.7em;
+  }
+  .chat .status-bar {
+    display: none;
+  }
+}
 .session-requests {
   display: flex;
   flex-direction: column;

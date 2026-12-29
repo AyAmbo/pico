@@ -14,15 +14,18 @@ export function Welcome() {
   const action = useSessionAction();
   const building = useUi((u) => u.tasks.some((task) => task.id === "image-build" && task.state === "running"));
   if (!state) return null;
+  const unverified = state.unverifiedContainers?.length === 0;
   const hasModel = models === "ready" && state.podman.available && !!state.runtime.activeVersion;
   const steps = [
     {
-      done: state.podman.available,
+      done: state.podman.available && !unverified,
       label: "Podman",
       hint: state.podman.checking
         ? "Checking Podman…"
         : state.podman.available
-          ? `Available · v${state.podman.version ?? "?"}`
+          ? unverified
+            ? "Container status unknown. Use Retry above."
+            : `Available · v${state.podman.version ?? "?"}`
           : (state.podman.error ?? "Install podman for isolated sessions"),
       icon: <Box size={16} />,
       go: () => navigate({ kind: "page", page: "settings", section: "containers" }),

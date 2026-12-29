@@ -39,7 +39,14 @@ export function NewModel({ existing, done, onClose }: { existing: Row[]; done: (
       </label>
       <label className="model-field">
         Model ID
-        <input className="input" autoFocus autoComplete="off" placeholder="ID expected by the server" value={id} onChange={(ev) => setId(ev.target.value)} />
+        <input
+          className="input"
+          data-initial-focus
+          autoComplete="off"
+          placeholder="ID expected by the server"
+          value={id}
+          onChange={(ev) => setId(ev.target.value)}
+        />
       </label>
       <p className="model-hint">
         {duplicate

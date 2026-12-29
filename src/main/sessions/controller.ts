@@ -45,6 +45,8 @@ import { listTranscripts, readTranscript, trimTranscript, TranscriptTail, transc
 
 const log = logger("session");
 
+type SideReader = (name: string, args: Record<string, unknown>) => Promise<unknown>;
+
 export interface ControllerHost {
   pico?(c: SessionController, tool: string, args: unknown, valid: () => boolean): Promise<unknown>;
   settled?(c: SessionController, aborted: boolean): void;
@@ -57,6 +59,7 @@ export interface ControllerHost {
   syncPorts(name: string, ports: PortForward[], strictPort?: number): Promise<void>;
   checkContainer(name: string, id: string): Promise<ContainerState>;
   stopContainer(name: string, expectedId?: string): Promise<void>;
+  unverified?(meta: SessionMeta): boolean;
   /** Host session approved on this computer */
   hostApproved(meta: SessionMeta): boolean;
   removeContainer(name: string, expectedId?: string): Promise<void>;
@@ -123,6 +126,8 @@ export class SessionController {
   private busy = false;
   private promptRequests = 0;
   private shellRequests = 0;
+  private driverShell = false;
+  private restarting = false;
   private wakeCheck?: NodeJS.Timeout;
   private wakeIssue?: SessionSummary["wakeIssue"];
   private paused = false;
@@ -132,7 +137,7 @@ export class SessionController {
   private lastOutput?: number;
   private retry?: string;
   watch?: Watch;
-  private sideRequests = new Map<string, (name: string, args: Record<string, unknown>) => Promise<unknown>>();
+  private sideRequests = new Map<string, SideReader | null>();
   private decisions = new Map<string, (ok: boolean) => void>();
   private pendingUi = new Map<string, ExtensionUiRequest>();
   private lastAssistantTs?: number;
@@ -173,6 +178,8 @@ export class SessionController {
   private bridgeReport: { leafId: string | null; navigation?: TreeNavigation; settled?: boolean; aborted?: boolean } | null = null;
   /** Counts explicit stops (user, archive, idle, teardown) so queued restarts can yield to them. */
   private stopRequests = 0;
+  private disposed = false;
+  private restartWhenIdle = false;
   private applyingChanges = 0;
   private stopFailed = false;
   private pendingSinceStops: number | null = null;
@@ -199,7 +206,8 @@ export class SessionController {
   // ------------------------------------------------------------------ status
 
   get status(): SessionStatus {
-    if (this.starting) return "starting";
+    if (this.host.unverified?.(this.meta) || (this.stopFailed && this.meta.runtime === "container")) return "unknown";
+    if (this.starting || this.restarting) return "starting";
     if (this.paused) return "paused";
     if (this.pendingUi.size > 0 || this.live.terminalDialog) return "waiting";
     if (this.busy) return "running";
@@ -216,7 +224,7 @@ export class SessionController {
 
   get hasActiveWork(): boolean {
     if (this.paused) return false;
-    if (this.sideRequests.size || this.shellRequests) return true;
+    if (this.sideRequests.size || this.shellRequests || this.driverShell) return true;
     return !this.pendingUi.size && !this.live.terminalDialog && (this.busy || this.live.isCompacting || this.promptRequests > 0);
   }
 
@@ -226,6 +234,9 @@ export class SessionController {
       idleHold: this.hold,
       hostApproved: this.meta.runtime !== "host" || this.host.hostApproved(this.meta),
       status: this.status,
+      workInProgress: this.workInProgress(),
+      shellActive: this.driverShell || this.shellRequests > 0,
+      restarting: this.restarting,
       driver: this.driver,
       statusDetail: this.lastError ?? undefined,
       branchRecoveryAvailable: this.branchRecoveryAvailable && !this.starting && this.driver === "none",
@@ -247,6 +258,10 @@ export class SessionController {
     if (clock !== this.live.clock) this.pushLive({ clock });
     if (this.status !== "running" || this.live.isCompacting) this.clearWakeCheck();
     this.host.summaryChanged();
+    if (this.restartWhenIdle && !this.applyingChanges && !this.workInProgress()) {
+      this.restartWhenIdle = false;
+      if (!this.disposed && this.driver !== "none" && this.meta.pendingMountChange) void this.applyRuntimeChanges(false).catch((err) => this.fail(err));
+    }
   }
 
   /** Refresh only the visible pane. Reopening a session here could replace a new draft. */
@@ -589,13 +604,54 @@ export class SessionController {
     return run;
   }
 
+  private canStart(stops: number): boolean {
+    return !this.disposed && !this.meta.archived && stops === this.stopRequests;
+  }
+
+  private cancelRestarts(): void {
+    this.stopRequests++;
+    this.cancelStart = true;
+    this.restartWhenIdle = false;
+  }
+
+  /** Restart is one operation. Stop and teardown can supersede both the probe and the shutdown. */
+  restartRuntime(probe?: () => Promise<void>): Promise<boolean> {
+    const stops = this.stopRequests;
+    return this.serial(async () => {
+      if (!this.canStart(stops)) return false;
+      if (this.status === "unknown") throw new Error("Retry the container stop before restarting pi.");
+      const checkPodman = this.meta.runtime === "container" && this.status === "error";
+      this.restarting = true;
+      this.changed();
+      try {
+        if (checkPodman) await probe?.();
+        if (!this.canStart(stops)) return false;
+        this.restartWhenIdle = false;
+        await this.stopRuntimeNow();
+        if (!this.canStart(stops)) return false;
+        await this.ensureRpcNow();
+        return this.canStart(stops);
+      } finally {
+        this.restarting = false;
+        this.changed();
+      }
+    });
+  }
+
   /** Both views attach to this process. Opening a view never replaces it. */
   async ensureRpc(): Promise<RpcClient> {
+    const stops = this.stopRequests;
+    if (!this.canStart(stops)) throw new Error("This session is no longer active.");
     if (this.opsPending === 0 && this.driver === "shared" && this.rpc && !this.rpc.isClosed) return this.rpc;
-    return this.serial(() => this.ensureRpcNow());
+    return this.serial(async () => {
+      if (!this.canStart(stops)) throw new Error("Session start cancelled.");
+      return this.ensureRpcNow();
+    });
   }
 
   private async ensureRpcNow(openLatest = false): Promise<RpcClient> {
+    if (this.host.unverified?.(this.meta)) throw new Error("Container status unknown. Retry the container check before starting pi.");
+    if (this.disposed || this.meta.archived) throw new Error("This session is no longer active.");
     if (this.driver === "shared" && this.rpc && !this.rpc.isClosed) return this.rpc;
     this.starting = this.startDriver(openLatest);
     this.changed();
@@ -614,9 +670,27 @@ export class SessionController {
     return { name: this.plan.containerName, user: this.cmdInput.execUser, persistent: !!this.plan.env.PICO_TOOLS_DIR };
   }
 
+  private workInProgress(): boolean {
+    return !!(
+      this.busy ||
+      this.promptRequests ||
+      this.shellRequests ||
+      this.driverShell ||
+      this.restarting ||
+      this.sideRequests.size ||
+      this.paused ||
+      this.live.isStreaming ||
+      this.live.isCompacting ||
+      this.pendingUi.size ||
+      this.live.terminalDialog ||
+      this.starting ||
+      this.closingDriver ||
+      (this.hold && this.hold.until > Date.now())
+    );
+  }
+
   private requireIdle() {
-    if (this.busy || this.promptRequests || this.paused || this.live.isCompacting || this.pendingUi.size || this.live.terminalDialog || this.starting)
-      throw new Error("Wait for the agent to finish or stop it first.");
+    if (this.workInProgress()) throw new Error("Wait for the agent to finish or stop it first.");
   }
 
   async selectTemplate(template: ContainerTemplate) {
@@ -632,7 +706,7 @@ export class SessionController {
       this.changed();
       if (restart) {
         await this.stopRuntimeNow();
-        if (stops === this.stopRequests && !this.meta.archived) await this.ensureRpcNow();
+        if (this.canStart(stops)) await this.ensureRpcNow();
       }
     });
   }
@@ -889,6 +963,7 @@ export class SessionController {
     this.child = null;
     this.terminalView = null;
     this.driver = "none";
+    this.driverShell = false;
     this.busy = false;
     this.stream = null;
     this.pushStream();
@@ -971,7 +1046,9 @@ export class SessionController {
 
   /** Explicit escape hatch when the saved position no longer exists or a hook vetoes it. */
   recoverBranch(): Promise<void> {
+    const stops = this.stopRequests;
     return this.serial(async () => {
+      if (!this.canStart(stops)) return;
       if (!this.branchRecoveryAvailable || this.driver !== "none") {
         throw new Error("This session is no longer waiting for branch recovery.");
       }
@@ -1021,6 +1098,7 @@ export class SessionController {
         this.child = null;
         this.terminalView = null;
         this.driver = "none";
+        this.driverShell = false;
         this.busy = false;
         this.stream = null;
         this.pushStream();
@@ -1077,11 +1155,17 @@ export class SessionController {
   sideProgress(progress: SideProgress) {
     this.push({ kind: "sideProgress", progress });
   }
-  async sideCall<T>(requestId: string, params: Record<string, unknown>, read: (name: string, args: Record<string, unknown>) => Promise<unknown>) {
+  async sideCall<T>(requestId: string, prepare: () => Promise<{ params: Record<string, unknown>; read: SideReader }>) {
     if (this.sideRequests.size) throw Error("A side question is already running. Wait or cancel it first.");
-    this.sideRequests.set(requestId, read);
+    // Copying a private workspace and collecting activity can take time too.
+    const rpc = this.rpc;
+    const stops = this.stopRequests;
+    this.sideRequests.set(requestId, null);
     this.changed();
     try {
+      const { params, read } = await prepare();
+      if (!this.canStart(stops) || this.rpc !== rpc) throw Error("Side question cancelled.");
+      this.sideRequests.set(requestId, read);
       return await this.activeCall<T>("side_ask", { requestId, ...params }, 605000);
     } finally {
       this.sideRequests.delete(requestId);
@@ -1371,6 +1455,14 @@ export class SessionController {
           message: `Extension error (${basename(String(rec.extensionPath ?? ""))}, ${String(rec.event)}): ${String(rec.error)}`,
         });
         break;
+      case "shell_activity":
+        this.driverShell = rec.active === true;
+        if (!this.driverShell) {
+          this.tail?.check();
+          this.resetIdleTimer();
+        }
+        this.changed();
+        break;
       case "bash_execution_update":
         if (typeof rec.id === "string") this.push({ kind: "bash", requestId: rec.id, delta: String(rec.delta ?? "") });
         break;
@@ -1411,8 +1503,6 @@ export class SessionController {
     if (!aborted) this.host.notify("finished", this.meta, "Finished");
     this.changed();
     this.resetIdleTimer();
-    // Folder access / network changes made during the run are applied as soon as it ends.
-    if (this.meta.pendingMountChange) void this.applyRuntimeChanges(false).catch((err) => this.fail(err));
   }
 
   // ------------------------------------------------------------------ extension UI
@@ -1507,8 +1597,6 @@ export class SessionController {
     this.promptRequests++;
     this.changed();
     try {
-      // Never start new work while revoked access is still mounted.
-      if (this.meta.pendingMountChange && !this.busy && this.driver !== "none") await this.applyRuntimeChanges(false);
       const rpc = await this.ensureRpc();
       if (this.meta.titleIsAuto && !this.entries.some((e) => e.message?.role === "user") && !text.startsWith("/")) {
         this.meta = { ...this.meta, title: autoTitle(text), titleIsAuto: true, lastPreview: text.slice(0, 140) };
@@ -1564,6 +1652,11 @@ export class SessionController {
   async abort(wakeId?: string): Promise<{ restored: string[] }> {
     // A queued click on the wake banner must never stop a subsequent turn.
     if (wakeId !== undefined && wakeId !== this.wakeIssue?.id) return { restored: [] };
+    // Stop agent must also invalidate prompts and commands queued behind startup.
+    if (this.starting || this.restarting || (!this.rpc && this.opsPending)) {
+      this.cancelRestarts();
+      if (this.restarting && !this.starting) return { restored: [] };
+    }
     if (this.paused) await this.resume();
     if (this.starting && this.rpc) {
       this.cancelAllUi();
@@ -1574,7 +1667,6 @@ export class SessionController {
     }
     if (this.starting && !this.rpc) {
       // Cancel a start in progress (the container may still be building/starting).
-      this.cancelStart = true;
       this.changed();
       return { restored: [] };
     }
@@ -1631,12 +1723,11 @@ export class SessionController {
   }
 
   async rpcCall<T>(type: string, params: Record<string, unknown> = {}, timeoutMs = 60_000): Promise<T> {
-    const rpc = await this.ensureRpc();
-    if (type !== "bash") return rpc.call<T>(type, params, timeoutMs);
+    if (type !== "bash") return (await this.ensureRpc()).call<T>(type, params, timeoutMs);
     this.shellRequests++;
     this.changed();
     try {
-      return await rpc.call<T>(type, params, timeoutMs);
+      return await (await this.ensureRpc()).call<T>(type, params, timeoutMs);
     } finally {
       this.shellRequests--;
       this.resetIdleTimer();
@@ -1697,8 +1788,9 @@ export class SessionController {
   }
 
   trim(entryId: string): Promise<void> {
+    const stops = this.stopRequests;
     return this.serial(async () => {
-      if (this.busy || this.promptRequests || this.paused || this.live.isCompacting) throw new Error("Stop the agent before deleting messages.");
+      if (this.workInProgress()) throw new Error("Stop the agent before deleting messages.");
       const prev = this.driver;
       await this.stopDriver();
       this.tail?.check();
@@ -1722,15 +1814,16 @@ export class SessionController {
       this.stream = null;
       this.pushStream();
       this.pushLive({ contextUsage: undefined, tokens: undefined, cost: undefined });
-      if (prev === "shared") await this.ensureRpcNow().catch((err) => log.warn("could not resume after deleting messages", err));
+      if (prev === "shared" && this.canStart(stops)) await this.ensureRpcNow().catch((err) => log.warn("could not resume after deleting messages", err));
       this.changed();
     });
   }
 
   /** Make another transcript of this session active (e.g. one created by /new or /fork in the TUI). */
   switchTranscript(name: string): Promise<void> {
+    const stops = this.stopRequests;
     return this.serial(async () => {
-      if (this.busy) throw new Error("Wait for the agent to finish before switching transcripts.");
+      if (this.workInProgress()) throw new Error("Wait for the agent to finish before switching transcripts.");
       const file = join(this.paths.pi, basename(name));
       if (!this.validTranscript(file) || !existsSync(file)) throw new Error("Transcript not found");
       const prev = this.driver;
@@ -1740,7 +1833,7 @@ export class SessionController {
       this.pushLive({ leafId: undefined });
       this.host.saveMeta(this.meta);
       this.attachTail(file);
-      if (prev === "shared") await this.ensureRpcNow();
+      if (prev === "shared" && this.canStart(stops)) await this.ensureRpcNow();
       this.changed();
     });
   }
@@ -1781,7 +1874,12 @@ export class SessionController {
   async applyRuntimeChanges(interrupt: boolean): Promise<void> {
     this.markPending();
     // A turn can settle inside abort(). Its completion must not queue a second restart.
-    if (!interrupt && (this.busy || this.applyingChanges || this.stopFailed)) return;
+    if (!interrupt && (this.stopFailed || this.disposed)) return;
+    if (!interrupt && (this.applyingChanges || this.workInProgress())) {
+      this.restartWhenIdle = true;
+      return;
+    }
+    this.restartWhenIdle = false;
     const prev = this.driver;
     const stops = this.pendingSinceStops ?? this.stopRequests;
     this.applyingChanges++;
@@ -1791,10 +1889,14 @@ export class SessionController {
       await this.serial(async () => {
         if (interrupt) await this.stopRuntimeNow(undefined, true);
         // A later revocation, explicit stop or archive takes precedence over restarting.
-        if (prev === "none" || this.applyingChanges > 1 || this.stopRequests !== stops || this.meta.archived || this.stopFailed) return;
+        if (prev === "none" || this.applyingChanges > 1 || !this.canStart(stops) || this.stopFailed) return;
+        if (!interrupt && this.workInProgress()) {
+          this.restartWhenIdle = true;
+          return;
+        }
         try {
           if (!interrupt) await this.stopDriver();
-          await this.ensureRpcNow();
+          if (this.canStart(stops) && this.applyingChanges === 1) await this.ensureRpcNow();
         } catch (err) {
           this.fail(err);
         }
@@ -1866,13 +1968,13 @@ export class SessionController {
 
   /** Stop pi and the container (keeps the container for a fast restart). */
   stopRuntime(): Promise<void> {
-    this.stopRequests++; // a restart queued before this stop must not undo it
+    this.cancelRestarts();
     return this.serial(() => this.stopRuntimeNow());
   }
 
   /** Management from the overview shares the start/stop queue with the session UI. */
   manageContainer(name: string, id: string, action: "stop" | "delete"): Promise<void> {
-    this.stopRequests++;
+    this.cancelRestarts();
     return this.serial(async () => {
       await this.host.checkContainer(name, id);
       if (this.plan?.containerName === name) await this.stopRuntimeNow(id);
@@ -1921,7 +2023,14 @@ export class SessionController {
 
   /** Stop everything; waits for any in-flight start to finish first. */
   async dispose(): Promise<void> {
-    await this.stopRuntime();
+    this.disposed = true;
+    try {
+      await this.stopRuntime();
+    } catch (error) {
+      // The service retains ownership after failed teardown so Stop can be retried.
+      this.disposed = false;
+      throw error;
+    }
     this.tail?.dispose();
     if (this.bridgeWatch) clearInterval(this.bridgeWatch);
     if (this.idleTimer) clearTimeout(this.idleTimer);

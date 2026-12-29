@@ -50,6 +50,7 @@
   --info: #123c78;
   --paused: #303d51;
   --accent-text: #823300;
+  --focus-color: #833500;
   --accent-soft: rgba(255, 122, 26, 0.12);
   --accent-soft-2: rgba(255, 122, 26, 0.2);
   color-scheme: light;
@@ -118,7 +119,7 @@ kbd {
 }
 
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-color, var(--accent));
   outline-offset: 2px;
 }
 

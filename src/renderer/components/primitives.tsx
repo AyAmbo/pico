@@ -1,6 +1,22 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
+
+/** Only the narrow layout uses slide-over panels. The covered content is inert in CSS. */
+export function containOverlayTab(event: React.KeyboardEvent<HTMLElement>) {
+  const panel = event.currentTarget;
+  if (event.key !== "Tab" || !panel.contains(event.target as Node) || getComputedStyle(panel).position !== "absolute") return;
+  const controls = Array.from(panel.querySelectorAll<HTMLElement>("button,input,textarea,select,a[href],[tabindex]")).filter(
+    (el) => el.tabIndex >= 0 && !el.matches(":disabled") && el.checkVisibility(),
+  );
+  const first = controls[0],
+    last = controls.at(-1);
+  if (!first || !last) return;
+  if (event.target === (event.shiftKey ? first : last)) {
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus();
+  }
+}
 
 export function Logo({ size = 28 }: { size?: number }) {
   return (
@@ -65,6 +81,8 @@ export function Segmented<T extends string>({
   );
 }
 
+const DialogRoot = createContext<RefObject<HTMLDialogElement | null> | null>(null);
+
 export function Modal({
   title,
   onClose,
@@ -73,6 +91,7 @@ export function Modal({
   wide,
   icon,
   className,
+  describedBy,
 }: {
   title: ReactNode;
   onClose: () => void;
@@ -81,32 +100,46 @@ export function Modal({
   wide?: boolean;
   icon?: ReactNode;
   className?: string;
+  describedBy?: string;
 }) {
   const titleId = useId();
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose]);
+  const ref = useRef<HTMLDialogElement>(null);
+  // A native modal makes the rest of the window inert, including earlier
+  // dialogs. Closing it restores focus to the control that opened it.
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    dialog.querySelector<HTMLElement>("[data-initial-focus]")?.focus();
+    return () => dialog.close();
+  }, []);
   return createPortal(
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`modal${wide ? " wide" : ""}${className ? ` ${className}` : ""}`} role="dialog" aria-modal="true" aria-labelledby={titleId}>
-        <div className="modal-head">
-          {icon}
-          <h2 id={titleId}>{title}</h2>
-          <button className="icon-btn" onClick={onClose} aria-label="Close">
-            <X size={18} />
-          </button>
+    <dialog
+      ref={ref}
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      aria-describedby={describedBy}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <DialogRoot.Provider value={ref}>
+        <div className={`modal${wide ? " wide" : ""}${className ? ` ${className}` : ""}`}>
+          <div className="modal-head">
+            {icon}
+            <h2 id={titleId}>{title}</h2>
+            <button className="icon-btn" onClick={onClose} aria-label="Close">
+              <X size={18} />
+            </button>
+          </div>
+          <div className="modal-body">{children}</div>
+          {footer && <div className="modal-foot">{footer}</div>}
         </div>
-        <div className="modal-body">{children}</div>
-        {footer && <div className="modal-foot">{footer}</div>}
-      </div>
-    </div>,
+      </DialogRoot.Provider>
+    </dialog>,
     document.body,
   );
 }
@@ -135,6 +168,15 @@ export function Menu({
   align?: "start" | "end";
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const dialog = useContext(DialogRoot);
+  useLayoutEffect(() => {
+    const trigger = document.activeElement;
+    const menu = ref.current!;
+    menu.querySelector<HTMLButtonElement>("button:enabled")?.focus({ preventScroll: true });
+    return () => {
+      if (menu.contains(document.activeElement) && trigger instanceof HTMLElement) trigger.focus({ preventScroll: true });
+    };
+  }, []);
   const [pos, setPos] = useState<{ left: number; top: number }>({ left: -9999, top: -9999 });
   useLayoutEffect(() => {
     const el = ref.current;
@@ -152,7 +194,12 @@ export function Menu({
     const onDown = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) onClose();
     };
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
     window.addEventListener("mousedown", onDown, true);
     window.addEventListener("keydown", onKey);
     window.addEventListener("blur", onClose);
@@ -163,7 +210,26 @@ export function Menu({
     };
   }, [onClose]);
   return createPortal(
-    <div className="menu" ref={ref} style={pos} role="menu">
+    <div
+      className="menu"
+      ref={ref}
+      style={pos}
+      role="menu"
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Escape" || e.key === "Tab") {
+          if (e.key === "Escape") e.preventDefault();
+          onClose();
+          return;
+        }
+        if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) return;
+        e.preventDefault();
+        const buttons = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled"));
+        const i = buttons.indexOf(e.target as HTMLButtonElement);
+        const next = e.key === "Home" ? 0 : e.key === "End" ? buttons.length - 1 : i + (e.key === "ArrowDown" ? 1 : -1);
+        buttons[(next + buttons.length) % buttons.length]?.focus();
+      }}
+    >
       {items.map((it, i) =>
         it.separator ? (
           <div key={i} className="menu-sep" />
@@ -189,7 +255,7 @@ export function Menu({
         ),
       )}
     </div>,
-    document.body,
+    dialog?.current ?? document.body,
   );
 }
 

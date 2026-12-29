@@ -2,6 +2,7 @@ import type { SessionStatus } from "@shared/types";
 import "./status-icon.css";
 
 const LABELS: Record<SessionStatus, string> = {
+  unknown: "Unknown",
   stopped: "Stopped",
   starting: "Starting",
   idle: "Ready",
@@ -35,6 +36,13 @@ export function StatusIcon({ status, unread, size = 16 }: { status: SessionStatu
       return (
         <svg {...common} className="si si-starting">
           <circle cx="8" cy="8" r="6" className="si-dash" />
+        </svg>
+      );
+    case "unknown":
+      return (
+        <svg {...common} className="si si-waiting">
+          <circle cx="8" cy="8" r="6.5" className="si-ring" />
+          <path d="M6 6a2 2 0 1 1 3 1.7Q8 8.3 8 9.5M8 11.5v.1" className="si-mark" />
         </svg>
       );
     case "waiting":

@@ -33,6 +33,7 @@ export function useSetupCheck() {
 const actions = {
   checking: { label: "Checking setup…", section: null },
   runtime: { label: "Install pi", section: "runtime" },
+  recovery: { label: "Check containers", section: null },
   containers: { label: "Set up Podman", section: "containers" },
   image: { label: "Check image build", section: "containers" },
   providers: { label: "Connect a model", section: "providers" },
@@ -47,6 +48,7 @@ export function useSessionAction() {
 function sessionAction({ state, sessions, models }: ReturnType<typeof useApp.getState>) {
   if (!state || state.podman.checking) return actions.checking;
   if (!state.podman.available) return actions.containers;
+  if (state.unverifiedContainers?.length === 0) return actions.recovery;
   if (!state.runtime.activeVersion) return actions.runtime;
   if (!sessions.length) {
     if (models === "checking") return actions.checking;
@@ -59,6 +61,7 @@ function sessionAction({ state, sessions, models }: ReturnType<typeof useApp.get
 export async function createSession(runtime?: "container" | "host", templateId?: string) {
   const app = useApp.getState();
   const action = runtime === "host" ? (app.state?.runtime.activeVersion ? actions.ready : actions.runtime) : sessionAction(app);
+  if (action === actions.recovery) useUi.getState().navigate({ kind: "page", page: "containers" });
   if (action.section) useUi.getState().navigate({ kind: "page", page: "settings", section: action.section });
   if (action !== actions.ready) return;
   return call("sessions:create", { runtime, templateId }, "Could not create session");

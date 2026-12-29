@@ -2,12 +2,16 @@
 
 [pico home](README.md) · [Guides](docs/README.md) · [Screenshots](docs/GALLERY.md)
 
-## 0.1.22 · 28 December 2026
+## 0.1.23 · 29 December 2026
 
-**[First launch](docs/GETTING_STARTED.md)** guides you to missing Podman, pi or model settings. Retry checks Podman again and shows a single error if the session still cannot start. Expand the build log below the main view without covering navigation.
+**Stop takes priority.** A pending restart yields when you stop a session, switch profiles or quit pico. Idle restarts wait for turns, shell commands, side chats, approvals and idle holds. Revoking access can still interrupt work.
 
-- Profile imports and duplicates appear only after a successful copy. Transcript imports keep the last complete message and flag damaged records before creating a session.
-- Light mode has higher contrast for status labels. Settings opens each section at the top and shows the actual interface size when the window limits zoom.
+- [Unknown and Retry](docs/FAQ.md#why-is-the-container-status-unknown) identify containers that pico could not confirm stopped. A retry leaves other active sessions alone.
+- Tool requests focus **Details**. Confirmation dialogs focus **Cancel**. Keyboard navigation stays in the open dialog and skips hidden controls. Errors appear inside the active dialog.
+- Session menus support arrow keys. Opening a menu leaves the session stopped. Large text leaves room for the tool request, and code is easier to read in the light theme.
+- Added [signed checksums](docs/GETTING_STARTED.md#verify-a-signed-release), a [profile recovery guide](docs/GETTING_STARTED.md#back-up-and-restore) and [FUSE troubleshooting](docs/FAQ.md#the-appimage-reports-a-fuse-error).
+
+The bundled npm installer still has [upstream advisories](docs/RELEASE.md#installer-dependency-review). Review them before distributing a build.
 
 ## Earlier versions
 
@@ -15,6 +19,7 @@ Dates refer to the original builds. Several versions shipped on the same day.
 
 | Version | Date | What changed |
 | --- | --- | --- |
+| **0.1.22** | 28 Dec 2026 | [First launch](docs/GETTING_STARTED.md) guides setup. Podman retry, build progress, profile and transcript imports, status contrast and zoom navigation improved. |
 | **0.1.21** | 28 Dec 2026 | [Restore software-rendered windows on KDE Wayland](docs/FAQ.md#window-recovery), recover windows from disconnected monitors and speed up first launch. |
 | **0.1.20** | 28 Dec 2026 | [Import, edit and group skills](docs/PERMISSIONS.md#import-and-manage-skills), [connect multiple WireGuard networks](docs/NETWORKING.md#connect-multiple-wireguard-networks) and [keep thinking blocks open](docs/SESSIONS.md#reading-long-conversations) during a turn. |
 | **0.1.19** | 27 Dec 2026 | [WireGuard connection tests](docs/NETWORKING.md#test-a-wireguard-connection), DNS overrides and optional failover. Added a [hardware acceleration switch](docs/FAQ.md#can-i-save-gpu-memory-for-a-local-model). |

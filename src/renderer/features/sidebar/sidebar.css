@@ -50,6 +50,9 @@
   display: none;
 }
 @media (max-width: 760px) {
+  .sidebar:not(.collapsed) ~ .main {
+    interactivity: inert;
+  }
   .sb-backdrop {
     display: block;
   }
@@ -149,6 +152,19 @@
   min-width: 0;
   outline-offset: -2px;
 }
+.s-open {
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  text-align: left;
+  border-radius: var(--r-sm);
+}
 .s-item:hover {
   background: var(--bg-hover);
 }
@@ -168,6 +184,7 @@
   min-width: 0;
 }
 .s-title {
+  display: block;
   font-size: 13.5px;
   font-weight: 500;
   line-height: 1.3;

@@ -166,6 +166,8 @@ function ContainerCard({ container, busy, manage }: { container: ManagedContaine
 }
 
 export function ContainersPage() {
+  const recovery = useApp((s) => s.state?.unverifiedContainers);
+  const inventoryUnknown = recovery?.length === 0;
   const [containers, setContainers] = useState<ManagedContainer[] | null>(null);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
@@ -179,19 +181,23 @@ export function ContainersPage() {
         setContainers(rows);
         setError("");
       })
-      .catch((cause) => setError((cause as Error).message))
+      .catch((cause) => {
+        setContainers(null);
+        setError((cause as Error).message);
+      })
       .finally(() => {
         request.current = null;
       });
     return request.current;
   }, []);
   useEffect(() => {
+    if (inventoryUnknown) return;
     void refresh();
     const timer = setInterval(() => {
       if (!document.hidden) void refresh();
     }, 4000);
     return () => clearInterval(timer);
-  }, [refresh]);
+  }, [refresh, inventoryUnknown, !!recovery]);
 
   const manage = async (container: ManagedContainer, action: "stop" | "delete") => {
     if (
@@ -232,19 +238,26 @@ export function ContainersPage() {
         <SidebarToggle />
         <Box size={18} className="accent-text" />
         <h1 className="grow">Containers</h1>
-        <button className="icon-btn" aria-label="Refresh containers" title="Refresh" onClick={() => void refresh()}>
+        <button className="icon-btn" aria-label="Refresh containers" title="Refresh" disabled={!!recovery} onClick={() => void refresh()}>
           <RefreshCw size={16} />
         </button>
       </div>
       <div className="page">
         <div className="page-inner">
-          {error && (
+          {error && !recovery && (
             <div className="banner danger" role="alert">
-              {error}
+              <span className="grow">Container status unknown. {error}</span>
+              <button className="btn sm" onClick={() => void refresh()}>
+                Retry
+              </button>
             </div>
           )}
-          {!containers && !error && <Spinner />}
-          {containers && (
+          {inventoryUnknown ? (
+            <p className="muted">Use Retry above to check previous containers before starting a new one. Host sessions are still available if enabled.</p>
+          ) : (
+            !containers && !error && <Spinner />
+          )}
+          {containers && !inventoryUnknown && (
             <>
               <div className="stats container-overview-stats">
                 <Stat label="Total containers" value={rows.length} sub="Across all profiles" />

@@ -323,9 +323,9 @@ function picoBridge(pi) {
 				reason: `Tool "${event.toolName}" needs approval but no UI is attached.`
 			};
 			const options = [
+				"Deny",
 				"Allow once",
-				"Allow for this session",
-				"Deny"
+				"Allow for this session"
 			];
 			const summary = summarizeArgs(event.toolName, event.input ?? {});
 			const encode = (input) => `${APPROVAL_MARKER}${JSON.stringify({

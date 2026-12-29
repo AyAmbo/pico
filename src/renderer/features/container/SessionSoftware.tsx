@@ -17,7 +17,7 @@ export function SessionSoftware({ session, refresh }: { session: SessionSummary;
   const current = session.template;
   const selected = catalog?.templates.find((t) => t.id === (picked || current?.id || catalog.defaultId));
   const unchanged = current && selected?.id === current.id && selected.version === current.version;
-  const busy = ["running", "paused", "waiting", "starting"].includes(session.status);
+  const busy = session.workInProgress || session.status === "unknown";
   const apply = async () => {
     if (!selected) return;
     const message = [

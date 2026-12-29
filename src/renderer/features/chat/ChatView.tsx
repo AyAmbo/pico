@@ -363,7 +363,6 @@ function ChatConversation({ session }: { session: SessionSummary }) {
   /** Every Stop path (button, Esc anywhere) returns queued messages to the composer. */
   const onAbort = useCallback(async () => {
     // Also covers a running `!` command (and compaction, which pi's abort cancels).
-    if (useChat.getState().sessions[id]?.bash.some((b) => !b.done)) void call("session:abortBash", { sessionId: id });
     const r = await call("session:abort", { sessionId: id }, "Stop failed");
     if (r?.restored.length) useChat.getState().appendToEditor(id, r.restored.join("\n"));
     return r?.restored ?? [];
@@ -555,9 +554,9 @@ function ChatConversation({ session }: { session: SessionSummary }) {
               </div>
             )}
             {session.branchRecoveryAvailable && session.hostApproved && <BranchRecovery session={session} />}
-            {session.status === "error" && !session.branchRecoveryAvailable && session.statusDetail && session.hostApproved && (
-              <RuntimeError session={session} key={session.statusDetail} />
-            )}
+            {(session.status === "unknown" || (session.status === "error" && !session.branchRecoveryAvailable)) &&
+              session.statusDetail &&
+              session.hostApproved && <RuntimeError session={session} key={session.statusDetail} />}
             {noRuntime && (
               <div className="banner warn">
                 <span className="grow">The pi runtime is not installed.</span>
@@ -599,14 +598,16 @@ function ChatConversation({ session }: { session: SessionSummary }) {
             sessionId={id}
             initialDraft={chat.draft}
             busy={busy}
-            interruptible={busy || !!chat.live.isCompacting || chat.bash.some((b) => !b.done)}
-            disabled={noRuntime || session.status === "paused" || !!session.branchRecoveryAvailable}
+            interruptible={busy || !!session.shellActive || !!chat.live.isCompacting || chat.bash.some((b) => !b.done)}
+            disabled={noRuntime || session.status === "unknown" || session.status === "paused" || !!session.branchRecoveryAvailable}
             disabledReason={
-              session.branchRecoveryAvailable
-                ? "Choose a branch to continue."
-                : session.status === "paused"
-                  ? "Session is paused — resume it to continue."
-                  : "Install the pi runtime first."
+              session.status === "unknown"
+                ? "Retry the container check before sending messages."
+                : session.branchRecoveryAvailable
+                  ? "Choose a branch to continue."
+                  : session.status === "paused"
+                    ? "Session is paused — resume it to continue."
+                    : "Install the pi runtime first."
             }
             editorText={chat.editorText}
             editorMode={chat.editorMode}

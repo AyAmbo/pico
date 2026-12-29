@@ -52,6 +52,23 @@ function state(session) {
   };
 }
 
+// pi emits output chunks, but a silent ! command can run for minutes.
+// Track the interactive handler (including user_bash hooks) and the SDK method.
+// A terminal command normally uses both, so publish only outer transitions.
+let shellDepth = 0;
+function trackShell(target, method) {
+  const run = target[method];
+  if (typeof run !== "function") return;
+  target[method] = async function (...args) {
+    if (++shellDepth === 1) send({ type: "shell_activity", active: true });
+    try {
+      return await run.apply(this, args);
+    } finally {
+      if (--shellDepth === 0) send({ type: "shell_activity", active: false });
+    }
+  };
+}
+
 // A growing partial answer and screenshots must not be sent over the pipe
 // once per token. The transcript supplies full image data on demand.
 function forward(event) {
@@ -178,6 +195,7 @@ async function createSession({ cwd, sessionManager, sessionStartEvent }) {
   const { session } = created;
   boundSession = session;
   ui.bind(session);
+  trackShell(session, "executeBash");
   const unsubscribe = session.subscribe(forward);
   const release = session.agent.subscribe(async () => {
     if (process.stdout.writableNeedDrain) await once(process.stdout, "drain");
@@ -197,6 +215,8 @@ const mode = new pi.InteractiveMode(runtime, {
   startupDiagnostics: runtime.takeUnreportedDiagnostics(),
   modelFallbackMessage: runtime.modelFallbackMessage,
 });
+
+trackShell(mode, "handleBashCommand");
 
 function commands(s) {
   return [

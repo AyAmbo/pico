@@ -1,7 +1,8 @@
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { AlertTriangle, CheckCircle2, ChevronRight, Info, X, XCircle } from "lucide-react";
-import { on, invoke } from "./lib/api";
+import { on, invoke, call } from "./lib/api";
 import { newSession, useSetupCheck } from "./lib/session-setup";
 import { applyTheme } from "./lib/theme";
 import { refreshCollaboration } from "./stores/collaboration";
@@ -19,18 +20,63 @@ import { SettingsPage } from "./features/settings/SettingsPage";
 import { ProfilesPage } from "./features/profiles/ProfilesPage";
 import { Welcome } from "./features/welcome/Welcome";
 
+function ContainerWarning({ names }: { names: string[] }) {
+  const [checking, setChecking] = useState(false);
+  const retry = async () => {
+    setChecking(true);
+    try {
+      await call("app:refreshPodman", undefined, "Could not check previous containers");
+    } finally {
+      setChecking(false);
+    }
+  };
+  return (
+    <div className="banner warn container-warning" role="alert">
+      <div className="grow">
+        <strong>Container status unknown. </strong>
+        {names.length ? (
+          <details>
+            <summary>
+              Could not stop {names.length} previous {names.length === 1 ? "container" : "containers"}. View names
+            </summary>
+            {names.map((n) => (
+              <div key={n}>{n}</div>
+            ))}
+          </details>
+        ) : (
+          "Pico could not check Podman. Previous containers may still be running."
+        )}
+      </div>
+      <button className="btn sm" disabled={checking} onClick={() => void retry()}>
+        {checking ? <Spinner /> : "Retry"}
+      </button>
+    </div>
+  );
+}
+
 function Toasts() {
+  // Native modal dialogs sit above all ordinary z-index layers. Follow the
+  // active portal so errors stay visible and accessible while it is open.
+  const [dialog, setDialog] = useState<HTMLDialogElement>();
+  useEffect(() => {
+    const update = () => setDialog(Array.from(document.querySelectorAll<HTMLDialogElement>("dialog[open]")).at(-1));
+    const observer = new MutationObserver(update);
+    observer.observe(document.body, { childList: true });
+    update();
+    return () => observer.disconnect();
+  }, []);
   const toasts = useUi((s) => s.toasts);
   const dismiss = useUi((s) => s.dismissToast);
   const navigate = useUi((s) => s.navigate);
-  return (
+  const messages = (
     <div className="toasts" aria-live="polite">
       {toasts.map((t) => (
         <div
           key={t.id}
           className={`toast ${t.kind}`}
-          onClick={() => t.sessionId && navigate({ kind: "session", id: t.sessionId })}
-          style={{ cursor: t.sessionId ? "pointer" : undefined }}
+          role={t.kind === "error" ? "alert" : undefined}
+          onClick={() => !dialog && t.sessionId && navigate({ kind: "session", id: t.sessionId })}
+          style={{ cursor: !dialog && t.sessionId ? "pointer" : undefined }}
         >
           <span className="t-icon">
             {t.kind === "error" ? (
@@ -61,6 +107,7 @@ function Toasts() {
       ))}
     </div>
   );
+  return dialog ? createPortal(messages, dialog) : messages;
 }
 
 function Tasks() {
@@ -179,7 +226,7 @@ export function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
-      if (!mod) return;
+      if (!mod || document.querySelector("dialog[open]")) return;
       const ui = useUi.getState();
       const app = useApp.getState();
       const k = e.key.toLowerCase();
@@ -236,6 +283,7 @@ export function App() {
     <div className="app">
       <Sidebar />
       <main className="main">
+        {state.unverifiedContainers && <ContainerWarning names={state.unverifiedContainers} />}
         <Main />
         <Tasks />
       </main>

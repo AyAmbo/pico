@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { AlertTriangle, Info, ListPlus, ShieldQuestion, X, XCircle } from "lucide-react";
 import type { ExtensionUiRequest, ExtensionUiResponse, MetricRecord, SessionSummary } from "@shared/types";
 import { estimateTtft, fitReadTps, ttftModel } from "@shared/metrics";
@@ -30,21 +30,25 @@ export function ApprovalCard({ sessionId, req }: { sessionId: string; req: Extra
       return fallback;
     }
   }, [req.title]);
+  const descriptionId = useId();
+  const scopeId = useId();
   const [details, setDetails] = useState(false);
   return (
-    <div className="dock-card approval" role="alertdialog" aria-label={`Allow ${info.tool}?`}>
+    <div className="dock-card approval" role="alertdialog" aria-describedby={descriptionId + " " + scopeId} aria-label={`Allow ${info.tool}?`}>
       <div className="row">
         <ShieldQuestion size={18} className="approval-icon" />
         <div className="grow">
           <b>
             Allow <span className="mono">{info.tool}</span>?
           </b>
-          <div className="approval-sum mono">{info.summary}</div>
+          <div id={descriptionId} className="approval-sum mono">
+            {info.summary}
+          </div>
         </div>
       </div>
       {details && <pre className="approval-json">{JSON.stringify(info.input, null, 2)}</pre>}
       <div className="row wrap" style={{ justifyContent: "flex-end" }}>
-        <button className="btn xs ghost" onClick={() => setDetails(!details)}>
+        <button className="btn xs ghost" autoFocus aria-expanded={details} onClick={() => setDetails(!details)}>
           {details ? "Hide details" : "Details"}
         </button>
         <span className="grow" />
@@ -54,9 +58,12 @@ export function ApprovalCard({ sessionId, req }: { sessionId: string; req: Extra
         <button className="btn sm" onClick={() => respond(sessionId, req.id, { value: "Allow for this session" })}>
           Allow for session
         </button>
-        <button className="btn sm primary" autoFocus onClick={() => respond(sessionId, req.id, { value: "Allow once" })}>
+        <button className="btn sm primary" onClick={() => respond(sessionId, req.id, { value: "Allow once" })}>
           Allow once
         </button>
+      </div>
+      <div id={scopeId} className="muted small">
+        “Allow for session” also approves future calls to this tool. Access rules still apply.
       </div>
     </div>
   );
@@ -89,10 +96,10 @@ export function ExtensionDialog({ sessionId, req }: { sessionId: string; req: Ex
       )}
       {req.method === "confirm" && (
         <div className="row" style={{ justifyContent: "flex-end" }}>
-          <button className="btn sm" autoFocus={picoRequest} onClick={() => respond(sessionId, req.id, { confirmed: false })}>
+          <button className="btn sm" autoFocus onClick={() => respond(sessionId, req.id, { confirmed: false })}>
             {picoRequest ? "Deny" : "No"}
           </button>
-          <button className="btn sm primary" autoFocus={!picoRequest} onClick={() => respond(sessionId, req.id, { confirmed: true })}>
+          <button className="btn sm primary" onClick={() => respond(sessionId, req.id, { confirmed: true })}>
             {picoRequest ? "Allow once" : "Yes"}
           </button>
         </div>

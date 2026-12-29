@@ -6,7 +6,7 @@
 
 Each container session has a private `/workspace`. To share a project on your computer, open the session’s **Access** tab and choose **Give access to a folder…**. New grants are read-only. Choose read-write only when you want the agent to change the original files. The agent sees linked folders under `/grants/`.
 
-Removing access can interrupt a running task. If pico cannot confirm that a container stopped, choose **Stop** again and verify its state in [Containers](CONTAINERS.md#manage-containers-across-profiles) before continuing.
+Removing access can interrupt a running task. If pico cannot confirm that a container stopped, choose [Retry Stop](FAQ.md#why-is-the-container-status-unknown) and verify its state in [Containers](CONTAINERS.md#manage-containers-across-profiles) before continuing.
 
 ## Choose tool permissions
 
@@ -18,7 +18,7 @@ Removing access can interrupt a running task. If pico cannot confirm that a cont
 | **Extensions** | Installed extensions and the tools, commands, skills and templates they provide |
 | **Pico** | Optional [agent guidance, settings requests and access to other sessions](COLLABORATION.md#pico-permissions) |
 
-Choose **Allow**, **Ask** or **Off** for a tool. With **Ask**, review the call in the conversation and approve it once, approve it for the session or deny it. For example, choose **Ask** for `bash` if you want to review shell commands before they run.
+Choose **Allow**, **Ask** or **Off** for a tool. With **Ask**, review the call in the conversation and approve it once, approve it for the session or deny it. **Details** shows the proposed input. **Allow for session** also approves later calls to that tool in the same session, including calls with different arguments. Folder restrictions and explicit denials still apply. For example, choose **Ask** for `bash` if you want to review shell commands before they run.
 
 ## Import and manage skills
 

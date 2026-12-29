@@ -56,6 +56,8 @@ export interface AppState {
   settings: AppSettings;
   profiles: Profile[];
   activeProfile: Profile | null;
+  /** Empty list means the entire startup inventory is unknown. */
+  unverifiedContainers?: string[];
   podman: PodmanStatus;
   runtime: RuntimeInfo;
 }
@@ -190,7 +192,6 @@ export interface IpcRequests {
   "session:pause": [{ sessionId: string }, void];
   "session:resume": [{ sessionId: string }, void];
   "session:bash": [{ sessionId: string; command: string; excludeFromContext: boolean; requestId: string }, { exitCode: number | null; output: string }];
-  "session:abortBash": [{ sessionId: string }, void];
   "session:uiResponse": [{ sessionId: string; requestId: string; response: ExtensionUiResponse }, void];
   "session:models": [{ sessionId: string; liveOnly?: boolean }, PiModel[]];
   "session:setModel": [{ sessionId: string; provider: string; modelId: string }, void];
@@ -382,7 +383,6 @@ export const IPC_REQUEST_CHANNELS = [
   "session:pause",
   "session:resume",
   "session:bash",
-  "session:abortBash",
   "session:uiResponse",
   "session:models",
   "session:setModel",

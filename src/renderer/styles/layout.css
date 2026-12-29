@@ -15,6 +15,16 @@
   position: relative;
 }
 
+.container-warning {
+  flex: 0 0 auto;
+  max-height: 28vh;
+  overflow: auto;
+  margin: 6px;
+}
+.container-warning summary {
+  cursor: pointer;
+}
+
 /* ---------------------------------------------------------------- page scaffold */
 .page {
   flex: 1;

@@ -24,7 +24,7 @@ export function ModelModal({ sessionId, onClose }: { sessionId: string; onClose:
       <input
         className="input"
         style={{ width: "100%", marginBottom: 10 }}
-        autoFocus
+        data-initial-focus
         placeholder="Search models"
         value={q}
         onChange={(e) => setQ(e.target.value)}

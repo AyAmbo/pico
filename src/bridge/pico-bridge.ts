@@ -239,7 +239,7 @@ export default function picoBridge(pi: Api): void {
     if (check.decision === "ask") {
       if (sessionApprovals.has(event.toolName)) return undefined;
       if (!ctx.hasUI) return { block: true, reason: `Tool "${event.toolName}" needs approval but no UI is attached.` };
-      const options = ["Allow once", "Allow for this session", "Deny"];
+      const options = ["Deny", "Allow once", "Allow for this session"];
       const summary = summarizeArgs(event.toolName, event.input ?? {});
       // pico accepts approval titles up to 512 KB: shrink the input preview until the encoded JSON
       // (escapes included) fits, so the card always receives a complete record.

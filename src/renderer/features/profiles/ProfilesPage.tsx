@@ -41,8 +41,8 @@ export function ProfilesPage() {
             <FolderOpen size={16} />
             <span className="grow">
               Each profile is a self-contained folder in <code>{state.info.dataDir}/profiles</code> with its own pi configuration, credentials, extensions,
-              sessions and workspaces. Move a folder in or out with your file manager to import or export it — pico picks up changes live. Folder access granted
-              on another computer must be re-approved.
+              sessions and workspaces. Use <b>Import folder…</b> to copy a closed profile, or quit pico before moving profile folders in your file manager.
+              Approve folder access again on a new computer.
             </span>
           </div>
           <div className="profiles">

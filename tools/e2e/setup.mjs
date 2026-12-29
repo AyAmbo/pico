@@ -124,9 +124,10 @@ try {
       host.className = "segmented tri";
       document.body.append(host);
       const values = [];
-      for (const name of ["pill ok", "pill warn", "pill danger", "on ask", "on allow"]) {
-        const el = document.createElement("button");
-        (name.startsWith("pill") ? document.body : host).append(el);
+      const syntax = ["keyword", "string", "number", "comment", "title", "attr", "type"].map((kind) => "hljs-" + kind);
+      for (const name of ["pill ok", "pill warn", "pill danger", "on ask", "on allow", ...syntax]) {
+        const el = document.createElement(name.startsWith("hljs-") ? "span" : "button");
+        (name.startsWith("on ") ? host : document.body).append(el);
         el.className = name;
         const css = getComputedStyle(el);
         for (const prop of ["--bg", "--bg-elev", "--bg-hover"]) {
@@ -139,7 +140,7 @@ try {
       host.remove();
       return Math.min(...values);
     });
-    console.log("Minimum light status contrast", lightShade, contrast);
+    console.log("Minimum light status and syntax contrast", lightShade, contrast);
     assert.ok(contrast >= 4.5);
   }
   await resize(720, 480);
@@ -210,9 +211,10 @@ try {
   await screenshot("setup-retry");
   flag("real");
   await retry.click();
-  await page.waitForFunction(async () => (await window.pico.invoke("sessions:list")).some((s) => s.driver === "shared" && s.status === "idle"), null, {
-    timeout: 90000,
-  });
+  // The old error disappears when the probe begins. Wait for the replacement
+  // driver to be ready before checking the result of the probe.
+  await page.locator(".s-head-sub .st-idle").waitFor({ timeout: 90000 });
+  assert.ok((await call("sessions:list")).some((s) => s.driver === "shared" && s.status === "idle"));
   await page.getByText(/Podman offline for test/).waitFor({ state: "detached" });
   await screenshot("setup-restored");
   assert.equal((await call("app:state")).podman.available, true);

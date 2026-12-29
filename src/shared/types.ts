@@ -48,7 +48,7 @@ export interface Profile {
   folder: string;
 }
 
-export type SessionStatus = "stopped" | "starting" | "idle" | "running" | "waiting" | "paused" | "finished" | "interrupted" | "error";
+export type SessionStatus = "unknown" | "stopped" | "starting" | "idle" | "running" | "waiting" | "paused" | "finished" | "interrupted" | "error";
 
 export type RuntimeKind = "container" | "host";
 export type Driver = "shared" | "none";
@@ -268,6 +268,10 @@ export interface SessionSummary extends SessionMeta {
   /** false for a host session not approved on this computer (e.g. from an imported profile) */
   hostApproved: boolean;
   status: SessionStatus;
+  /** Includes work outside a main turn, such as a side chat or an idle hold. */
+  workInProgress?: boolean;
+  shellActive?: boolean;
+  restarting?: boolean;
   driver: Driver;
   statusDetail?: string;
   branchRecoveryAvailable?: boolean;

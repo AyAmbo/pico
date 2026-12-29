@@ -233,6 +233,17 @@ try {
   assert.equal(history().filter((e) => e.message?.role === "user").length, 1);
   assert.equal(bridge().driverId, original.driverId);
   console.log("A genuine /new replaced the transcript and kept both views connected.");
+  await select("Terminal");
+  await terminalSend("!sleep 3 && echo preserved-shell");
+  await wait(async () => (await status()).shellActive, "Silent terminal command was not tracked");
+  await select("Chat");
+  assert.ok((await status()).workInProgress);
+  await call("sessions:restartRunning");
+  await wait(async () => (await status()).pendingMountChange, "Missing deferred restart");
+  assert.equal(bridge().driverId, original.driverId);
+  await wait(() => history().some((e) => e.message?.role === "bashExecution" && e.message.output?.includes("preserved-shell")), "Terminal shell result lost");
+  await wait(() => bridge().driverId !== original.driverId, "Idle restart did not apply after shell");
+  console.log("A quiet terminal command survived an idle restart request and switching back to Chat.");
 } catch (error) {
   console.error("Screen", (await page.locator("body").innerText()).slice(-1400));
   console.error("Status", await status());

@@ -1,5 +1,5 @@
 // Promise-based confirm / prompt dialogs rendered through a tiny global store.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { create } from "zustand";
 import { Modal } from "./primitives";
 
@@ -41,11 +41,12 @@ export function promptDialog(opts: {
 
 function DialogView({ d }: { d: DialogReq }) {
   const [value, setValue] = useState(d.defaultValue ?? "");
+  const descriptionId = useId();
   const input = useRef<HTMLInputElement>(null);
-  const confirmBtn = useRef<HTMLButtonElement>(null);
+  const cancelBtn = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (d.kind === "prompt") input.current?.select();
-    else confirmBtn.current?.focus();
+    else cancelBtn.current?.focus();
   }, [d.kind]);
   const close = (v: string | boolean | null) => {
     useDialogs.getState().pop(d.id);
@@ -54,22 +55,28 @@ function DialogView({ d }: { d: DialogReq }) {
   return (
     <Modal
       title={d.title}
+      describedBy={d.message ? descriptionId : undefined}
       onClose={() => close(d.kind === "confirm" ? false : null)}
       footer={
         <>
-          <button className="btn" onClick={() => close(d.kind === "confirm" ? false : null)}>
+          <button ref={cancelBtn} className="btn" onClick={() => close(d.kind === "confirm" ? false : null)}>
             Cancel
           </button>
-          <button ref={confirmBtn} className={`btn ${d.danger ? "danger solid" : "primary"}`} onClick={() => close(d.kind === "confirm" ? true : value)}>
+          <button className={`btn ${d.danger ? "danger solid" : "primary"}`} onClick={() => close(d.kind === "confirm" ? true : value)}>
             {d.confirmLabel ?? (d.kind === "confirm" ? "Confirm" : "Save")}
           </button>
         </>
       }
     >
-      {d.message && <p style={{ marginTop: 0, color: "var(--text-2)", whiteSpace: "pre-wrap" }}>{d.message}</p>}
+      {d.message && (
+        <p id={descriptionId} style={{ marginTop: 0, color: "var(--text-2)", whiteSpace: "pre-wrap" }}>
+          {d.message}
+        </p>
+      )}
       {d.kind === "prompt" && (
         <input
           ref={input}
+          aria-label={d.title}
           className="input"
           style={{ width: "100%" }}
           value={value}

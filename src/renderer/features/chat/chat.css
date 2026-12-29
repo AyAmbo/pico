@@ -372,7 +372,7 @@
   line-height: 1.5;
 }
 
-/* highlight.js tokens — one palette for both themes */
+/* Syntax colours must remain legible across the full background shade range. */
 .hljs-keyword,
 .hljs-selector-tag,
 .hljs-built_in {
@@ -420,6 +420,28 @@
 }
 :root[data-theme="dark"] .hljs-type {
   color: #e5c07b;
+}
+
+:root[data-theme="light"] :is(.hljs-keyword, .hljs-selector-tag, .hljs-built_in) {
+  color: #65247a;
+}
+:root[data-theme="light"] :is(.hljs-string, .hljs-attr-value, .hljs-template-string) {
+  color: #065029;
+}
+:root[data-theme="light"] :is(.hljs-number, .hljs-literal) {
+  color: #743400;
+}
+:root[data-theme="light"] :is(.hljs-title, .hljs-function .hljs-title, .hljs-title.function_) {
+  color: #0c427a;
+}
+:root[data-theme="light"] :is(.hljs-attr, .hljs-variable, .hljs-property) {
+  color: #802037;
+}
+:root[data-theme="light"] :is(.hljs-type, .hljs-class .hljs-title, .hljs-title.class_) {
+  color: #614600;
+}
+:root[data-theme="light"] :is(.hljs-comment, .hljs-quote) {
+  color: #484848;
 }
 
 /* ---------------------------------------------------------------- tool cards */
@@ -818,7 +840,7 @@ button.marker:hover {
     box-shadow 0.15s;
 }
 .composer:focus-within {
-  border-color: var(--accent);
+  border-color: var(--focus-color, var(--accent));
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .composer.drag {

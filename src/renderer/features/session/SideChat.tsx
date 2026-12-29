@@ -7,7 +7,7 @@ import { call, invoke } from "../../lib/api";
 import { useCollaboration } from "../../stores/collaboration";
 import { useChat } from "../../stores/chat";
 import { useUi } from "../../stores/ui";
-import { Spinner } from "../../components/primitives";
+import { containOverlayTab, Spinner } from "../../components/primitives";
 import { confirmDialog } from "../../components/dialogs";
 import { Markdown, CopyButton } from "../chat/Markdown";
 import type { SideOpen } from "./side";
@@ -312,6 +312,7 @@ export function SideChat({ session, opening, close }: { session: SessionSummary;
       aria-label="Side chat"
       className="side-chat"
       onKeyDown={(e) => {
+        containOverlayTab(e);
         e.stopPropagation();
         if (e.key === "Escape") {
           e.preventDefault();

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 const tests = [
   "startup",
   "setup",
+  "recovery",
   "branch-restore",
   "shared-session",
   "window-recovery",

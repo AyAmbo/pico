@@ -17,6 +17,7 @@ import { Podman } from "./container/podman";
 import { ContainerOverview, managementTargets } from "./container/overview";
 import { TemplateImages } from "./container/templates";
 import { SoftwareService } from "./container/software";
+import { ContainerRecovery } from "./container/recovery";
 import { ContainerRuntime } from "./container/runtime";
 import { FileService } from "./files/file-service";
 import { PackageService } from "./pi/packages";
@@ -44,6 +45,7 @@ export class Services {
   readonly podman = new Podman();
   readonly images: ImageService;
   readonly containers: ContainerRuntime;
+  private readonly recovery: ContainerRecovery;
   readonly templates: TemplateImages;
   private readonly containerOverview = new ContainerOverview(this.podman);
   readonly runtime: PiRuntime;
@@ -89,6 +91,7 @@ export class Services {
         session?.meta.id,
       );
     });
+    this.recovery = new ContainerRecovery(this.ownerTag, this.podman, this.containers);
     this.runtime = new PiRuntime({
       runtimeDir: dirs.runtime,
       binDir: dirs.runtimeBin,
@@ -126,6 +129,7 @@ export class Services {
       podman: this.podman,
       sandbox: this.sandbox,
       ownerTag: this.ownerTag,
+      unverified: (name) => this.recovery.unknown(name),
       containers: this.containers,
       templates: this.templates,
       software: new SoftwareService(this.podman, this.ownerTag),
@@ -175,7 +179,7 @@ export class Services {
     }
     // Enumerate this installation's containers directly. A slow podman info
     // must not delay the window or skip cleanup. Keep launches behind init().
-    const cleanup = this.stopLeftoverContainers();
+    const cleanup = this.recovery.check();
     void this.podmanStatus(false)
       .then(() => {
         if (!this.starting && !this.closing) return this.broadcastState();
@@ -203,18 +207,11 @@ export class Services {
     this.starting = false;
   }
 
-  /** Containers from a previous run have unknown applied config: stop them (restarted on demand). */
-  private async stopLeftoverContainers(): Promise<void> {
-    const list = await this.podman.listByLabel(`pico.root=${this.ownerTag}`);
-    const running = managementTargets(list.filter((c) => /running|paused/i.test(c.state)));
-    const results = await Promise.allSettled(running.map((c) => this.containers.stop(c.name, c.id)));
-    const failed = results.filter((r) => r.status === "rejected").length;
-    if (running.length) log.info(`stopped ${running.length - failed} leftover session container(s)`);
-    if (failed)
-      log.error(
-        `could not stop ${failed} leftover container(s)`,
-        results.filter((r) => r.status === "rejected"),
-      );
+  async refreshPodman(): Promise<PodmanStatus> {
+    const [status] = await Promise.all([this.podmanStatus(true), this.recovery.check()]);
+    this.send("sessions:changed", this.sessions.list());
+    await this.broadcastState();
+    return status;
   }
 
   private updatePower() {
@@ -279,6 +276,7 @@ export class Services {
       settings: this.settings.get(),
       profiles: this.profiles.list(),
       activeProfile: this.activeProfile(),
+      unverifiedContainers: this.recovery.warning,
       podman: this.podmanCache ?? { checking: true, available: false, imageReady: false },
       runtime: this.runtime.info(),
     };

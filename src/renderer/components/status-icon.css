@@ -35,6 +35,13 @@
 .si-waiting .si-fill {
   fill: var(--warn);
 }
+.si-waiting .si-mark,
+.si-waiting .si-ring {
+  fill: none;
+  stroke: var(--warn);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
 .si-paused {
   fill: var(--paused);
 }

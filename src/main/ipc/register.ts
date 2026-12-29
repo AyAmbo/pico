@@ -108,7 +108,7 @@ export function registerIpc(s: Services, windows: WindowManager, ready: Promise<
       const r = await (win ? dialog.showOpenDialog(win, opts) : dialog.showOpenDialog(opts));
       return r.canceled ? [] : r.filePaths;
     },
-    "app:refreshPodman": () => s.podmanStatus(true),
+    "app:refreshPodman": () => s.refreshPodman(),
     "app:buildImage": () => s.buildImage(),
 
     "profiles:create": (p) => s.profiles.create(str(p.name, "name", 80), p.color ? str(p.color, "color", 20) : undefined),
@@ -185,9 +185,6 @@ export function registerIpc(s: Services, windows: WindowManager, ready: Promise<
         );
       return { exitCode: r.exitCode, output: r.output };
     },
-    "session:abortBash": async (p) => {
-      await sess().controller(id(p.sessionId)).rpcCall("abort_bash");
-    },
     "session:uiResponse": (p) =>
       sess()
         .controller(id(p.sessionId))
@@ -254,17 +251,12 @@ export function registerIpc(s: Services, windows: WindowManager, ready: Promise<
     },
     "session:approveHost": (p) => sess().approveHostSession(id(p.sessionId)),
     "session:restartRuntime": async (p) => {
-      const sessionId = id(p.sessionId);
-      const c = sess().controller(sessionId);
-      if (c.meta.runtime === "container" && c.status === "error") {
+      const c = sess().controller(id(p.sessionId));
+      const ok = await c.restartRuntime(async () => {
         await s.podmanStatus(true);
         void s.broadcastState();
-        // The user may have stopped the session or switched profiles during the probe.
-        if (sess().controller(sessionId) !== c || c.status !== "error") return { ok: false };
-      }
-      await c.stopRuntime();
-      await c.ensureRpc();
-      return { ok: true };
+      });
+      return { ok };
     },
     "session:applyMounts": async (p) => {
       await sess().controller(id(p.sessionId)).applyRuntimeChanges(!!p.interrupt);

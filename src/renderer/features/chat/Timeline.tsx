@@ -51,7 +51,7 @@ function PromptList({ prompts, go, close }: { prompts: PromptMark[]; go: (p: Pro
       <input
         className="input prompt-search"
         placeholder="Search your prompts…"
-        autoFocus
+        data-initial-focus
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={(e) => {

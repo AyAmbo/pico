@@ -70,6 +70,7 @@ function GroupForm({ groups, group, sessionId }: { groups: SessionGroup[]; group
           <>
             <input
               autoFocus
+              data-initial-focus
               className="input"
               aria-label="Group name"
               placeholder="Group name"

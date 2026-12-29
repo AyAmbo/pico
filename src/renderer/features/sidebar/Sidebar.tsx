@@ -30,7 +30,7 @@ import { call, invoke } from "../../lib/api";
 import { deleteViaTrash } from "../../lib/delete";
 import { useApp } from "../../stores/app";
 import { useUi } from "../../stores/ui";
-import { Logo, Menu, useMenu, type MenuItem } from "../../components/primitives";
+import { containOverlayTab, Logo, Menu, useMenu, type MenuItem } from "../../components/primitives";
 import { StatusIcon, statusLabel } from "../../components/StatusIcon";
 import { confirmDialog, promptDialog } from "../../components/dialogs";
 import { TemplatePicker } from "../container/TemplateSettings";
@@ -47,11 +47,13 @@ export async function renameSession(s: SessionSummary) {
 
 /** Switching profiles stops this profile's running sessions — ask first when any are busy. */
 export async function switchProfile(id: string) {
-  const busy = useApp.getState().sessions.filter((s) => ["running", "waiting", "starting", "paused"].includes(s.status));
+  const sessions = await call("sessions:list", undefined, "Could not check active sessions");
+  if (!sessions) return false;
+  const busy = sessions.filter((s) => s.workInProgress);
   if (busy.length) {
     const ok = await confirmDialog({
       title: "Switch profile?",
-      message: `${busy.length} session(s) in this profile are still working. Switching stops them (their transcripts and workspaces are kept).`,
+      message: `Switching stops work in ${busy.length} active ${busy.length === 1 ? "session" : "sessions"}, including commands and side chats. Transcripts and workspaces are kept.`,
       confirmLabel: "Stop & switch",
       danger: true,
     });
@@ -112,22 +114,15 @@ export function sessionMenuItems(s: SessionSummary): MenuItem[] {
 function SessionItem({ s, active, snippet }: { s: SessionSummary; active: boolean; snippet?: string }) {
   const navigate = useUi((x) => x.navigate);
   const menu = useMenu();
-  const live = s.status === "running" || s.status === "waiting" || s.status === "starting";
+  const live = s.status === "unknown" || s.status === "running" || s.status === "waiting" || s.status === "starting";
   return (
     <div
       className={`s-item${active ? " active" : ""}${s.unread ? " unread" : ""}`}
-      role="button"
       data-session={s.id}
       draggable={!s.archived}
       onDragStart={(e) => {
         e.dataTransfer.setData(SESSION_MIME, s.id);
         e.dataTransfer.setData("text/plain", sessionRef(s));
-      }}
-      tabIndex={0}
-      aria-current={active ? "page" : undefined}
-      onClick={() => navigate({ kind: "session", id: s.id })}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") navigate({ kind: "session", id: s.id });
       }}
       onContextMenu={(e) => {
         e.preventDefault();
@@ -135,31 +130,37 @@ function SessionItem({ s, active, snippet }: { s: SessionSummary; active: boolea
       }}
       title={`${s.title} — ${statusLabel(s.status)}`}
     >
-      <span className="s-icon">
-        <StatusIcon status={s.status} unread={s.unread} />
-      </span>
-      <div className="s-text">
-        <div className="s-title ellipsis">{s.title}</div>
-        <div className="s-meta ellipsis">
-          {snippet ? (
-            <span className="s-snippet">{snippet}</span>
-          ) : (
-            <>
-              <span className={live ? "s-live" : undefined}>{live ? statusLabel(s.status) : relativeTime(s.updatedAt)}</span>
-              {s.runtime === "host" && (
-                <span className="s-badge" title="Runs on the host without a container">
-                  <Monitor size={11} /> host
+      <button className="s-open" aria-current={active ? "page" : undefined} onClick={() => navigate({ kind: "session", id: s.id })}>
+        <span className="s-icon">
+          <StatusIcon status={s.status} unread={s.unread} />
+        </span>
+        <span className="s-text">
+          <span className="s-title ellipsis">{s.title}</span>
+          <span className="s-meta ellipsis">
+            {snippet ? (
+              <span className="s-snippet">{snippet}</span>
+            ) : (
+              <>
+                <span className={live ? "s-live" : undefined}>
+                  {s.restarting ? "Restarting" : s.shellActive ? "Running command" : live ? statusLabel(s.status) : relativeTime(s.updatedAt)}
                 </span>
-              )}
-              {s.model && <span className="ellipsis"> · {s.model}</span>}
-            </>
-          )}
-        </div>
-      </div>
-      {s.pinned && <Pin size={12} className="s-pin" aria-label="Pinned" />}
+                {s.runtime === "host" && (
+                  <span className="s-badge" title="Runs on the host without a container">
+                    <Monitor size={11} /> host
+                  </span>
+                )}
+                {s.model && <span className="ellipsis"> · {s.model}</span>}
+              </>
+            )}
+          </span>
+        </span>
+        {s.pinned && <Pin size={12} className="s-pin" aria-label="Pinned" />}
+      </button>
       <button
         className="icon-btn sm s-more"
         aria-label="Session actions"
+        aria-haspopup="menu"
+        aria-expanded={!!menu.anchor}
         onClick={(e) => {
           e.stopPropagation();
           menu.openAt(e.currentTarget);
@@ -231,6 +232,10 @@ export function Sidebar() {
   const newMenu = useMenu();
   const [choosingTemplate, setChoosingTemplate] = useState(false);
   const [dragging, setDragging] = useState(false);
+
+  useEffect(() => {
+    if (!settings?.sidebarCollapsed && window.matchMedia("(max-width:760px)").matches) searchRef.current?.focus();
+  }, [settings?.sidebarCollapsed]);
 
   useEffect(() => {
     if (focusTick) searchRef.current?.focus();
@@ -313,6 +318,14 @@ export function Sidebar() {
       style={{ ["--sidebar-w" as string]: `${settings.sidebarWidth}px` }}
       aria-label="Sessions"
       aria-hidden={collapsed}
+      inert={collapsed}
+      onKeyDown={(e) => {
+        containOverlayTab(e);
+        if (e.key === "Escape" && window.matchMedia("(max-width:760px)").matches && !e.defaultPrevented && e.currentTarget.contains(e.target as Node)) {
+          e.preventDefault();
+          void updateSettings({ sidebarCollapsed: true });
+        }
+      }}
     >
       <GroupDialog />
       <div className="sb-inner">

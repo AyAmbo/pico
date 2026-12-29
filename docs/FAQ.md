@@ -6,6 +6,18 @@
 
 ## Setup and updates
 
+### The AppImage reports a FUSE error
+
+If startup mentions `libfuse.so.2`, install the FUSE 2 compatibility library. On [Debian 13](https://packages.debian.org/trixie/libfuse2t64) and [Ubuntu 24.04](https://docs.appimage.org/user-guide/troubleshooting/fuse.html), run `sudo apt install libfuse2t64`. Older distributions may call it `libfuse2`. Keep FUSE 3 installed.
+
+If you cannot install packages or use FUSE, [verify the download](GETTING_STARTED.md#run-the-appimage), then run the following in the AppImage folder.
+
+```bash
+./pico-0.1.23-x86_64.AppImage --appimage-extract-and-run
+```
+
+This extracts the app into temporary storage on every launch. Allow extra startup time and free space. Run pico as your regular user.
+
 ### Where are my settings and sessions?
 
 By default they live in `pico-data/` beside the AppImage. See the [folder layout](GETTING_STARTED.md#data-layout) before moving or backing up profiles. Profiles can contain secrets.
@@ -34,13 +46,19 @@ When saving [provider settings](PROVIDERS.md#save-and-recover), select **Restart
 
 ## Running tasks
 
+### Why is the container status unknown?
+
+If pico cannot check containers left by a previous launch, those containers may still have access to their files. Check that Podman works under your desktop account, then select **Retry** in the warning. Expand **View names** if only some stops failed. The retry leaves other sessions you have started alone.
+
+For a stop that failed during use, select **Retry Stop** in the affected session. Confirm its state in [Containers](CONTAINERS.md#manage-containers-across-profiles) before continuing.
+
 ### Is my agent stuck?
 
 Open **Side chat → Live activity**. Check the last output, elapsed time, retries and pending approvals. Choose **Diagnostics** to avoid another model request. A [side question](SESSIONS.md#side-chat) can queue behind a busy local model.
 
 ### Why did a background job stop?
 
-The [idle timer](CONTAINERS.md#background-jobs) can stop a container even when a background process is still running. Set it to `0` to disable it for that session and keep pico open.
+Pico waits for agent turns, side questions, active shell commands and temporary idle holds before applying an idle restart. Removing access still takes effect immediately. For detached processes, the [idle timer](CONTAINERS.md#background-jobs) can stop a container even when a background process is still running. Set it to `0` to disable it for that session and keep pico open.
 
 ### Why did an installed package disappear?
 
@@ -87,7 +105,7 @@ pico automatically reopens a crashed window and reconnects to the active session
 If the window stays black, press **Ctrl+Shift+R** in pico. If the shortcut doesn't respond, run the same AppImage again from its folder while pico is still running.
 
 ```bash
-./pico-0.1.22-x86_64.AppImage --recover-window
+./pico-0.1.23-x86_64.AppImage --recover-window
 ```
 
 Both actions replace the window while agents and containers continue running. Pico restores saved chat history and keeps a copy of draft text in memory. You may need to reattach unsent images or reenter unsaved settings. Closing pico normally ends the app and can interrupt running work.

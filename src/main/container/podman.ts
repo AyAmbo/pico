@@ -215,7 +215,7 @@ export class Podman {
     const filters = (Array.isArray(labels) ? labels : [labels]).flatMap((l) => ["--filter", `label=${l}`]);
     const r = await this.exec(["ps", "-a", "--no-trunc", ...filters, "--format", "json"], { timeoutMs: 15_000 });
     if (r.code !== 0) throw new Error(r.stderr.trim() || "Could not list Podman containers.");
-    const rows = JSON.parse(r.stdout || "[]") as {
+    const rows = JSON.parse(r.stdout) as {
       Id: string;
       Names?: string[];
       State: string;
@@ -225,29 +225,25 @@ export class Podman {
       StartedAt?: number;
       Ports?: { host_ip?: string; host_port: number; container_port: number; protocol?: string; range?: number }[] | null;
     }[];
-    return rows
-      .filter((row) => row.Names?.[0] && typeof row.Id === "string")
-      .map((row) => ({
-        id: row.Id,
-        name: row.Names![0]!,
-        state: containerState(row.State),
-        image: row.Image ?? "",
-        labels: row.Labels ?? {},
-        createdAt: (row.Created ?? 0) * 1000,
-        startedAt: (row.StartedAt ?? 0) * 1000,
-        publishedPorts: (row.Ports ?? [])
-          .filter((p) => isTcpPort(p.host_port) && isTcpPort(p.container_port))
-          .map((p) => ({
-            host: p.host_ip || "0.0.0.0",
-            hostPort: p.host_port,
-            containerPort: p.container_port,
-            protocol: p.protocol ?? "tcp",
-            count: p.range || 1,
-          })),
-      }));
-  }
-
-  async listByLabel(labels: string | string[]): Promise<PodmanContainer[]> {
-    return this.listContainers(labels).catch(() => []);
+    if (!Array.isArray(rows) || rows.some((row) => !row?.Names?.[0] || !row.Id || !row.Labels))
+      throw new Error("Podman returned an incomplete container list.");
+    return rows.map((row) => ({
+      id: row.Id,
+      name: row.Names![0]!,
+      state: containerState(row.State),
+      image: row.Image ?? "",
+      labels: row.Labels ?? {},
+      createdAt: (row.Created ?? 0) * 1000,
+      startedAt: (row.StartedAt ?? 0) * 1000,
+      publishedPorts: (row.Ports ?? [])
+        .filter((p) => isTcpPort(p.host_port) && isTcpPort(p.container_port))
+        .map((p) => ({
+          host: p.host_ip || "0.0.0.0",
+          hostPort: p.host_port,
+          containerPort: p.container_port,
+          protocol: p.protocol ?? "tcp",
+          count: p.range || 1,
+        })),
+    }));
   }
 }
