@@ -2,6 +2,12 @@
 
 [pico home](README.md) · [Guides](docs/README.md) · [Screenshots](docs/GALLERY.md)
 
+## 0.1.26 · 29 December 2026
+
+**Linux beta and contributor setup.** The README now identifies the tested Linux environment. The [contributing guide](CONTRIBUTING.md) and GitHub issue forms help people report bugs, suggest features and test changes.
+
+Local desktop tests and GitHub Actions now share a mock model launcher. Rootless Podman sessions reach the test server through `host.containers.internal`. This change affects the test setup only.
+
 ## 0.1.25 · 29 December 2026
 
 **Optional [automatic cleanup](docs/CONTAINERS.md#automatic-cleanup).** Choose either rule in **Settings → Sessions**. Both start off and apply only while the selected profile is active.

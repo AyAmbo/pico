@@ -4,6 +4,8 @@
 
 Use Linux x86_64, Node.js 22.22.3 or a compatible current LTS, npm, GNU tar, Python 3 and a C++ build toolchain. Podman with slirp4netns builds the native installer for development, integration tests and packaging. Integration tests also need WireGuard kernel support. Electron tests need a graphical session or Xvfb.
 
+The beta has been tested on Debian 13 with Podman 5.4.2, including X11 under Xvfb and startup on a virtual KDE Wayland display. For rootless desktop tests, use a recent Podman 5 release with `pasta` from the `passt` package.
+
 ```bash
 npm ci
 npm run check              # TypeScript, formatting, unit tests and build
@@ -17,31 +19,20 @@ npm run dev                # use ./pico-data in the checkout
 
 ## Run the tests
 
+Run `npm run check` and `npm run seed:pi` first. The integration tests build the base and Standard images if missing. Allow time and network access for the first build.
+
 ```bash
 npm run test:integration
 npm run e2e -- --list
 ```
 
-Podman tests build the base and Standard images if missing. Allow time and network access for the first build. After building and seeding, run the Electron tests against the included mock provider. Choose an IPv4 address on a trusted network that your containers can reach. The mock server has no authentication. These commands start it for the duration of a subshell.
+Run the same desktop checks as GitHub Actions on a **trusted network**. The launcher starts an unauthenticated mock provider on a free port, runs the command and closes the server. It uses `ip` to select a local IPv4 address. Set `MOCK_BIND` to choose another address.
 
 ```bash
-(
-  set -e
-  export MOCK_BIND="$(ip -4 route get 192.0.2.1 | awk '{for (i=1;i<=NF;i++) if ($i=="src") print $(i+1)}')"
-  test -n "$MOCK_BIND"
-  export MOCK_URL="http://$MOCK_BIND:18080/v1"
-  node tools/mock-llm/server.mjs 18080 &
-  mock_pid=$!
-  trap 'kill "$mock_pid" || true' EXIT
-  curl -fsS --retry 5 --retry-connrefused "$MOCK_URL/models" >/dev/null
-  # With rootless Podman and pasta, the host's LAN address can belong to
-  # the container too. Use Podman's host address for the container requests.
-  if [ "$(podman info --format '{{.Host.Security.Rootless}}')" = true ]; then
-    export MOCK_URL="http://host.containers.internal:18080/v1"
-  fi
-  xvfb-run -a npm run e2e
-)
+node tools/mock-llm/with-server.mjs xvfb-run -a npm run e2e
 ```
+
+The launcher checks the provider on the host. It sets `MOCK_URL` to use `host.containers.internal` inside rootless containers because pasta can give the container the same LAN address as the host. Rootful sessions use the host's IPv4 address directly. For a single test, replace `npm run e2e` with a command such as `node tools/e2e/providers.mjs`.
 
 The tests use disposable profiles. See [release checks](RELEASE.md) for the full UI tour, packaged smoke test, dependency audits and screenshot review.
 

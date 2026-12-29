@@ -25,7 +25,7 @@ if (process.argv.includes("--list")) {
   console.log(tests.join("\n"));
   process.exit(0);
 }
-if (!process.env.MOCK_URL) throw new Error("Set MOCK_URL to the mock provider reachable from Podman. See README.");
+if (!process.env.MOCK_URL) throw new Error("Set MOCK_URL or run with tools/mock-llm/with-server.mjs. See docs/BUILD.md.");
 for (const test of tests) {
   execFileSync(process.execPath, [fileURLToPath(new URL(test + ".mjs", import.meta.url))], { stdio: "inherit" });
 }

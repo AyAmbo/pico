@@ -10,6 +10,12 @@ import { _electron as electron } from "playwright-core";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
+/** Podman's pasta host mapping is outside the physical LAN. Give only the
+ * disposable LAN test session access to that one extra address. */
+export function mockLan(url) {
+  return url.hostname === "host.containers.internal" ? { network: "lan", lanSubnets: ["169.254.1.2/32"] } : { network: "lan" };
+}
+
 /** Own one fresh test installation, including the desktop configuration and Podman label. */
 export function testInstallation(parent = tmpdir()) {
   mkdirSync(parent, { recursive: true });

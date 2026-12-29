@@ -1,0 +1,27 @@
+name: Feature request
+description: Suggest a new capability or an improvement to an existing workflow.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check whether an existing request covers your idea. Use fictional examples and remove private information from screenshots.
+  - type: textarea
+    id: task
+    attributes:
+      label: What are you trying to do?
+      description: Describe a specific task and where the current workflow gets in your way.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: How should pico help?
+      description: Describe the result you want and where you would expect to find it in the app.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What have you tried?
+      description: Share any workarounds or alternative approaches and what they still leave you doing by hand.

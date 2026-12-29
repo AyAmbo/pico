@@ -35,9 +35,10 @@ The build embeds dependency metadata with `cargo-auditable`. Verify that `cargo 
 
 ## Desktop checks
 
-Use the [mock provider setup](BUILD.md#run-the-tests) and run these commands while it is active. The tour needs an IPv4 mock server on the local network and an IPv4 LAN resolver. Set `MOCK_DNS` explicitly if the first system resolver is unsuitable.
+Use the [mock provider](BUILD.md#run-the-tests) on a trusted network. The tour needs an IPv4 LAN resolver. Set `MOCK_DNS` explicitly if the first system resolver is unsuitable.
 
 ```bash
+node tools/mock-llm/with-server.mjs bash -e <<'CHECKS'
 scratch="$(mktemp -d)"
 image="dist/pico-$(node -p 'require("./package.json").version')-x86_64.AppImage"
 xvfb-run -a npm run e2e
@@ -60,6 +61,7 @@ xvfb-run -a node tools/e2e/window-recovery.mjs "$image"
 xvfb-run -a node tools/e2e/power.mjs "$image"
 xvfb-run -a node tools/e2e/wireguard.mjs "$image"
 (cd dist && sha256sum -c *.AppImage.sha256)
+CHECKS
 ```
 
 The setup test simulates a Podman outage, checks navigation during a build, verifies contrast and zoom, imports sample transcripts and retries the failed session with real Podman.

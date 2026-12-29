@@ -6,12 +6,12 @@ pico runs on **Linux x86_64**. The AppImage includes Electron and pi. You need [
 
 ## Run the AppImage
 
-Download `pico-0.1.25-x86_64.AppImage` and its `.sha256` file from **Releases**. Put both in a writable folder and open a terminal there. You can also [build them from source](BUILD.md).
+Download `pico-0.1.26-x86_64.AppImage` and its `.sha256` file from **Releases**. Put both in a writable folder and open a terminal there. You can also [build them from source](BUILD.md).
 
 ```bash
-sha256sum -c pico-0.1.25-x86_64.AppImage.sha256 &&
-  chmod +x pico-0.1.25-x86_64.AppImage &&
-  ./pico-0.1.25-x86_64.AppImage
+sha256sum -c pico-0.1.26-x86_64.AppImage.sha256 &&
+  chmod +x pico-0.1.26-x86_64.AppImage &&
+  ./pico-0.1.26-x86_64.AppImage
 ```
 
 These commands launch pico only if the SHA-256 check prints **OK**. If it fails, download both files again from the same trusted release. If startup reports a FUSE error, see [AppImage troubleshooting](FAQ.md#the-appimage-reports-a-fuse-error).
@@ -43,10 +43,10 @@ Running sessions keep their version until you restart them. If installation fail
 
 ## Check the downloads
 
-The AppImage has its own `.sha256` file. To check the attached source archive or both downloads, save `pico-0.1.25-SHA256SUMS` in the same folder and run the following command there.
+The AppImage has its own `.sha256` file. To check the attached source archive or both downloads, save `pico-0.1.26-SHA256SUMS` in the same folder and run the following command there.
 
 ```bash
-sha256sum --check --ignore-missing pico-0.1.25-SHA256SUMS
+sha256sum --check --ignore-missing pico-0.1.26-SHA256SUMS
 ```
 
 Look for **OK** beside each file you plan to use. The command skips missing files. A checksum detects damaged downloads but cannot confirm who published them.

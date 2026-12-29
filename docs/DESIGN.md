@@ -23,7 +23,7 @@ pico (Electron main)                                     session container (podm
 | --- | --- |
 | [Main process](../src/main/index.ts) and [services](../src/main/services.ts) | Portable data location, windows, app lifecycle and profile operations |
 | [Preload](../src/preload/index.ts) and [IPC contracts](../src/shared/ipc.ts) | Allowed requests, results and events |
-| [Pi updater](../src/main/pi/updater.ts) | Isolated npm installation, offline verification and activation in the portable runtime |
+| [Pi updater](../src/main/pi/updater.ts) | Isolated pnpm installation, offline verification and activation in the portable runtime |
 | [Session service](../src/main/sessions/session-service.ts) | Profile-scoped sessions, grants, forks, imports and deletion |
 | [Controller](../src/main/sessions/controller.ts) | Session process lifecycle, streaming, approvals and branch recovery |
 | [Session host](../resources/bridge/session.mjs) and [UI adapter](../resources/bridge/session-ui.mjs) | One pi SDK session with structured commands, interactive terminal input and shared dialogs |

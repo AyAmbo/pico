@@ -2,6 +2,8 @@
 
 **A portable Linux desktop app for the [pi coding agent](https://pi.dev).**
 
+**Beta** · Linux x86_64 · Tested on Debian 13 with Podman 5.4.2
+
 Start a task in Markdown chat, press **Ctrl+J** to switch to pi’s terminal mid-run, or open a [side chat](docs/SESSIONS.md#side-chat) to ask about the project or run a separate task.
 
 Each session gets its own Podman container and workspace by default. You choose which project folders, tools and networks the agent can use.
@@ -12,7 +14,7 @@ Each session gets its own Podman container and workspace by default. You choose 
 
 ## Try pico
 
-1. On **Linux x86_64**, install [Podman](https://podman.io). Download the **AppImage** and its **.sha256** file from **Releases** into a writable folder.
+1. Install [Podman](https://podman.io). Download the **AppImage** and its **.sha256** file from **Releases** into a writable folder.
 2. [Verify and run the AppImage](docs/GETTING_STARTED.md#run-the-appimage). Add an API key, sign in or connect a local model under **Settings → Providers & models**.
 3. Choose **New session**. Under **Access**, share a project folder read-only. Try asking *“Where are the tests, and how do I run them?”*
 
@@ -20,4 +22,4 @@ The first container build needs internet access. By default, pico keeps your pro
 
 [T3 Code](https://github.com/pingdotgg/t3code) inspired pico.
 
-[Build from source](docs/BUILD.md) · [Security](SECURITY.md) · [MIT license](LICENSE)
+[Build from source](docs/BUILD.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT license](LICENSE)

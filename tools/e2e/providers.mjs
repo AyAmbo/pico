@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { launch, prepareDataDir, sleep, testInstallation } from "./harness.mjs";
+import { launch, mockLan, prepareDataDir, sleep, testInstallation } from "./harness.mjs";
 
 const installation = testInstallation();
 prepareDataDir(installation.data, { mockUrl: process.env.MOCK_URL, profileName: "Studio" });
@@ -179,7 +179,7 @@ try {
   await button("Reload from disk").waitFor();
   assert.deepEqual(read(), external);
   const { id } = await call("sessions:create", { title: "Discovery" });
-  await call("container:setOverride", { sessionId: id, override: { network: "lan" } });
+  await call("container:setOverride", { sessionId: id, override: mockLan(new URL(process.env.MOCK_URL)) });
   await page.locator(".s-item").filter({ hasText: "Discovery" }).first().click();
   await wait(async () => (await call("sessions:list")).find((s) => s.id === id)?.status === "idle", "startup", 60000);
   await button("Settings").click();

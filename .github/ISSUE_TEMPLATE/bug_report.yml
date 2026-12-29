@@ -1,0 +1,46 @@
+name: Bug report
+description: Report a problem you encountered in pico.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search for an existing report first. For security concerns, follow the private reporting instructions in `SECURITY.md`.
+        **This report is public.** Remove credentials, private paths and chat content. Never attach a profile or VPN configuration.
+  - type: input
+    id: version
+    attributes:
+      label: pico version
+      description: Open Settings → About and copy the version number.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Linux environment
+      description: Include your distribution and version, desktop and display protocol if known.
+      placeholder: Debian 13, KDE Plasma, Wayland
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce it?
+      description: Start with the smallest example you can share. Mention how often the problem occurs.
+      placeholder: |
+        1. Create a session.
+        2. Open…
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened and what did you expect?
+      description: Include the exact error message if you can share it safely.
+    validations:
+      required: true
+  - type: textarea
+    id: session
+    attributes:
+      label: Session details
+      description: If relevant, include the pi and Podman versions, host or container mode, network mode and any extensions involved.

@@ -13,7 +13,6 @@
 //   otherwise              -> a markdown answer (heading, list, table, code block)
 import http from "node:http";
 
-const port = Number(process.argv[2] ?? process.env.MOCK_LLM_PORT ?? 18080);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function lastUserText(messages) {
@@ -132,7 +131,7 @@ function plan(messages, tools = []) {
   return { kind: "text", text: MARKDOWN_ANSWER, thinking: "The user wants a structured answer. I will outline a plan, a table and a code sample." };
 }
 
-const server = http.createServer(async (req, res) => {
+export const server = http.createServer(async (req, res) => {
   if (req.method === "GET" && req.url?.endsWith("/models")) {
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ object: "list", data: [{ id: "mock-coder", object: "model" }] }));
@@ -210,6 +209,9 @@ const server = http.createServer(async (req, res) => {
   res.end();
 });
 
-server.listen(port, process.env.MOCK_BIND || "127.0.0.1", () => {
-  process.stdout.write(`mock-llm listening on :${port}\n`);
-});
+if (import.meta.main) {
+  const port = Number(process.argv[2] ?? process.env.MOCK_LLM_PORT ?? 18080);
+  server.listen(port, process.env.MOCK_BIND || "127.0.0.1", () => {
+    process.stdout.write(`mock-llm listening on :${server.address().port}\n`);
+  });
+}

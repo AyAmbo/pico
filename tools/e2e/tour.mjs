@@ -4,14 +4,14 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isIPv4 } from "node:net";
 import { getServers } from "node:dns";
-import { launch, prepareDataDir, testInstallation, sleep } from "./harness.mjs";
+import { launch, mockLan, prepareDataDir, testInstallation, sleep } from "./harness.mjs";
 
 const [scratch, outDir] = process.argv.slice(2);
 mkdirSync(outDir, { recursive: true });
 const mock = new URL(process.env.MOCK_URL);
 const resolver = process.env.MOCK_DNS || getServers().find(isIPv4);
-if (!isIPv4(mock.hostname) || mock.protocol !== "http:" || mock.pathname !== "/v1" || !isIPv4(resolver))
-  throw new Error("Tour needs an HTTP mock at an IPv4 address under /v1 and an IPv4 MOCK_DNS.");
+if ((!isIPv4(mock.hostname) && mock.hostname !== "host.containers.internal") || mock.protocol !== "http:" || mock.pathname !== "/v1" || !isIPv4(resolver))
+  throw new Error("Tour needs an HTTP mock at an IPv4 address or host.containers.internal under /v1 and an IPv4 MOCK_DNS.");
 const installation = testInstallation(scratch);
 const dataDir = installation.data;
 const grantDir = join(dataDir, "..", "demo-project");
@@ -258,7 +258,9 @@ try {
   // ------------------------------------------------------------ LAN-only session
   const s2 = await inv("sessions:create", { title: "LAN-only experiment" });
   // a hostile PATH must not affect the privileged launch wrapper
-  await inv("container:setOverride", { sessionId: s2.id, override: { network: "lan", env: { PATH: "/workspace/evil:/usr/bin:/bin" } } });
+  const lan = mockLan(mock);
+  if (lan.lanSubnets) lan.lanSubnets.push(resolver + "/32");
+  await inv("container:setOverride", { sessionId: s2.id, override: { ...lan, env: { PATH: "/workspace/evil:/usr/bin:/bin" } } });
   await open(s2.id);
   await waitStatus(s2.id, ["idle", "error"], 120_000);
   const net = await inv("session:bash", {
