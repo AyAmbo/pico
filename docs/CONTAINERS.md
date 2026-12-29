@@ -13,6 +13,17 @@ include local preview traffic. Choose **Stop** to end a container or **Delete** 
 filesystem. Pico keeps the associated session, workspace and settings. For restricted sessions, the session
 and its network helper share one entry and are stopped or deleted together.
 
+## Automatic cleanup
+
+Open **Settings → Sessions → Automatic cleanup**. Both switches start off. Choose an interval for either rule and select **Save cleanup settings**. Each profile has its own choices, stored in this installation’s `app.json`.
+
+- **Archive inactive sessions** moves stopped sessions to **Archived** after 42 hours by default. To bring one back, open its menu and choose **Unarchive**.
+- **Delete stopped containers** removes a container once both the session and its stopped container have been inactive for 14 days by default. The rule also applies to unarchived sessions. Archiving leaves the timer unchanged.
+
+Pico checks when you save, shortly after activating a profile and every 15 minutes while it stays active. Opening a session, unarchiving it and finishing work count as activity. **Pin to top** protects a session from both rules. Pico skips open sessions, drafts, ongoing work and containers whose status it cannot verify. The separate [idle stop timer](#background-jobs) controls when a running container stops.
+
+**Already eligible containers can be removed as soon as you confirm.** Save important files in `/workspace` or linked folders first. The next launch recreates the container with its saved configuration. History, settings and persistent tools stay. Files and programs stored only in the container are lost. [Keep tools across container changes](#keep-tools-across-container-changes) explains what to save.
+
 ## Background jobs
 
 To keep a background job running, set **Container → Idle stop (min)** to `0`. The default is 30 minutes. A background shell process can outlive a pi turn and still be stopped by the idle timer. Keep pico open and the profile active.

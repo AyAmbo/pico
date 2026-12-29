@@ -4,6 +4,8 @@
 
 Use **Ctrl+N** for a new session and **Ctrl+K** to find an existing one. Pin conversations you revisit often. Archiving moves a session to the collapsed **Archived** section. [Groups](COLLABORATION.md) keep related sessions together.
 
+To archive inactive sessions or reclaim space from stopped containers, set up [automatic cleanup](CONTAINERS.md#automatic-cleanup) in **Settings → Sessions**.
+
 ## Chat and terminal
 
 Click **Chat** or **Terminal**, or press **Ctrl+J**. You can start a prompt in one view, switch while

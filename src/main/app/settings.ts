@@ -1,4 +1,5 @@
 import type { AppSettings } from "@shared/types";
+import { cleanupSettings } from "@shared/cleanup";
 import { readJson, writeJson } from "../core/json-store";
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -12,6 +13,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   sidebarCollapsed: false,
   sidebarWidth: 288,
   archivedExpanded: false,
+  cleanupByProfile: {},
   allowHostSessions: false,
   notifyOnFinish: true,
   keepAwake: "ac",
@@ -24,8 +26,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
 const clamp = (v: unknown, lo: number, hi: number, d: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
 
 export function sanitizeSettings(s: AppSettings): AppSettings {
+  const cleanup = Object.entries(s.cleanupByProfile ?? {}).filter(([id]) => /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(id));
   return {
     ...s,
+    cleanupByProfile: Object.fromEntries(cleanup.map(([id, value]) => [id, cleanupSettings(value)])),
     hardwareAcceleration: s.hardwareAcceleration !== false,
     theme: s.theme === "light" || s.theme === "dark" || s.theme === "system" ? s.theme : "dark",
     lightShade: clamp(s.lightShade, 0, 1, 0),
@@ -51,8 +55,9 @@ export class SettingsStore {
     return this.value;
   }
   update(patch: Partial<AppSettings>): AppSettings {
-    this.value = sanitizeSettings({ ...this.value, ...patch });
-    writeJson(this.file, this.value);
-    return this.value;
+    const next = sanitizeSettings({ ...this.value, ...patch });
+    writeJson(this.file, next);
+    this.value = next;
+    return next;
   }
 }

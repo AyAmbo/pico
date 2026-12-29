@@ -86,4 +86,10 @@ Use separate tunnels for private servers while the primary VPN handles internet 
 | ![Profile management and import options](screenshots/profiles.png) | ![Theme, background shade and font settings](screenshots/settings-light.png) |
 | Keep projects, credentials and extensions separate. | Adjust the theme, text size and hardware acceleration. |
 
+### [Automatic cleanup](CONTAINERS.md#automatic-cleanup)
+
+![Session settings showing both automatic cleanup rules switched off](screenshots/automatic-cleanup.png)
+
+Choose separate time limits for archiving sessions and deleting stopped containers. Both rules start off.
+
 [Back to the gallery index](#screenshot-gallery) · [Get started](GETTING_STARTED.md)

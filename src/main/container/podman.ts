@@ -25,6 +25,7 @@ export interface PodmanContainer {
 
 export interface PodmanState {
   state: ContainerState;
+  stoppedAt?: number;
   hash?: string;
   image?: string;
   owner?: string;
@@ -109,9 +110,10 @@ export class Podman {
     return r.code === 0;
   }
 
-  async state(name: string): Promise<PodmanState> {
+  async state(name: string, includeStoppedAt = false): Promise<PodmanState> {
     const fmt =
-      '{{.State.Status}}|{{index .Config.Labels "pico.hash"}}|{{.ImageName}}|{{index .Config.Labels "pico.root"}}|{{.Id}}|{{index .Config.Labels "pico.network-for"}}|{{.HostConfig.NetworkMode}}';
+      '{{.State.Status}}|{{index .Config.Labels "pico.hash"}}|{{.ImageName}}|{{index .Config.Labels "pico.root"}}|{{.Id}}|{{index .Config.Labels "pico.network-for"}}|{{.HostConfig.NetworkMode}}' +
+      (includeStoppedAt ? "|{{.State.FinishedAt.Unix}}|{{.Created.Unix}}|{{.State.StartedAt.Unix}}" : "");
     const r = await this.exec(["inspect", "--type", "container", "--format", fmt, name], {
       timeoutMs: 15_000,
     });
@@ -120,8 +122,10 @@ export class Podman {
       if (/no such (container|object)|does not exist/i.test(r.stderr)) return { state: "missing" };
       throw new Error(`podman inspect failed: ${r.stderr.trim().slice(-300)}`);
     }
-    const [status = "", hash = "", image = "", owner = "", id = "", networkFor, networkMode] = r.stdout.trim().split("|");
-    return { state: containerState(status), hash, image, owner, id, networkFor, networkMode };
+    const [status = "", hash = "", image = "", owner = "", id = "", networkFor, networkMode, finished, created, started] = r.stdout.trim().split("|");
+    const state = containerState(status);
+    const stoppedAt = state === "exited" ? Number(finished) : state === "created" && Number(started) <= 0 ? Number(created) : NaN;
+    return { state, hash, image, owner, id, networkFor, networkMode, stoppedAt: stoppedAt > 0 ? stoppedAt * 1000 : undefined };
   }
 
   /** Podman would share these files writable with a container joining the helper's network.

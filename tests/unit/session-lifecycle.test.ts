@@ -382,6 +382,7 @@ async function disposableSession() {
   store.save(meta);
   const remove = vi.fn(async () => {});
   const service = new SessionService({
+    settings: () => ({ cleanupByProfile: {} }),
     resources: { refresh: async () => {} },
     containers: { remove },
     ownerTag: "test",

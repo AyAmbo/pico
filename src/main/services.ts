@@ -306,7 +306,13 @@ export class Services {
     ];
     const clean: Partial<AppSettings> = {};
     for (const k of allowed) if (k in patch) (clean as Record<string, unknown>)[k] = patch[k];
+    if (patch.cleanupByProfile) {
+      const id = this.activeProfile()?.id;
+      if (!id || !Object.hasOwn(patch.cleanupByProfile, id)) throw Error("Profile changed. Reopen Sessions settings.");
+      clean.cleanupByProfile = { ...this.settings.get().cleanupByProfile, [id]: patch.cleanupByProfile[id]! };
+    }
     const next = this.settings.update(clean);
+    if (clean.cleanupByProfile) this.sessions.scheduleCleanup(0);
     if ("keepAwake" in clean) this.updatePower();
     if ("uiScale" in clean) this.applyZoom?.();
     void this.broadcastState();
@@ -385,6 +391,12 @@ export class Services {
         for (const c of managementTargets(ctrs)) await this.containers.remove(c.name, c.id);
       }
       await this.profiles.delete(id, this.trash, permanent);
+      const cleanupByProfile = { ...this.settings.get().cleanupByProfile };
+      if (Object.hasOwn(cleanupByProfile, id)) {
+        delete cleanupByProfile[id];
+        this.settings.update({ cleanupByProfile });
+        await this.broadcastState();
+      }
     });
   }
 

@@ -59,6 +59,7 @@ function sanitize(raw: unknown, id: string): SessionMeta | null {
     titleIsAuto: m.titleIsAuto === true,
     createdAt: created,
     updatedAt: date(m.updatedAt) ?? created,
+    lastUsedAt: date(m.lastUsedAt),
     archived: m.archived === true,
     pinned: m.pinned === true,
     unread: m.unread === true,
@@ -108,6 +109,19 @@ export class SessionStore {
     const p = sessionPaths(this.profileDir, id);
     if (!lstatSync(p.dir, { throwIfNoEntry: false })?.isDirectory()) return null;
     return sanitize(readJsonRaw<unknown>(p.meta), id);
+  }
+
+  /** Cleanup requires intact metadata. Never act on the fallback dates or
+   * runtime used to make a partially imported session readable in the UI. */
+  forCleanup(id: string): SessionMeta | null {
+    const p = sessionPaths(this.profileDir, id);
+    if (!lstatSync(p.dir, { throwIfNoEntry: false })?.isDirectory() || !lstatSync(p.meta, { throwIfNoEntry: false })?.isFile()) return null;
+    const raw = readJsonRaw<SessionMeta>(p.meta);
+    if (!raw || raw.id !== id || !["host", "container"].includes(raw.runtime) || typeof raw.pinned !== "boolean" || typeof raw.archived !== "boolean")
+      return null;
+    const meta = sanitize(raw, id);
+    if (!meta || meta.createdAt !== raw.createdAt || meta.updatedAt !== raw.updatedAt || meta.lastUsedAt !== raw.lastUsedAt) return null;
+    return meta;
   }
 
   /** Writes are confined to real folders inside the profile (imported profiles may contain symlinks). */

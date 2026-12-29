@@ -310,6 +310,29 @@ export class ContainerRuntime {
     await this.finish(name, expectedId, true);
   }
 
+  /** Automatic cleanup never stops a process. Recheck both IDs and ages, then let
+   * Podman refuse a concurrent start by removing without --force. */
+  async removeStopped(name: string, id: string, helperId: string | undefined, cutoff: number, eligible: () => boolean): Promise<boolean> {
+    const [worker, helper] = await Promise.all([this.podman.state(name, true), this.podman.state(networkName(name), true)]);
+    const old = (st: PodmanState, expected: string) =>
+      st.owner === this.ownerTag &&
+      st.id === expected &&
+      (st.state === "exited" || st.state === "created") &&
+      st.stoppedAt !== undefined &&
+      st.stoppedAt > 0 &&
+      st.stoppedAt <= cutoff;
+    if (!old(worker, id) || worker.networkFor) return false;
+    if (helperId ? !old(helper, helperId) || helper.networkFor !== name : helper.state !== "missing") return false;
+    if (!eligible()) return false;
+    for (const target of helperId ? [id, helperId] : [id]) {
+      const result = await this.podman.exec(["rm", target]);
+      if (result.code !== 0) throw new Error("Podman refused automatic removal. " + result.stderr.trim().slice(-300));
+    }
+    this.closePorts(name);
+    this.closeDns(name);
+    return true;
+  }
+
   async pause(name: string): Promise<boolean> {
     const session = await this.owned(name);
     return !!session && (await this.podman.exec(["pause", session.id])).code === 0;

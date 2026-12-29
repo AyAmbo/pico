@@ -47,3 +47,25 @@ input[type="range"] {
 .provider-row > .grow {
   flex: 1 1 200px;
 }
+.cleanup-description {
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+}
+.cleanup-rule {
+  justify-content: space-between;
+  width: min(100%, 228px);
+  color: var(--text-2);
+  font-size: 13px;
+}
+.cleanup-rule .input {
+  width: 88px;
+  padding: 0 8px;
+  font-variant-numeric: tabular-nums;
+}
+.cleanup-rule .input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+.cleanup-actions {
+  justify-content: flex-end;
+  margin-top: 12px;
+}

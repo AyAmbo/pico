@@ -1,4 +1,6 @@
 import { modelEndpoints } from "@shared/model-config";
+import type { CleanupSettings } from "@shared/cleanup";
+import { cleanupDue, stoppedPair } from "./cleanup";
 import { AgentAccess } from "./agent-access";
 import { updateGuide } from "./guide";
 import { TemplateStore, type TemplateImages } from "../container/templates";
@@ -141,6 +143,7 @@ export class SessionService {
   private controllers = new Map<string, SessionController>();
   private visible: string | null = null;
   private changeTimer: NodeJS.Timeout | null = null;
+  private cleanupTimer?: NodeJS.Timeout;
   private switching = false;
   private deleting = new Set<string>();
 
@@ -168,6 +171,7 @@ export class SessionService {
       }
     } finally {
       this.switching = false;
+      this.scheduleCleanup(30_000);
     }
     this.notifyChanged();
   }
@@ -184,6 +188,7 @@ export class SessionService {
     // A renderer opening another session during quit must not start a new worker
     // after the list of controllers to dispose has been captured.
     this.switching = true;
+    clearTimeout(this.cleanupTimer);
     await this.disposeAll();
   }
 
@@ -267,6 +272,79 @@ export class SessionService {
 
   setVisible(id: string | null): void {
     this.visible = id;
+  }
+
+  /** One check at a time, only in the active profile. Replacing the timer also
+   * invalidates a check awaiting Podman when a setting or profile changes. */
+  scheduleCleanup(delay: number): void {
+    clearTimeout(this.cleanupTimer);
+    this.cleanupTimer = undefined;
+    if (this.switching || !this.profile || !this.store) return;
+    const options = this.d.settings().cleanupByProfile?.[this.profile.id];
+    if (!options?.autoArchive && !options?.autoDelete) return;
+    const current = () => !this.switching && this.cleanupTimer === timer;
+    const timer = setTimeout(async () => {
+      try {
+        await this.cleanUp(options, current);
+      } catch (error) {
+        log.warn("Automatic cleanup skipped", error);
+      } finally {
+        if (current()) this.scheduleCleanup(15 * 60_000);
+      }
+    }, delay);
+    this.cleanupTimer = timer;
+    timer.unref();
+  }
+
+  private async cleanUp(options: CleanupSettings, current: () => boolean): Promise<void> {
+    const { store, profileId } = this.ctx();
+    const now = Date.now();
+    const eligible = (id: string) => current() && id !== this.visible && !this.deleting.has(id);
+    const candidates = store.list().filter((m) => eligible(m.id) && !this.unverified(m, profileId) && cleanupDue(m, options, now));
+    const { ownerTag, podman, containers } = this.d;
+    let rows: Map<string, PodmanContainer> | undefined;
+    if (candidates.some((m) => m.runtime === "container")) {
+      try {
+        rows = new Map((await podman.listContainers("pico.root=" + ownerTag)).map((row) => [row.name, row]));
+      } catch (error) {
+        log.warn("Skipping container sessions without a Podman inventory", error);
+      }
+    }
+    for (const { id } of candidates) {
+      if (!current()) return;
+      try {
+        const c = this.controllers.get(id);
+        if (!eligible(id) || (c && !c.canCleanUp())) continue;
+        const meta = store.forCleanup(id);
+        if (!meta || this.unverified(meta, profileId)) continue;
+        if (c && (c.meta.runtime !== meta.runtime || !cleanupDue(c.meta, options, now))) continue;
+        const due = cleanupDue(meta, options, now);
+        if (!due) continue;
+        const pair = meta.runtime === "container" && rows ? stoppedPair(rows, ownerTag, profileId, id) : undefined;
+        if (meta.runtime === "container" && !pair) continue;
+        if (due.archive) {
+          // Manual Archive also stops the worker. Automatic archiving only updates the sidebar.
+          const next = store.save({ ...meta, archived: true });
+          if (c) c.meta = next;
+          this.notifyChanged();
+          log.info("Automatically archived session " + id);
+        }
+        const worker = pair?.worker;
+        if (!due.remove || !worker) continue;
+        const controller = this.controller(id);
+        await controller.cleanUpStopped(async (stillStopped) => {
+          const valid = () => {
+            if (!eligible(id) || !stillStopped() || !cleanupDue(controller.meta, options, now)?.remove) return false;
+            const latest = store.forCleanup(id);
+            return !!latest && !!cleanupDue(latest, options, now)?.remove;
+          };
+          if (await containers.removeStopped(worker.name, worker.id, pair.helper?.id, due.cutoff, valid))
+            log.info("Automatically removed stopped container " + worker.name);
+        });
+      } catch (error) {
+        log.warn("Automatic cleanup skipped session " + id, error);
+      }
+    }
   }
 
   /** Lose only the window subscription. Session drivers and containers stay owned here. */
@@ -507,6 +585,7 @@ export class SessionService {
       next.archived = patch.archived;
       if (patch.archived) next.pinned = false;
     }
+    if ((c.meta.archived && !next.archived) || (c.meta.pinned && !next.pinned) || patch.title !== undefined) next.lastUsedAt = new Date().toISOString();
     c.meta = next;
     this.store?.save(next);
     if (patch.archived) void c.stopRuntime().catch((err) => log.warn("stop on archive failed", err));

@@ -27,6 +27,8 @@ export interface AppSettings {
   sidebarCollapsed: boolean;
   sidebarWidth: number;
   archivedExpanded: boolean;
+  /** Opt-ins belong to this installation, outside imported profile folders. */
+  cleanupByProfile: Record<string, import("./cleanup").CleanupSettings>;
   /** Allow sessions without container isolation */
   allowHostSessions: boolean;
   /** Desktop notification when a background session finishes or needs input */
@@ -233,6 +235,8 @@ export interface SessionMeta {
   titleIsAuto: boolean;
   createdAt: string;
   updatedAt: string;
+  /** Visits and work outside the transcript count for cleanup without reordering the sidebar. */
+  lastUsedAt?: string;
   archived: boolean;
   pinned: boolean;
   runtime: RuntimeKind;

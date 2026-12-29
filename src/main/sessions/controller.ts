@@ -173,6 +173,7 @@ export class SessionController {
   /** Lifecycle operations (start, stop, recreate) run strictly one after another. */
   private ops: Promise<unknown> = Promise.resolve();
   private opsPending = 0;
+  private wasWorking = false;
   /** A stopped driver can leave a perfectly valid but obsolete bridge.json behind. */
   private driverId = "";
   private bridgeReport: { leafId: string | null; navigation?: TreeNavigation; settled?: boolean; aborted?: boolean } | null = null;
@@ -246,6 +247,10 @@ export class SessionController {
   }
 
   private changed(): void {
+    const working = this.workInProgress();
+    // The automatic idle stop is not new activity.
+    if (this.wasWorking && !working) this.recordUse();
+    this.wasWorking = working && !this.closingDriver;
     const clock = changeClock(
       this.live.clock,
       {
@@ -258,7 +263,7 @@ export class SessionController {
     if (clock !== this.live.clock) this.pushLive({ clock });
     if (this.status !== "running" || this.live.isCompacting) this.clearWakeCheck();
     this.host.summaryChanged();
-    if (this.restartWhenIdle && !this.applyingChanges && !this.workInProgress()) {
+    if (this.restartWhenIdle && !this.applyingChanges && !working) {
       this.restartWhenIdle = false;
       if (!this.disposed && this.driver !== "none" && this.meta.pendingMountChange) void this.applyRuntimeChanges(false).catch((err) => this.fail(err));
     }
@@ -554,16 +559,26 @@ export class SessionController {
 
   // ------------------------------------------------------------------ open / snapshot
 
+  /** Side chats, shell commands and visits may leave the transcript unchanged. */
+  private recordUse(): void {
+    if (this.disposed) return;
+    this.meta = { ...this.meta, lastUsedAt: new Date().toISOString() };
+    try {
+      this.host.saveMeta(this.meta);
+    } catch (error) {
+      log.warn("Could not save last session activity", error);
+    }
+  }
+
   open(): SessionSnapshot {
     this.opened = true;
     if (!this.tail) this.attachTail(this.activeTranscriptFile());
     else this.tail.check();
     this.startStateWatch();
-    if (this.meta.unread) {
-      this.meta = { ...this.meta, unread: false };
-      this.host.saveMeta(this.meta);
-      this.changed();
-    }
+    const unread = this.meta.unread;
+    this.meta = { ...this.meta, unread: false };
+    this.recordUse();
+    if (unread) this.changed();
     // The snapshot includes the entire transcript. Don't send the same entries
     // a second time as events while the renderer is waiting for it.
     const metrics = this.allMetrics();
@@ -1983,6 +1998,25 @@ export class SessionController {
     });
   }
 
+  canCleanUp(pending = 0): boolean {
+    return (
+      this.opsPending === pending &&
+      !this.disposed &&
+      !this.opened &&
+      !this.draft.trim() &&
+      this.status === "stopped" &&
+      !this.workInProgress() &&
+      !this.live.steeringQueue.length &&
+      !this.live.followUpQueue.length
+    );
+  }
+
+  /** Yield to any launch or user action queued during the Podman check. */
+  async cleanUpStopped(remove: (stillStopped: () => boolean) => Promise<void>): Promise<void> {
+    if (!this.canCleanUp()) return;
+    await this.serial(() => remove(() => this.canCleanUp(1)));
+  }
+
   private async stopRuntimeNow(expectedId?: string, revoke = false): Promise<void> {
     const interrupt = revoke && this.busy;
     if (interrupt) {
@@ -2018,6 +2052,7 @@ export class SessionController {
 
   close(): void {
     if (this.terminalView) this.showTerminal(this.terminalView, false);
+    if (this.opened) this.recordUse();
     this.opened = false;
   }
 

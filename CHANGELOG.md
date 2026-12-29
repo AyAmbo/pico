@@ -2,6 +2,14 @@
 
 [pico home](README.md) · [Guides](docs/README.md) · [Screenshots](docs/GALLERY.md)
 
+## 0.1.25 · 29 December 2026
+
+**Optional [automatic cleanup](docs/CONTAINERS.md#automatic-cleanup).** Choose either rule in **Settings → Sessions**. Both start off and apply only while the selected profile is active.
+
+- Archive inactive sessions after 42 hours or choose another interval. Pin a session to protect it from both rules.
+- Delete stopped containers after 14 days by default. Pico keeps the conversation, workspace and persistent tools. Files and programs stored only inside the container are lost.
+- Pico skips open sessions, drafts and ongoing work. Enabling deletion or shortening the interval requires confirmation.
+
 ## 0.1.24 · 29 December 2026
 
 **A smaller installer dependency tree.** Pico uses a pinned native pnpm build for pi updates and default extension installs. The AppImage still includes pi 1.11.0 for offline startup. Switching back to an installed version works offline too.

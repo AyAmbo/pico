@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { DEFAULT_CLEANUP, validInterval, type CleanupSettings } from "@shared/cleanup";
 import {
   Box,
   Check,
@@ -25,6 +26,7 @@ import { call, invoke } from "../../lib/api";
 import { useApp } from "../../stores/app";
 import { useUi, type SettingsSection } from "../../stores/ui";
 import { Segmented, Spinner, Toggle } from "../../components/primitives";
+import { confirmDialog } from "../../components/dialogs";
 import { SidebarToggle } from "../sidebar/Sidebar";
 import { PermissionTreeEditor } from "../permissions/PermissionsView";
 import { GrantsEditor } from "../access/AccessView";
@@ -364,48 +366,139 @@ function Containers() {
   );
 }
 
+function AutomaticCleanup({ profileId, name }: { profileId: string; name: string }) {
+  const settings = useApp((st) => st.state?.settings.cleanupByProfile);
+  const saved = settings && Object.hasOwn(settings, profileId) ? settings[profileId]! : DEFAULT_CLEANUP;
+  const [draft, setDraft] = useState<CleanupSettings | null>(null);
+  const [saving, setSaving] = useState(false);
+  const next = draft ?? saved;
+  const valid = validInterval(next.archiveHours) && validInterval(next.deleteDays);
+  const dirty = (Object.keys(next) as (keyof CleanupSettings)[]).some((k) => next[k] !== saved[k]);
+
+  const save = async () => {
+    if (!valid || !dirty || saving) return;
+    if (next.autoDelete && (!saved.autoDelete || next.deleteDays < saved.deleteDays)) {
+      const days = next.deleteDays === 1 ? "1 day" : next.deleteDays + " days";
+      if (
+        !(await confirmDialog({
+          title: "Delete stopped containers automatically?",
+          message: `Pico will check ${name} now and every 15 minutes while this profile is active. Containers already inactive and stopped for ${days} may be deleted immediately.\n\nFiles and software stored only in a container will be lost. Pico keeps the session, workspace, linked folders and persistent tools. Pin a session to protect its container.`,
+          confirmLabel: saved.autoDelete ? "Shorten deletion interval" : "Enable automatic deletion",
+          danger: true,
+        }))
+      )
+        return;
+    }
+    setSaving(true);
+    try {
+      if (await call("app:setSettings", { cleanupByProfile: { [profileId]: next } }, "Could not save cleanup settings")) setDraft(null);
+    } finally {
+      setSaving(false);
+    }
+  };
+  const rule = (field: "archiveHours" | "deleteDays", title: string, desc: string) => {
+    const enabled = field === "archiveHours" ? "autoArchive" : "autoDelete";
+    const unit = field === "archiveHours" ? "hour" : "day";
+    return (
+      <Row title={title} desc={desc}>
+        <div className="row cleanup-rule">
+          <label className="row">
+            After
+            <input
+              className="input sm"
+              type="number"
+              min={1}
+              max={99999}
+              aria-label={title + " after (" + unit + "s)"}
+              aria-invalid={!validInterval(next[field])}
+              disabled={saving}
+              value={Number.isNaN(next[field]) ? "" : next[field]}
+              onChange={(e) => setDraft({ ...next, [field]: e.currentTarget.valueAsNumber })}
+            />
+            {unit + (next[field] === 1 ? "" : "s")}
+          </label>
+          <Toggle label={title} disabled={saving} on={next[enabled]} onChange={(value) => setDraft({ ...next, [enabled]: value })} />
+        </div>
+      </Row>
+    );
+  };
+  return (
+    <div className="card">
+      <h3>Automatic cleanup</h3>
+      <p className="sub cleanup-description">
+        Pico checks <strong>{name}</strong> every 15 minutes while this profile is active. It skips open or pinned sessions, drafts and ongoing work.
+      </p>
+      {rule("archiveHours", "Archive inactive sessions", "Move stopped sessions to Archived. Unarchive one to start its timer again.")}
+      {rule(
+        "deleteDays",
+        "Delete stopped containers",
+        "Remove files and software stored only in the container. Pico keeps the session and workspace and rebuilds the container on next use.",
+      )}
+      {!valid && (
+        <p className="banner danger" role="alert">
+          Enter a whole number from 1 to 99,999 for each interval.
+        </p>
+      )}
+      {dirty && (
+        <div className="row wrap cleanup-actions">
+          <button className="btn sm" disabled={saving} onClick={() => setDraft(null)}>
+            Cancel
+          </button>
+          <button className="btn sm primary" disabled={!valid || saving} onClick={() => void save()}>
+            Save cleanup settings
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Sessions() {
   const s = useApp((st) => st.state?.settings);
+  const profile = useApp((st) => st.state?.activeProfile);
   const update = useApp((st) => st.updateSettings);
   if (!s) return null;
   return (
-    <div className="card">
-      <Row
-        title="Allow host sessions"
-        desc="Host sessions run commands and extensions directly on this computer. Without Podman, extension installs can also run here. Pi updates always require Podman. Turning this off leaves existing sessions running until you stop them."
-      >
-        <Toggle label="Allow host sessions" on={s.allowHostSessions} onChange={(v) => void update({ allowHostSessions: v })} />
-      </Row>
-      <Row title="Desktop notifications" desc="Notify when a background session finishes or needs your input.">
-        <Toggle label="Desktop notifications" on={s.notifyOnFinish} onChange={(v) => void update({ notifyOnFinish: v })} />
-      </Row>
-      <Row
-        title="Keep awake during turns"
-        desc={
-          <>
-            Ask the computer to stay awake while pi works. The screen can still lock and turn off.
-            {s.keepAwake === "always" && " Long turns can drain the battery."}
-            {s.keepAwake !== "off" && (
-              <>
-                <br />
-                On KDE, set the lid action to Lock screen in Power Management to work with the lid closed.
-              </>
-            )}
-          </>
-        }
-      >
-        <select
-          className="select sm"
-          aria-label="Keep awake during turns"
-          value={s.keepAwake}
-          onChange={(e) => void update({ keepAwake: e.target.value as typeof s.keepAwake })}
+    <>
+      <div className="card">
+        <Row
+          title="Allow host sessions"
+          desc="Host sessions run commands and extensions directly on this computer. Without Podman, extension installs can also run here. Pi updates always require Podman. Turning this off leaves existing sessions running until you stop them."
         >
-          <option value="ac">When plugged in</option>
-          <option value="always">Also on battery</option>
-          <option value="off">Off</option>
-        </select>
-      </Row>
-    </div>
+          <Toggle label="Allow host sessions" on={s.allowHostSessions} onChange={(v) => void update({ allowHostSessions: v })} />
+        </Row>
+        <Row title="Desktop notifications" desc="Notify when a background session finishes or needs your input.">
+          <Toggle label="Desktop notifications" on={s.notifyOnFinish} onChange={(v) => void update({ notifyOnFinish: v })} />
+        </Row>
+        <Row
+          title="Keep awake during turns"
+          desc={
+            <>
+              Ask the computer to stay awake while pi works. The screen can still lock and turn off.
+              {s.keepAwake === "always" && " Long turns can drain the battery."}
+              {s.keepAwake !== "off" && (
+                <>
+                  <br />
+                  On KDE, set the lid action to Lock screen in Power Management to work with the lid closed.
+                </>
+              )}
+            </>
+          }
+        >
+          <select
+            className="select sm"
+            aria-label="Keep awake during turns"
+            value={s.keepAwake}
+            onChange={(e) => void update({ keepAwake: e.target.value as typeof s.keepAwake })}
+          >
+            <option value="ac">When plugged in</option>
+            <option value="always">Also on battery</option>
+            <option value="off">Off</option>
+          </select>
+        </Row>
+      </div>
+      {profile && <AutomaticCleanup key={profile.id} profileId={profile.id} name={profile.name} />}
+    </>
   );
 }
 
