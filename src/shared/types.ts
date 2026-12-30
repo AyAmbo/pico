@@ -27,6 +27,7 @@ export interface AppSettings {
   sidebarCollapsed: boolean;
   sidebarWidth: number;
   archivedExpanded: boolean;
+  sessionStartup: "on-demand" | "on-open";
   /** Opt-ins belong to this installation, outside imported profile folders. */
   cleanupByProfile: Record<string, import("./cleanup").CleanupSettings>;
   /** Allow sessions without container isolation */
@@ -235,15 +236,17 @@ export interface SessionMeta {
   titleIsAuto: boolean;
   createdAt: string;
   updatedAt: string;
-  /** Visits and work outside the transcript count for cleanup without reordering the sidebar. */
+  /** Work outside the transcript and deliberate session changes count toward cleanup. */
   lastUsedAt?: string;
+  /** Passive visits have their own clock and never extend the cleanup interval. */
+  lastViewedAt?: string;
   archived: boolean;
   pinned: boolean;
   runtime: RuntimeKind;
   parentId?: string;
   /** Transcript file name (inside the session's pi/ dir) that is active */
   activeTranscript?: string;
-  /** Pi does not flush a fresh session until the first message. */
+  /** Selection for the next start. Pi only persists a fresh session after the first message. */
   initialSelection?: { provider: string; modelId: string; thinkingLevel?: string };
   /** Set when the session finished while not being viewed */
   unread: boolean;

@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, CheckCircle2, ChevronRight, Info, X, XCircle } from "lucide-react";
 import { on, invoke, call } from "./lib/api";
-import { newSession, useSetupCheck } from "./lib/session-setup";
+import { chooseView, newSession, useSetupCheck } from "./lib/session-setup";
 import { applyTheme } from "./lib/theme";
 import { refreshCollaboration } from "./stores/collaboration";
 import { useApp } from "./stores/app";
@@ -255,8 +255,7 @@ export function App() {
       } else if (k === "j" && ui.route.kind === "session") {
         e.preventDefault();
         const id = ui.route.id;
-        ui.setSessionTab(id, "chat");
-        ui.setViewMode(id, (ui.viewMode[id] ?? "chat") === "chat" ? "terminal" : "chat");
+        chooseView(id, (ui.viewMode[id] ?? "chat") === "chat" ? "terminal" : "chat");
       }
     };
     window.addEventListener("keydown", onKey);

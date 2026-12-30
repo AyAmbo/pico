@@ -105,9 +105,15 @@ export function Composer(p: ComposerProps) {
 
   useEffect(() => {
     if (p.disabled) return;
+    let active = true;
     void invoke("session:commands", { sessionId: p.sessionId })
-      .then(setCommands)
+      .then((list) => {
+        if (active) setCommands(list);
+      })
       .catch(() => undefined);
+    return () => {
+      active = false;
+    };
   }, [p.sessionId, p.disabled, p.commandsVersion]);
 
   useLayoutEffect(() => {

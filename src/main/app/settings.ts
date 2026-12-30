@@ -13,6 +13,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   sidebarCollapsed: false,
   sidebarWidth: 288,
   archivedExpanded: false,
+  sessionStartup: "on-demand",
   cleanupByProfile: {},
   allowHostSessions: false,
   notifyOnFinish: true,
@@ -29,6 +30,7 @@ export function sanitizeSettings(s: AppSettings): AppSettings {
   const cleanup = Object.entries(s.cleanupByProfile ?? {}).filter(([id]) => /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(id));
   return {
     ...s,
+    sessionStartup: s.sessionStartup === "on-open" ? "on-open" : "on-demand",
     cleanupByProfile: Object.fromEntries(cleanup.map(([id, value]) => [id, cleanupSettings(value)])),
     hardwareAcceleration: s.hardwareAcceleration !== false,
     theme: s.theme === "light" || s.theme === "dark" || s.theme === "system" ? s.theme : "dark",

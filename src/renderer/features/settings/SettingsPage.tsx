@@ -426,13 +426,14 @@ function AutomaticCleanup({ profileId, name }: { profileId: string; name: string
     <div className="card">
       <h3>Automatic cleanup</h3>
       <p className="sub cleanup-description">
-        Pico checks <strong>{name}</strong> every 15 minutes while this profile is active. It skips open or pinned sessions, drafts and ongoing work.
+        Pico checks <strong>{name}</strong> every 15 minutes while this profile is active. It skips open or pinned sessions, drafts and ongoing work. Reading a
+        session leaves both timers unchanged.
       </p>
       {rule("archiveHours", "Archive inactive sessions", "Move stopped sessions to Archived. Unarchive one to start its timer again.")}
       {rule(
         "deleteDays",
         "Delete stopped containers",
-        "Remove files and software stored only in the container. Pico keeps the session and workspace and rebuilds the container on next use.",
+        "Remove files and software stored only in the container. Pico keeps the session and workspace and recreates the container when pi starts.",
       )}
       {!valid && (
         <p className="banner danger" role="alert">
@@ -461,6 +462,24 @@ function Sessions() {
   return (
     <>
       <div className="card">
+        <Row
+          title="Start pi"
+          desc={
+            s.sessionStartup === "on-demand"
+              ? "Browse without starting pi. Send a message, run a command, open Terminal or press Start when you’re ready."
+              : "Start pi and its container when you open a conversation. Archived sessions stay stopped."
+          }
+        >
+          <select
+            className="select sm"
+            aria-label="Start pi"
+            value={s.sessionStartup}
+            onChange={(e) => void update({ sessionStartup: e.target.value as typeof s.sessionStartup })}
+          >
+            <option value="on-demand">On demand</option>
+            <option value="on-open">When opening a session</option>
+          </select>
+        </Row>
         <Row
           title="Allow host sessions"
           desc="Host sessions run commands and extensions directly on this computer. Without Podman, extension installs can also run here. Pi updates always require Podman. Turning this off leaves existing sessions running until you stop them."

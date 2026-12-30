@@ -47,6 +47,7 @@ xvfb-run -a node tools/e2e/startup.mjs "$image"
 xvfb-run -a node tools/e2e/setup.mjs "$image"
 xvfb-run -a node tools/e2e/recovery.mjs "$image"
 xvfb-run -a node tools/e2e/cleanup.mjs "$image"
+xvfb-run -a node tools/e2e/on-demand.mjs "$image"
 xvfb-run -a node tools/e2e/appimage-smoke.mjs "$image" "$scratch/package"
 xvfb-run -a node tools/e2e/shared-session.mjs "$image"
 xvfb-run -a node tools/e2e/collaboration.mjs "$image"
@@ -69,6 +70,8 @@ The setup test simulates a Podman outage, checks navigation during a build, veri
 The recovery test restores a closed profile in a separate installation and imports a second copy. It checks the workspace, transcript, attachments, model settings and fresh machine approvals. It also checks failed container inventory, retry, keyboard navigation and a cancelled deletion.
 
 The cleanup test advances the disposable app’s clock and checks both opt-ins, cancellation, automatic archiving, container removal and workspace recovery. Inspect the controls at 100%, 140% and 200% zoom.
+
+The on-demand test checks Podman after browsing new, stopped and deleted sessions. It covers saved model and thinking choices, drafts, side chat history, Terminal, manual Stop and the optional start on open setting.
 
 The packaged test copies the AppImage into a separate temporary installation. Set `PICO_TEST_PI_UPDATE` to another published pi version to install it with Podman, switch back to the bundled version, reselect the download and start a session. Include a rootless run with `PICO_TEST_FUSE=1` to verify that Podman can run the packaged installer from the mounted AppImage. Set `PICO_TEST_EXTENSION=1` to install and remove a pinned registry extension in the temporary profile. The window test deliberately crashes and freezes its own renderer.
 

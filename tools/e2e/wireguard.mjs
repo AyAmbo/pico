@@ -137,6 +137,7 @@ Endpoint = 127.0.0.1:5182${i + 1}
   const { id: sessionId } = await call("sessions:create", { title: "Network check" });
   await call("container:setOverride", { sessionId, override: { wireGuardDns: { primary: { provider: "vpn" }, fallback: null } } });
   await page.locator(".s-item").filter({ hasText: "Network check" }).first().click();
+  await page.getByRole("button", { name: "Start", exact: true }).click();
   await button("Container").click();
   await wait(async () => await button("Test connection").isEnabled());
   assert.equal(await primary.inputValue(), "vpn");

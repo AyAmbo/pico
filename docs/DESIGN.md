@@ -35,6 +35,8 @@ pico (Electron main)                                     session container (podm
 
 ## A session from start to stop
 
+By default, opening a session reads a snapshot from storage and records the visit separately from work. The [model picker](../src/main/sessions/model-selection.ts) reads profile metadata and the active branch. A selection made while stopped is applied after branch restoration and before pi receives a request. An explicit start, terminal selection or action requiring pi enters the launch sequence. **When opening a session** also starts it on entry to a conversation.
+
 1. The session service reads profile defaults and session overrides. The launch plan resolves approved grants, enabled resources and network settings.
 2. The runtime verifies container ownership. It reuses a matching worker or creates one with the new configuration. Restricted networking starts in a separate helper before the worker joins its network namespace.
 3. The controller starts a single pi SDK host and checks its saved branch before accepting input. Chat subscribes to structured SDK events. Terminal connects xterm to pi’s InteractiveMode through the same JSONL pipe. A new terminal view receives a fresh render of the live component tree. An identifier on every frame prevents delayed input or output from reaching a later view.

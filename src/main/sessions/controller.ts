@@ -38,6 +38,7 @@ import { writeText, writeJson } from "../core/json-store";
 import { logger } from "../core/log";
 import { RpcClient, type RpcRecord } from "../pi/rpc-client";
 import { restoreTarget, samePosition } from "./branch-restore";
+import { branchSelection, nextSelection, type ModelChange, type ProfileModels } from "./model-selection";
 import { driverCommand, type LaunchInput, type LaunchPlan } from "./launch";
 import type { ContainerTemplate } from "@shared/templates";
 import type { SessionPaths } from "./layout";
@@ -48,6 +49,7 @@ const log = logger("session");
 type SideReader = (name: string, args: Record<string, unknown>) => Promise<unknown>;
 
 export interface ControllerHost {
+  offlineModels(): ProfileModels;
   pico?(c: SessionController, tool: string, args: unknown, valid: () => boolean): Promise<unknown>;
   settled?(c: SessionController, aborted: boolean): void;
   stopped?(c: SessionController): void;
@@ -247,10 +249,10 @@ export class SessionController {
   }
 
   private changed(): void {
-    const working = this.workInProgress();
-    // The automatic idle stop is not new activity.
-    if (this.wasWorking && !working) this.recordUse();
-    this.wasWorking = working && !this.closingDriver;
+    const active = this.hasSessionActivity();
+    // Warming pi, restarting and the automatic idle stop are not work.
+    if (this.wasWorking && !active) this.recordActivity("lastUsedAt");
+    this.wasWorking = active && !this.closingDriver;
     const clock = changeClock(
       this.live.clock,
       {
@@ -263,7 +265,7 @@ export class SessionController {
     if (clock !== this.live.clock) this.pushLive({ clock });
     if (this.status !== "running" || this.live.isCompacting) this.clearWakeCheck();
     this.host.summaryChanged();
-    if (this.restartWhenIdle && !this.applyingChanges && !working) {
+    if (this.restartWhenIdle && !this.applyingChanges && !this.workInProgress()) {
       this.restartWhenIdle = false;
       if (!this.disposed && this.driver !== "none" && this.meta.pendingMountChange) void this.applyRuntimeChanges(false).catch((err) => this.fail(err));
     }
@@ -419,7 +421,7 @@ export class SessionController {
     this.push({ kind: "entries", entries, reset });
     if (entries.length) {
       this.meta = transcriptMetadata(this.meta, entries, replay);
-      if (this.meta.initialSelection && entries.some((e) => e.message?.role === "user" || e.message?.role === "assistant")) {
+      if (!replay && !this.starting && this.meta.initialSelection && entries.some((e) => e.message?.role === "user" || e.message?.role === "assistant")) {
         this.meta = { ...this.meta, initialSelection: undefined };
       }
       this.host.saveMeta(this.meta);
@@ -559,10 +561,10 @@ export class SessionController {
 
   // ------------------------------------------------------------------ open / snapshot
 
-  /** Side chats, shell commands and visits may leave the transcript unchanged. */
-  private recordUse(): void {
+  /** Visits never postpone cleanup. Side chats and shell commands can leave the transcript unchanged. */
+  private recordActivity(field: "lastUsedAt" | "lastViewedAt"): void {
     if (this.disposed) return;
-    this.meta = { ...this.meta, lastUsedAt: new Date().toISOString() };
+    this.meta = { ...this.meta, [field]: new Date().toISOString() };
     try {
       this.host.saveMeta(this.meta);
     } catch (error) {
@@ -574,10 +576,12 @@ export class SessionController {
     this.opened = true;
     if (!this.tail) this.attachTail(this.activeTranscriptFile());
     else this.tail.check();
-    this.startStateWatch();
     const unread = this.meta.unread;
     this.meta = { ...this.meta, unread: false };
-    this.recordUse();
+    this.recordActivity("lastViewedAt");
+    if (this.driver === "none" && !this.starting) {
+      this.live = { ...this.live, ...this.host.offlineModels().display(branchSelection(this.entries, this.meta)) };
+    }
     if (unread) this.changed();
     // The snapshot includes the entire transcript. Don't send the same entries
     // a second time as events while the renderer is waiting for it.
@@ -686,20 +690,21 @@ export class SessionController {
   }
 
   private workInProgress(): boolean {
+    return !!(this.starting || this.restarting || this.closingDriver || this.hasSessionActivity());
+  }
+
+  private hasSessionActivity(): boolean {
     return !!(
       this.busy ||
       this.promptRequests ||
       this.shellRequests ||
       this.driverShell ||
-      this.restarting ||
       this.sideRequests.size ||
       this.paused ||
       this.live.isStreaming ||
       this.live.isCompacting ||
       this.pendingUi.size ||
       this.live.terminalDialog ||
-      this.starting ||
-      this.closingDriver ||
       (this.hold && this.hold.until > Date.now())
     );
   }
@@ -934,6 +939,21 @@ export class SessionController {
       // Prompts must not reach pi on another branch than the one the user was on.
       await this.waitForBridge(gen, 5000);
       await this.restoreLeaf((message) => rpc.call("prompt", { message }, 30_000), openLatest);
+      // Non-empty transcripts load their own model. Apply any offline change
+      // to the restored branch before accepting a prompt or a side question.
+      const saved = this.meta.initialSelection;
+      if (saved && this.rpc === rpc && !this.cancelStart) {
+        if (this.live.model?.provider !== saved.provider || this.live.model.id !== saved.modelId) {
+          await rpc.call("set_model", { provider: saved.provider, modelId: saved.modelId });
+        }
+        if (saved.thinkingLevel && saved.thinkingLevel !== this.live.thinkingLevel) {
+          await rpc.call("set_thinking_level", { level: saved.thinkingLevel });
+        }
+        if (this.entries.some((e) => e.message?.role === "user" || e.message?.role === "assistant")) {
+          this.meta = { ...this.meta, initialSelection: undefined };
+          this.host.saveMeta(this.meta);
+        }
+      }
       void this.refreshStats();
       this.resetIdleTimer();
     } catch (err) {
@@ -1162,7 +1182,7 @@ export class SessionController {
     }
     return out;
   }
-  activeCall<T>(type: string, params: Record<string, unknown>, ms = 30000): Promise<T> {
+  async activeCall<T>(type: string, params: Record<string, unknown>, ms = 30000): Promise<T> {
     if (!this.rpc || this.rpc.isClosed || this.closingDriver || this.starting || this.paused || this.restoringLeaf || this.meta.archived)
       throw Error("This session is not ready. Start or resume it first.");
     return this.rpc.call<T>(type, params, ms);
@@ -1222,6 +1242,36 @@ export class SessionController {
     this.changed();
   }
   // ------------------------------------------------------------------ RPC events
+
+  private showSavedModel(catalog = this.host.offlineModels()) {
+    const selection = branchSelection(this.entries, this.meta);
+    this.pushLive(catalog.display(selection));
+  }
+
+  async models() {
+    if (this.driver === "none") {
+      const catalog = this.host.offlineModels();
+      this.showSavedModel(catalog);
+      return catalog.models;
+    }
+    return (await this.activeCall<{ models: PiModel[] }>("get_available_models", {})).models ?? [];
+  }
+
+  async changeModel(change: ModelChange) {
+    if (this.driver === "shared") {
+      const { type, ...params } = change;
+      await this.activeCall(type, params);
+      return;
+    }
+    if (this.disposed || this.starting || this.restarting || this.meta.archived || this.status === "unknown") throw Error("Session is not ready.");
+    const catalog = this.host.offlineModels();
+    const initialSelection = nextSelection(catalog, branchSelection(this.entries, this.meta), change);
+    const next = { ...this.meta, initialSelection };
+    this.host.saveMeta(next);
+    this.meta = next;
+    this.showSavedModel(catalog);
+    this.changed();
+  }
 
   private rememberSelection() {
     const model = this.live.model;
@@ -1843,11 +1893,12 @@ export class SessionController {
       if (!this.validTranscript(file) || !existsSync(file)) throw new Error("Transcript not found");
       const prev = this.driver;
       await this.stopDriver();
-      this.meta = { ...this.meta, activeTranscript: basename(name), leafId: undefined, restoreExactLeaf: undefined };
+      this.meta = { ...this.meta, activeTranscript: basename(name), leafId: undefined, restoreExactLeaf: undefined, initialSelection: undefined };
       this.branchRecoveryAvailable = false;
       this.pushLive({ leafId: undefined });
       this.host.saveMeta(this.meta);
       this.attachTail(file);
+      if (prev === "none") this.showSavedModel();
       if (prev === "shared" && this.canStart(stops)) await this.ensureRpcNow();
       this.changed();
     });
@@ -2052,7 +2103,7 @@ export class SessionController {
 
   close(): void {
     if (this.terminalView) this.showTerminal(this.terminalView, false);
-    if (this.opened) this.recordUse();
+    if (this.opened) this.recordActivity("lastViewedAt");
     this.opened = false;
   }
 

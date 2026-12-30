@@ -20,7 +20,9 @@ Open **Settings → Sessions → Automatic cleanup**. Both switches start off. C
 - **Archive inactive sessions** moves stopped sessions to **Archived** after 42 hours by default. To bring one back, open its menu and choose **Unarchive**.
 - **Delete stopped containers** removes a container once both the session and its stopped container have been inactive for 14 days by default. The rule also applies to unarchived sessions. Archiving leaves the timer unchanged.
 
-Pico checks when you save, shortly after activating a profile and every 15 minutes while it stays active. Opening a session, unarchiving it and finishing work count as activity. **Pin to top** protects a session from both rules. Pico skips open sessions, drafts, ongoing work and containers whose status it cannot verify. The separate [idle stop timer](#background-jobs) controls when a running container stops.
+Pico checks when you save, shortly after activating a profile and every 15 minutes while it stays active. Browsing a session leaves its inactivity timers unchanged. Finishing work, renaming, unpinning or unarchiving it counts as activity. Timestamps from earlier versions are preserved.
+
+**Pin to top** protects a session from both rules. Pico skips open sessions, drafts, ongoing work and containers whose status it cannot verify. After you leave an old session, it may qualify again at the next check. The separate [idle stop timer](#background-jobs) controls when a running container stops.
 
 **Already eligible containers can be removed as soon as you confirm.** Save important files in `/workspace` or linked folders first. The next launch recreates the container with its saved configuration. History, settings and persistent tools stay. Files and programs stored only in the container are lost. [Keep tools across container changes](#keep-tools-across-container-changes) explains what to save.
 

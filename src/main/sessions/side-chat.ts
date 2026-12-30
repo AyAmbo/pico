@@ -118,6 +118,7 @@ export class SideChats {
       if (this.pending.get(c) === action.requestId) {
         this.approvals.get(c)?.resolve(false);
         this.pending.delete(c);
+        // During startup there may be no ready RPC yet. The pending check still cancels the request.
         await c.activeCall("side_cancel", { requestId: action.requestId }, 3000).catch(() => {});
       }
       return { chats };
@@ -204,6 +205,10 @@ export class SideChats {
       if (!allowed) throw Error("The user declined this action or the approval expired. Do not retry it.");
     };
     try {
+      if (c.currentDriver === "none") {
+        await c.ensureRpc();
+        check();
+      }
       const project = new SideProject(
         c,
         () => this.fileRoots(c.meta.id),

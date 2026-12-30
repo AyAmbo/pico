@@ -2,6 +2,14 @@
 
 [pico home](README.md) · [Guides](docs/README.md) · [Screenshots](docs/GALLERY.md)
 
+## 0.1.27 · 30 December 2026
+
+**[Start pi on demand](docs/SESSIONS.md#starting-a-session).** Opening a chat now leaves a stopped or deleted container alone. Read history, browse files, adjust permissions, choose a model and thinking level or write a draft before starting pi.
+
+- Send a message or side question, run a command, choose **Terminal** or press **Start** to begin. The header shows the container’s state.
+- Browsing no longer restarts either [cleanup timer](docs/CONTAINERS.md#automatic-cleanup). Open sessions, drafts, pins and ongoing work stay protected.
+- To keep the previous behavior, choose **Settings → Sessions → Start pi → When opening a session**.
+
 ## 0.1.26 · 29 December 2026
 
 **Linux beta and contributor setup.** The README now identifies the tested Linux environment. The [contributing guide](CONTRIBUTING.md) and GitHub issue forms help people report bugs, suggest features and test changes.

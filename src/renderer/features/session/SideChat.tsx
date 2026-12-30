@@ -6,6 +6,7 @@ import type { PiModel, SessionSummary } from "@shared/types";
 import { call, invoke } from "../../lib/api";
 import { useCollaboration } from "../../stores/collaboration";
 import { useChat } from "../../stores/chat";
+import { canStartPi } from "../../lib/session-setup";
 import { useUi } from "../../stores/ui";
 import { containOverlayTab, Spinner } from "../../components/primitives";
 import { confirmDialog } from "../../components/dialogs";
@@ -131,7 +132,7 @@ export function SideChat({ session, opening, close }: { session: SessionSummary;
   const privateCopy = current?.copy === true || (intent === "work" && copy);
   const reasoning = models.find((m) => m.provider + "/" + m.id === (selected || info?.model))?.reasoning;
   const act = (action: SideAction) => invoke("side:chat", { sessionId, profileId: profileId!, action });
-  const ready = !session.archived && session.driver === "shared" && session.status !== "paused" && session.status !== "starting";
+  const ready = canStartPi(session) || (!session.archived && session.driver === "shared" && session.status !== "paused" && session.status !== "starting");
   const visible = !!opening;
   useEffect(
     () => () => {
@@ -169,7 +170,7 @@ export function SideChat({ session, opening, close }: { session: SessionSummary;
     if (!question.trim() || request.current || !ready || purpose === "diagnostics") return;
     const requestId = crypto.randomUUID();
     request.current = requestId;
-    setActivity("Preparing side chat…");
+    setActivity(session.driver === "none" ? "Starting pi…" : "Preparing side chat…");
     setPartial("");
     setApproval(undefined);
     setPending(question);
@@ -223,7 +224,7 @@ export function SideChat({ session, opening, close }: { session: SessionSummary;
   useEffect(() => {
     if (!visible || !ready) return;
     let alive = true;
-    void invoke("session:models", { sessionId, liveOnly: true })
+    void invoke("session:models", { sessionId })
       .then((m) => alive && setModels(m))
       .catch(() => undefined);
     return () => {
@@ -519,8 +520,8 @@ export function SideChat({ session, opening, close }: { session: SessionSummary;
             </details>
           )}
           {privateCopy && intent === "ask" && <p>Reading this chat’s private copy.</p>}
-          {!ready ? (
-            <p>Start or resume pi to ask a question.</p>
+          {!ready && !pending ? (
+            <p>{session.archived ? "Unarchive this session to ask a question." : "Start or resume pi to ask a question."}</p>
           ) : (
             <>
               {selected && selected !== info?.model && <p>Shares chat activity and project results.</p>}

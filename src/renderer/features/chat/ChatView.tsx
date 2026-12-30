@@ -53,10 +53,6 @@ function ChatConversation({ session }: { session: SessionSummary }) {
   const stick = useRef(true);
 
   const busy = session.status === "running" || session.status === "waiting";
-  // The composer reads commands only from a running pi: refresh them once it is up.
-  useEffect(() => {
-    if (session.driver === "shared") setCommandsVersion((v) => v + 1);
-  }, [session.driver]);
 
   // ---------------------------------------------------------------- render model
   // Rebuilt only when the transcript or branch changes — not on every streamed token.
@@ -342,8 +338,12 @@ function ChatConversation({ session }: { session: SessionSummary }) {
       const slash = parseSlash(text);
       if (slash && !images.length) {
         if (TERMINAL_ONLY_EXTENSION_COMMANDS.has(slash.name)) return openTerminalWith(text); // false keeps the draft
-        const piHas = (await invoke("session:commands", { sessionId: id, start: true }).catch(() => [])).some((c) => c.name === slash.name);
-        if (!piHas && BUILTIN_COMMANDS.some((c) => c.name === slash.name)) return runBuiltin(slash.name, slash.args);
+        // Looking up a local command (e.g. /settings or /model) must not launch pi.
+        if (BUILTIN_COMMANDS.some((c) => c.name === slash.name)) {
+          // A cached extension name must not turn a local action into a launch.
+          const commands = session.driver === "shared" ? await invoke("session:commands", { sessionId: id }).catch(() => []) : [];
+          if (!commands.some((c) => c.name === slash.name)) return runBuiltin(slash.name, slash.args);
+        }
       }
       const preview = !slash && !busy;
       if (preview) setSending({ text, images, since: Date.now() });
@@ -357,7 +357,7 @@ function ChatConversation({ session }: { session: SessionSummary }) {
         if (preview) setSending(null);
       }
     },
-    [id, busy, runBash, runBuiltin, openTerminalWith],
+    [id, busy, session.driver, runBash, runBuiltin, openTerminalWith],
   );
 
   /** Every Stop path (button, Esc anywhere) returns queued messages to the composer. */
@@ -462,7 +462,7 @@ function ChatConversation({ session }: { session: SessionSummary }) {
                 </p>
                 <div className="chat-suggest">
                   {["Explain what's in the workspace", "Create a small Python CLI with tests", "/hotkeys"].map((s) => (
-                    <button key={s} className="btn sm" onClick={() => void onSubmit(s, [], "steer")} disabled={noRuntime}>
+                    <button key={s} className="btn sm" onClick={() => void onSubmit(s, [], "steer")} disabled={noRuntime || session.archived}>
                       {s}
                     </button>
                   ))}
@@ -599,15 +599,17 @@ function ChatConversation({ session }: { session: SessionSummary }) {
             initialDraft={chat.draft}
             busy={busy}
             interruptible={busy || !!session.shellActive || !!chat.live.isCompacting || chat.bash.some((b) => !b.done)}
-            disabled={noRuntime || session.status === "unknown" || session.status === "paused" || !!session.branchRecoveryAvailable}
+            disabled={noRuntime || session.archived || session.status === "unknown" || session.status === "paused" || !!session.branchRecoveryAvailable}
             disabledReason={
-              session.status === "unknown"
-                ? "Retry the container check before sending messages."
-                : session.branchRecoveryAvailable
-                  ? "Choose a branch to continue."
-                  : session.status === "paused"
-                    ? "Session is paused — resume it to continue."
-                    : "Install the pi runtime first."
+              session.archived
+                ? "Unarchive this session to send a message."
+                : session.status === "unknown"
+                  ? "Retry the container check before sending messages."
+                  : session.branchRecoveryAvailable
+                    ? "Choose a branch to continue."
+                    : session.status === "paused"
+                      ? "Session is paused — resume it to continue."
+                      : "Install the pi runtime first."
             }
             editorText={chat.editorText}
             editorMode={chat.editorMode}
@@ -617,7 +619,7 @@ function ChatConversation({ session }: { session: SessionSummary }) {
             onDoubleEscape={() => setModal({ kind: "tree" })}
             onCycleModel={() => void call("session:cycleModel", { sessionId: id }, "Could not cycle model")}
             onCycleThinking={() => void call("session:cycleThinking", { sessionId: id }, "Could not cycle thinking")}
-            commandsVersion={commandsVersion}
+            commandsVersion={session.driver === "shared" && session.status !== "starting" ? commandsVersion : -1}
           />
           <Widgets chat={chat} placement="belowEditor" />
           <StatusBar chat={chat} session={session} metrics={allMetrics} />

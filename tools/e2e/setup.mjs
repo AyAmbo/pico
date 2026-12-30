@@ -201,6 +201,7 @@ try {
   await call("app:refreshPodman");
   const item = page.locator(".s-item").first();
   await item.click();
+  await page.getByRole("button", { name: "Start", exact: true }).click();
   const retry = page.getByRole("button", { name: "Retry", exact: true });
   await retry.waitFor();
   const before = probes();

@@ -2,7 +2,7 @@ import { join } from "node:path";
 import type { ProviderInfo } from "@shared/ipc";
 import type { PiModel } from "@shared/types";
 import { readJsonRaw } from "../core/json-store";
-import { readCredentials, setConfiguredProvider, updateCredentials } from "./credentials";
+import { modelsVersion, readCredentials, setConfiguredProvider, updateCredentials } from "./credentials";
 import { ModelFiles } from "./model-config";
 import { fields, isObject, type CatalogModel } from "@shared/model-config";
 import type { Sandbox } from "./sandbox";
@@ -34,12 +34,18 @@ export const KNOWN_PROVIDERS: KnownProvider[] = [
 ];
 
 export class ProviderService {
+  // Reuse discovery from setup or Settings. The stopped picker never launches a helper.
+  private readonly discovered = new Map<string, { version: string; models: PiModel[] }>();
   readonly files: ModelFiles;
   constructor(
     private readonly sandbox: Sandbox,
     runtime: () => string | null = () => null,
   ) {
     this.files = new ModelFiles(runtime);
+  }
+
+  offline(profileDir: string) {
+    return this.files.offline(profileDir, this.discovered.get(profileDir));
   }
 
   async inventory(profileDir: string) {
@@ -58,6 +64,7 @@ export class ProviderService {
 
   /** Models with usable credentials. pi loads the profile's extensions for this, so it runs sandboxed. */
   async models(profileDir: string): Promise<PiModel[]> {
+    const version = modelsVersion(join(profileDir, "agent"));
     const r = await this.sandbox.pi(profileDir, ["--list-models"], { timeoutMs: 60_000 });
     if (r.code !== 0) throw new Error("pi could not list available models.");
     const { providers } = fields(readJsonRaw(join(profileDir, "agent", "models.json")));
@@ -84,6 +91,7 @@ export class ProviderService {
         input: cols[5] === "yes" ? ["text", "image"] : ["text"],
       });
     }
+    this.discovered.set(profileDir, { version, models: out });
     return out;
   }
 
@@ -130,5 +138,6 @@ export class ProviderService {
       return next;
     });
     setConfiguredProvider(profileDir, provider, !!key);
+    this.discovered.delete(profileDir);
   }
 }

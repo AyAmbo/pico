@@ -181,6 +181,7 @@ try {
   const { id } = await call("sessions:create", { title: "Discovery" });
   await call("container:setOverride", { sessionId: id, override: mockLan(new URL(process.env.MOCK_URL)) });
   await page.locator(".s-item").filter({ hasText: "Discovery" }).first().click();
+  await page.getByRole("button", { name: "Start", exact: true }).click();
   await wait(async () => (await call("sessions:list")).find((s) => s.id === id)?.status === "idle", "startup", 60000);
   await button("Settings").click();
   await button("Providers & models").click();

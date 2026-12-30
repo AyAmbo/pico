@@ -76,6 +76,7 @@ const terminalSend = async (text) => {
 };
 try {
   await page.locator(".s-item").filter({ hasText: "Shared session" }).first().click();
+  await page.getByRole("button", { name: "Start", exact: true }).click();
   await wait(async () => (await status()).status === "idle", "startup", 50000);
   await call("session:setModel", { sessionId, provider: "lan", modelId: "devstral-small" });
   await call("session:setThinking", { sessionId, level: "high" });

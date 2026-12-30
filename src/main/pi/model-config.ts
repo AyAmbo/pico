@@ -15,6 +15,9 @@ import {
 } from "@shared/model-config";
 import { writeText } from "../core/json-store";
 import { assertContainedDir, readNoFollow } from "../core/safe-fs";
+import { profileModels } from "../sessions/model-selection";
+import { modelsVersion } from "./credentials";
+import type { PiModel } from "@shared/types";
 
 const limit = 2_000_000;
 const empty = formatted({ providers: {} });
@@ -46,6 +49,17 @@ const backupPath = (dir: string) => join(dir, "models.previous.json");
 export class ModelFiles {
   private cached?: { path: string; validate: ValidateFunction };
   constructor(private readonly runtime: () => string | null) {}
+
+  /** Opening a conversation must still work with malformed or missing provider settings. */
+  offline(dir: string, discovered?: { version: string; models: PiModel[] }) {
+    try {
+      const { text, settings, agent } = readCurrent(dir);
+      const known = discovered && discovered.version === modelsVersion(agent) ? discovered.models : [];
+      return profileModels(known, parseModels(text), settings);
+    } catch {
+      return profileModels([], { providers: {} }, {});
+    }
+  }
 
   private schema() {
     const root = this.runtime();

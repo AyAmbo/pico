@@ -189,32 +189,18 @@ export function registerIpc(s: Services, windows: WindowManager, ready: Promise<
       sess()
         .controller(id(p.sessionId))
         .respondUi(str(p.requestId, "requestId", 200), obj(p.response) as ExtensionUiResponse),
-    "session:models": async (p) => {
-      const c = sess().controller(id(p.sessionId));
-      type Models = { models: never[] };
-      const result = p.liveOnly ? await c.activeCall<Models>("get_available_models", {}) : await c.rpcCall<Models>("get_available_models");
-      return result.models ?? [];
-    },
-    "session:setModel": async (p) => {
-      await sess()
-        .controller(id(p.sessionId))
-        .rpcCall("set_model", { provider: str(p.provider, "provider", 200), modelId: str(p.modelId, "modelId", 300) });
-    },
-    "session:cycleModel": async (p) => {
-      await sess().controller(id(p.sessionId)).rpcCall("cycle_model");
-    },
-    "session:setThinking": async (p) => {
-      await sess()
-        .controller(id(p.sessionId))
-        .rpcCall("set_thinking_level", { level: token(p.level, "level") });
-    },
-    "session:cycleThinking": async (p) => {
-      await sess().controller(id(p.sessionId)).rpcCall("cycle_thinking_level");
-    },
-    "session:commands": (p) =>
+    "session:models": (p) => sess().controller(id(p.sessionId)).models(),
+    "session:setModel": (p) =>
       sess()
         .controller(id(p.sessionId))
-        .commands(p.start === true),
+        .changeModel({ type: "set_model", provider: str(p.provider, "provider", 200), modelId: str(p.modelId, "modelId", 300) }),
+    "session:cycleModel": (p) => sess().controller(id(p.sessionId)).changeModel({ type: "cycle_model" }),
+    "session:setThinking": (p) =>
+      sess()
+        .controller(id(p.sessionId))
+        .changeModel({ type: "set_thinking_level", level: token(p.level, "level") }),
+    "session:cycleThinking": (p) => sess().controller(id(p.sessionId)).changeModel({ type: "cycle_thinking_level" }),
+    "session:commands": (p) => sess().commands(id(p.sessionId), p.start === true),
     "session:compact": async (p) => {
       await sess()
         .controller(id(p.sessionId))

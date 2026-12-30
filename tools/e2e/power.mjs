@@ -75,6 +75,7 @@ try {
   const bridge = () => read(join(dir, "state/bridge.json"));
   const status = async () => (await call("sessions:list")).find((s) => s.id === sessionId);
   await page.locator(".s-item").filter({ hasText: "Laptop test" }).first().click();
+  await page.getByRole("button", { name: "Start", exact: true }).click();
   await wait(async () => (await status()).status === "idle", "startup", 50000);
   const original = bridge().driverId;
   assert.equal(await blocked(), false);

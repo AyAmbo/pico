@@ -131,7 +131,9 @@ export function TerminalView({ session }: { session: SessionSummary }) {
   return (
     <div className="terminal-view">
       <div className="term-placeholder">
-        {session.branchRecoveryAvailable && session.hostApproved ? (
+        {session.archived ? (
+          <p>Unarchive this session to start pi.</p>
+        ) : session.branchRecoveryAvailable && session.hostApproved ? (
           <BranchRecovery session={session} />
         ) : initializing ? (
           <>

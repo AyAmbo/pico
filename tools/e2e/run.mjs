@@ -7,6 +7,7 @@ const tests = [
   "setup",
   "recovery",
   "cleanup",
+  "on-demand",
   "branch-restore",
   "shared-session",
   "window-recovery",

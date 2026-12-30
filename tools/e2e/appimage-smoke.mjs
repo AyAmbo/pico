@@ -73,6 +73,7 @@ try {
   }
   const s = await page.evaluate(() => window.pico.invoke("sessions:create", { title: "AppImage smoke test" }));
   await page.click(".s-item >> nth=0");
+  await page.getByRole("button", { name: "Start", exact: true }).click();
   for (let i = 0; i < 300; i++) {
     const cur = (await page.evaluate(() => window.pico.invoke("sessions:list"))).find((x) => x.id === s.id);
     if (cur?.status === "idle" || cur?.status === "error") {

@@ -20,8 +20,9 @@ import {
   SquareTerminal,
   Wifi,
 } from "lucide-react";
-import type { PiModel, SessionSummary } from "@shared/types";
+import type { ContainerState, PiModel, SessionSummary } from "@shared/types";
 import { call, invoke } from "../../lib/api";
+import { canStartPi, chooseView } from "../../lib/session-setup";
 import { useApp } from "../../stores/app";
 import { useChat, useChatSession } from "../../stores/chat";
 import { useUi, type SessionTab } from "../../stores/ui";
@@ -95,7 +96,7 @@ function ModelPicker({ s }: { s: SessionSummary }) {
         className="model-pill"
         onClick={(e) => void open(e.currentTarget)}
         title="Model & thinking level (Ctrl+P cycles models, Shift+Tab cycles thinking)"
-        disabled={s.status === "paused"}
+        disabled={s.archived || s.status === "paused" || s.status === "starting" || s.status === "unknown"}
       >
         <span className="ellipsis">{label}</span>
         {live?.thinkingLevel && live.thinkingLevel !== "off" && <span className="model-think">{live.thinkingLevel}</span>}
@@ -112,7 +113,6 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
   const tab = useUi((u) => u.sessionTab[sessionId] ?? "chat");
   const setTab = useUi((u) => u.setSessionTab);
   const mode = useUi((u) => u.viewMode[sessionId] ?? "chat");
-  const setMode = useUi((u) => u.setViewMode);
   const navigate = useUi((u) => u.navigate);
   const load = useChat((c) => c.load);
   const chat = useChatSession(sessionId);
@@ -137,10 +137,17 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
     };
   }, [sessionId, load]);
 
-  // Auto-start pi when the conversation is shown (warm container & model info).
+  // Only the opt-in preference warms a session on arrival. Restoring a window
+  // or pressing Stop in an open session must never cause a new launch.
   useEffect(() => {
-    // Host sessions from elsewhere (imported profiles) never start without the user's approval.
-    if (!reattaching && s && !s.archived && s.hostApproved && s.status === "stopped" && tab === "chat" && state?.runtime.activeVersion) {
+    if (
+      !reattaching &&
+      state?.settings.sessionStartup === "on-open" &&
+      state.runtime.activeVersion &&
+      tab === "chat" &&
+      s?.status === "stopped" &&
+      canStartPi(s)
+    ) {
       void invoke("session:start", { sessionId }).catch(() => undefined);
     }
     // New-session navigation may arrive before the list update. Start on its
@@ -215,7 +222,7 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
     },
     {
       label: "Restart pi",
-      disabled: s.status === "unknown",
+      disabled: s.archived || !s.hostApproved || s.status === "unknown" || s.driver === "none",
       icon: <RefreshCw size={15} />,
       onClick: () => void call("session:restartRuntime", { sessionId }, "Restart failed"),
     },
@@ -283,12 +290,19 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
             </h1>
           )}
           <div className="s-head-sub">
-            <span className={`status-text st-${s.status}`}>{s.restarting ? "Restarting" : s.shellActive ? "Running command" : statusLabel(s.status)}</span>
-            <span className="s-head-badge" title={container ? "Runs in an isolated podman container" : "Runs directly on the host — no isolation"}>
-              {container ? <Box size={12} /> : <Monitor size={12} />}
-              {container ? "container" : "host"}
-            </span>
-            {container && <NetworkBadge sessionId={sessionId} />}
+            {(s.archived || !container || s.restarting || !["stopped", "starting", "paused", "unknown"].includes(s.status)) && (
+              <span className={`status-text st-${s.status}`}>
+                {s.archived ? "Archived" : s.restarting ? "Restarting" : s.shellActive ? "Running command" : statusLabel(s.status)}
+              </span>
+            )}
+            {container ? (
+              <ContainerBadges sessionId={sessionId} />
+            ) : (
+              <span className="s-head-badge" title="Runs directly on the host — no isolation">
+                <Monitor size={12} />
+                host
+              </span>
+            )}
           </div>
         </div>
         <div className="s-head-actions">
@@ -296,10 +310,7 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
           <Segmented
             label="View"
             value={tab === "chat" ? mode : ("none" as "chat")}
-            onChange={(v) => {
-              setTab(sessionId, "chat");
-              setMode(sessionId, v);
-            }}
+            onChange={(v) => chooseView(sessionId, v)}
             options={[
               {
                 value: "chat",
@@ -330,7 +341,20 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
           >
             <MessagesSquare size={17} />
           </button>
-          {s.status === "paused" ? (
+          {s.archived ? (
+            <button className="btn sm" onClick={() => void call("session:update", { sessionId, patch: { archived: false } })}>
+              Unarchive
+            </button>
+          ) : canStartPi(s) ? (
+            <button
+              className="btn sm start-pi"
+              disabled={!state?.runtime.activeVersion}
+              title={container ? "Start pi and the container without sending a message" : "Start pi on the host"}
+              onClick={() => void invoke("session:start", { sessionId }).catch(() => undefined)}
+            >
+              <Play size={14} /> Start
+            </button>
+          ) : s.status === "paused" ? (
             <button className="icon-btn" aria-label="Resume" title="Resume" onClick={() => void call("session:resume", { sessionId }, "Resume failed")}>
               <Play size={17} />
             </button>
@@ -339,21 +363,23 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
               className="icon-btn"
               aria-label="Pause"
               title="Pause (freeze the agent)"
-              disabled={s.status === "stopped" || s.status === "unknown" || s.status === "starting"}
+              disabled={s.driver === "none" || s.status === "unknown" || s.status === "starting"}
               onClick={() => void call("session:pause", { sessionId }, "Pause failed")}
             >
               <Pause size={17} />
             </button>
           )}
-          <button
-            className={`icon-btn stop-btn${stoppable ? " live" : ""}`}
-            aria-label="Stop agent"
-            title="Stop / interrupt (Esc)"
-            disabled={!stoppable}
-            onClick={() => stopNow()}
-          >
-            <Square size={15} />
-          </button>
+          {!canStartPi(s) && !s.archived && (
+            <button
+              className={`icon-btn stop-btn${stoppable ? " live" : ""}`}
+              aria-label="Stop agent"
+              title="Stop / interrupt (Esc)"
+              disabled={!stoppable}
+              onClick={() => stopNow()}
+            >
+              <Square size={15} />
+            </button>
+          )}
           <button className="icon-btn" aria-label="More actions" onClick={(e) => menu.openAt(e.currentTarget)}>
             <MoreHorizontal size={18} />
           </button>
@@ -432,10 +458,19 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
 }
 
 const NET_LABEL: Record<string, string> = { full: "internet", lan: "LAN only", "lan-allowlist": "LAN + allowlist", wireguard: "WireGuard" };
+const CONTAINER_LABEL: Record<ContainerState | "starting", string> = {
+  running: "Running",
+  paused: "Paused",
+  starting: "Starting…",
+  missing: "No container",
+  created: "Stopped",
+  exited: "Stopped",
+  unknown: "Unknown",
+};
 
-/** Shows the network policy the container actually runs with (and a pending change). */
-function NetworkBadge({ sessionId }: { sessionId: string }) {
-  const [info, setInfo] = useState<{ applied: string | null; desired: string; dnsNotice?: string } | null>(null);
+/** Show the actual container state and network policy, including any pending change. */
+function ContainerBadges({ sessionId }: { sessionId: string }) {
+  const [info, setInfo] = useState<{ state: ContainerState; applied: string | null; desired: string; dnsNotice?: string } | null>();
   const s = useApp((st) => st.sessions.find((x) => x.id === sessionId));
   useEffect(() => {
     let alive = true;
@@ -445,12 +480,15 @@ function NetworkBadge({ sessionId }: { sessionId: string }) {
           (i) =>
             alive &&
             setInfo({
+              state: i.state,
               applied: i.appliedNetwork,
               desired: i.effectiveConfig.network,
               dnsNotice: i.dnsStatus?.warning ?? (i.dnsStatus?.source === "fallback" ? "Using backup DNS" : undefined),
             }),
         )
-        .catch(() => undefined);
+        .catch(() => {
+          if (alive) setInfo(null);
+        });
     load();
     const t = setInterval(load, 4000);
     return () => {
@@ -458,17 +496,31 @@ function NetworkBadge({ sessionId }: { sessionId: string }) {
       clearInterval(t);
     };
   }, [sessionId, s?.containerOverride, s?.pendingMountChange, s?.status]);
-  if (!info) return null;
-  const current = info.applied ?? info.desired;
+  const current = info?.applied ?? info?.desired;
+  const state = s?.status === "unknown" || s?.status === "paused" || (s?.status === "starting" && !s.restarting) ? s.status : info?.state;
+  const label = state ? CONTAINER_LABEL[state] : info === undefined ? "Checking…" : "Unknown";
   // Only a network difference counts here (pending folder/credential changes are shown elsewhere).
-  const changing = info.applied != null && info.applied !== info.desired;
+  const changing = info?.applied != null && info.applied !== info.desired;
   return (
-    <span
-      className={`s-head-badge${current === "full" || current === "wireguard" ? "" : " ok"}${changing || info.dnsNotice ? " warn" : ""}`}
-      title={changing ? `Container network: ${NET_LABEL[current]} — switching to ${NET_LABEL[info.desired]}` : (info.dnsNotice ?? "Container network policy")}
-    >
-      <Wifi size={12} /> {NET_LABEL[current] ?? current}
-      {changing && <> → {NET_LABEL[info.desired]}</>}
-    </span>
+    <>
+      <span
+        className={`s-head-badge container-status ${state === "running" ? "ok" : state === "starting" ? "accent" : ""}`}
+        title={state === "missing" ? "The container will be created when pi starts." : "Container status"}
+      >
+        <Box size={12} />
+        {label}
+      </span>
+      {info && current && (
+        <span
+          className={`s-head-badge${current === "full" || current === "wireguard" ? "" : " ok"}${changing || info.dnsNotice ? " warn" : ""}`}
+          title={
+            changing ? `Container network: ${NET_LABEL[current]} — switching to ${NET_LABEL[info.desired]}` : (info.dnsNotice ?? "Container network policy")
+          }
+        >
+          <Wifi size={12} /> {NET_LABEL[current] ?? current}
+          {changing && <> → {NET_LABEL[info.desired]}</>}
+        </span>
+      )}
+    </>
   );
 }

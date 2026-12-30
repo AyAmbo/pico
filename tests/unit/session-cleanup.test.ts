@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, it, expect, vi, onTestFinished } from "vitest";
 import { cleanupSettings, DEFAULT_CLEANUP, type CleanupSettings } from "@shared/cleanup";
 import { SettingsStore } from "../../src/main/app/settings";
+import { profileModels } from "../../src/main/sessions/model-selection";
 import { Podman, type PodmanContainer, type PodmanState } from "../../src/main/container/podman";
 import { ContainerRuntime } from "../../src/main/container/runtime";
 import { containerName, networkName } from "../../src/main/sessions/launch";
@@ -44,6 +45,8 @@ async function setup(options: CleanupSettings = both) {
   const sessions = new SessionService({
     ownerTag: owner,
     settings: () => settings,
+    emit: vi.fn(),
+    offlineModels: () => profileModels([], { providers: {} }, {}),
     resources: { refresh: async () => {} },
     sessionsChanged: vi.fn(),
     policy: { containerEffective: () => ({ idleStopMinutes: 0 }) },
@@ -59,6 +62,32 @@ async function setup(options: CleanupSettings = both) {
 }
 
 describe("optional session cleanup", () => {
+  it("uses on-demand startup on upgrade and saves the opt-in locally", () => {
+    const path = join(fixtureDir(), "app.json");
+    for (const previous of [{}, { sessionStartup: "unexpected" }]) {
+      writeFileSync(path, JSON.stringify(previous));
+      expect(new SettingsStore(path).get().sessionStartup).toBe("on-demand");
+    }
+    new SettingsStore(path).update({ sessionStartup: "on-open" });
+    expect(new SettingsStore(path).get().sessionStartup).toBe("on-open");
+  });
+
+  it("protects the open view without resetting either cutoff when the user leaves", async () => {
+    const { sessions, store, meta, exec } = await setup();
+    const c = sessions.controller("old");
+    c.open();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(store.get("old")?.archived).toBe(false);
+    expect(exec).not.toHaveBeenCalled();
+    c.close();
+    expect(store.get("old")?.lastUsedAt).toBeUndefined();
+    expect(store.get("old")?.lastViewedAt).toBe(new Date().toISOString());
+    sessions.scheduleCleanup(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(store.get("old")).toMatchObject({ archived: true, updatedAt: meta.updatedAt });
+    expect(exec.mock.calls.map(([args]) => args)).toEqual([["rm", row().id]]);
+  });
+
   it("defaults to off and persists valid choices separately from imported profiles", async () => {
     expect(DEFAULT_CLEANUP).toEqual({ autoArchive: false, archiveHours: 42, autoDelete: false, deleteDays: 14 });
     const path = join(fixtureDir(), "app.json");

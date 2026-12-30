@@ -76,6 +76,7 @@ try {
   a = (await call("sessions:create", { title: "Review screenshots" })).id;
   b = (await call("sessions:create", { title: "Data model" })).id;
   await select(a);
+  await page.getByRole("button", { name: "Start", exact: true }).click();
   await settled(a);
   await prompt(a, "Show pico tools");
   assert.match(history(a), /Active tools = \. No guide/);
@@ -245,8 +246,9 @@ try {
   await wait(async () => (await call("sessions:list")).length === 3, "promote side chat");
   assert.equal((await call("side:chat", { sessionId: a, profileId, action: { kind: "list" } })).chats.length, 2);
   const promoted = (await call("sessions:list")).find((s) => s.id !== a && s.id !== b).id;
-  await settled(promoted);
-  assert.ok(history(promoted).includes("A separate side answer."));
+  await page.locator(".container-status").filter({ hasText: "No container" }).waitFor();
+  assert.equal((await status(promoted)).status, "stopped");
+  await wait(() => history(promoted).includes("A separate side answer."), "open promoted history");
   assert.ok(!history(promoted).includes("Is it stuck?"));
 
   assert.deepEqual(errors, []);

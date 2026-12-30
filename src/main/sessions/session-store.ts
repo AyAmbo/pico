@@ -60,6 +60,7 @@ function sanitize(raw: unknown, id: string): SessionMeta | null {
     createdAt: created,
     updatedAt: date(m.updatedAt) ?? created,
     lastUsedAt: date(m.lastUsedAt),
+    lastViewedAt: date(m.lastViewedAt),
     archived: m.archived === true,
     pinned: m.pinned === true,
     unread: m.unread === true,

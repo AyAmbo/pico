@@ -6,6 +6,16 @@ Use **Ctrl+N** for a new session and **Ctrl+K** to find an existing one. Pin con
 
 To archive inactive sessions or reclaim space from stopped containers, set up [automatic cleanup](CONTAINERS.md#automatic-cleanup) in **Settings → Sessions**.
 
+## Starting a session
+
+**On demand** is the default for new and existing sessions. Read a conversation, review side chats and metrics, browse the workspace or change access without starting pi. Opening an active session reconnects to the same process.
+
+The header shows **No container** after deletion or before the first launch. **Stopped** means the container still exists. You can choose a model and thinking level in either state. Pico saves the selection for the next start. The list uses profile settings and recently discovered models. Start pi to see the live list from extensions.
+
+Sending a message or side question, running a command that needs pi, or selecting **Terminal** starts pi and creates or resumes the container. The first request can take longer. Use **Start** in the header to prepare it in advance. Returning to a saved Terminal tab leaves a stopped session alone.
+
+To start pi as soon as you open a conversation, set **Settings → Sessions → Start pi → When opening a session**. This applies across profiles in this installation. Archived sessions stay stopped until you unarchive them.
+
 ## Chat and terminal
 
 Click **Chat** or **Terminal**, or press **Ctrl+J**. You can start a prompt in one view, switch while

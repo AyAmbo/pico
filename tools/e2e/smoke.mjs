@@ -22,6 +22,7 @@ try {
   const s = await page.evaluate((rt) => window.pico.invoke("sessions:create", { runtime: rt }), runtime);
   await page.evaluate(() => 0);
   await page.click(`.s-item >> nth=0`);
+  await page.getByRole("button", { name: "Start", exact: true }).click();
   console.log("session", s.id);
   await page.waitForSelector(".composer textarea:not([disabled])", { timeout: 300_000 });
   // wait until started (idle) — image build may take a while

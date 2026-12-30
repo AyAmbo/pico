@@ -83,6 +83,7 @@ try {
       .join(""),
   );
   await page.locator(".s-item").filter({ hasText: "Branch check" }).first().click();
+  await page.getByRole("button", { name: "Start", exact: true }).click();
   await waitFor(async () => (await summary()).status === "idle", "Initial chat did not start");
   for (const position of ["before", "at"]) {
     const fork = await session("fork", { entryId: "u1", position });

@@ -1,6 +1,7 @@
 import { modelEndpoints } from "@shared/model-config";
 import type { CleanupSettings } from "@shared/cleanup";
 import { cleanupDue, stoppedPair } from "./cleanup";
+import type { ProfileModels } from "./model-selection";
 import { AgentAccess } from "./agent-access";
 import { updateGuide } from "./guide";
 import { TemplateStore, type TemplateImages } from "../container/templates";
@@ -15,6 +16,7 @@ import type {
   ContainerConfig,
   CreateSessionInput,
   Grant,
+  PiCommand,
   PolicyOverride,
   Profile,
   RuntimeKind,
@@ -71,6 +73,7 @@ export interface SessionServiceDeps {
   resources: ResourceService;
   policy: PolicyService;
   settings: () => AppSettings;
+  offlineModels: (profileDir: string) => ProfileModels;
   execPath: string;
   ownerTag: string;
   unverified?(name: string): boolean;
@@ -360,6 +363,7 @@ export class SessionService {
   private host(ctx: ProfileCtx): ControllerHost {
     return {
       plan: (meta) => this.planFor(meta, ctx),
+      offlineModels: () => this.d.offlineModels(ctx.profileDir),
       pico: async (c, tool, args, valid) => {
         if (!this.access || this.store !== ctx.store) throw Error("Profile closed");
         return this.access.request(c, tool, args, valid);
@@ -741,6 +745,26 @@ export class SessionService {
   reloadSkills(): void {
     this.d.resources.reloadSkills(this.ctx().profileDir);
     for (const c of this.controllers.values()) c.refreshPolicy();
+  }
+
+  /** Offer completions from the profile without loading extension code in a stopped session. */
+  async commands(sessionId: string, start: boolean): Promise<PiCommand[]> {
+    const c = this.controller(sessionId);
+    if (start || c.currentDriver !== "none") return c.commands(start);
+    const { inventory, effective } = this.permissionTree(sessionId);
+    const extensions = new Set(inventory.extensions.filter((e) => effective.extensions[e.id] ?? e.enabledInPi).map((e) => e.id));
+    extensions.add(CORE_EXTENSION_ID);
+    const commands: PiCommand[] = [];
+    for (const { name, description, extensionId } of inventory.commands) {
+      if (extensions.has(extensionId)) commands.push({ name, description, source: "extension" });
+    }
+    for (const skill of inventory.skills) {
+      if (effective.skills[skill.id] ?? skill.enabledInPi) commands.push({ name: "skill:" + skill.name, description: skill.description, source: "skill" });
+    }
+    for (const prompt of inventory.prompts) {
+      if (effective.prompts[prompt.id] ?? prompt.enabledInPi) commands.push({ name: prompt.name, source: "prompt" });
+    }
+    return commands;
   }
 
   permissionTree(sessionId: string | null): PermissionTree {

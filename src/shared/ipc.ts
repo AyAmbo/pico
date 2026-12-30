@@ -193,7 +193,7 @@ export interface IpcRequests {
   "session:resume": [{ sessionId: string }, void];
   "session:bash": [{ sessionId: string; command: string; excludeFromContext: boolean; requestId: string }, { exitCode: number | null; output: string }];
   "session:uiResponse": [{ sessionId: string; requestId: string; response: ExtensionUiResponse }, void];
-  "session:models": [{ sessionId: string; liveOnly?: boolean }, PiModel[]];
+  "session:models": [{ sessionId: string }, PiModel[]];
   "session:setModel": [{ sessionId: string; provider: string; modelId: string }, void];
   "session:cycleModel": [{ sessionId: string }, void];
   "session:setThinking": [{ sessionId: string; level: string }, void];

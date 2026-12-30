@@ -106,6 +106,7 @@ try {
   await page.getByLabel("Default for new sessions").selectOption("standard");
   await wait(async () => (await call("templates:list")).defaultId === "standard");
   await page.locator(".s-item").filter({ hasText: "Image research" }).click();
+  await page.getByRole("button", { name: "Start", exact: true }).click();
   await active(id);
   const original = await worker(id);
   await bash(
@@ -153,9 +154,11 @@ convert -version`,
   await button("Create session").click();
   await wait(async () => (await sessions()).some((s) => s.template?.id === "minimal"));
   const other = (await sessions()).find((s) => s.template?.id === "minimal").id;
+  await page.getByRole("button", { name: "Start", exact: true }).click();
   await active(other);
   await bash(other, "test ! -e ~/.local/bin/marker && test ! -x /usr/bin/convert");
   await page.locator(".s-item").filter({ hasText: "Legacy environment" }).click();
+  await page.getByRole("button", { name: "Start", exact: true }).click();
   await active("legacy14");
   assert.equal((await status("legacy14")).template, undefined);
   const legacyId = await worker("legacy14");
