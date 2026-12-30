@@ -2,6 +2,15 @@
 
 [pico home](README.md) · [Guides](docs/README.md) · [Screenshots](docs/GALLERY.md)
 
+## 0.1.30 · 30 December 2026
+
+**[Keep your work when switching views](docs/WORKSPACE.md).** Return to unsaved file edits from **Files → Unsaved** while the window stays open. If a send fails after you leave Chat, your text and images return to that session alongside any new draft.
+
+- Markdown links open relative to their document. Reported edits open the exact filename, including literal percent signs. Wildcards keep their stars in chat.
+- Saving preserves file permissions and mixed line endings. Refresh, image retry and the Git summary reflect current files. Deleted previews close.
+- Read cited lines at 200% zoom, remove quoted excerpts separately and see when the 10-image limit skips attachments.
+- Search the entire text of an earlier prompt, including words beyond the preview.
+
 ## 0.1.29 · 30 December 2026
 
 **[File links in saved chats](docs/WORKSPACE.md#follow-a-file-link).** Pico checks which paths exist and are accessible before making them clickable. Patterns such as `car-*.png`, expressions and missing files stay readable as text.

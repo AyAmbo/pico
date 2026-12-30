@@ -1,10 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, mkdirSync, symlinkSync } from "node:fs";
+import { chmodSync, statSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, mkdirSync, symlinkSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appearance, bindings, normalizePair, builtins } from "@shared/appearance";
-import { fileReference, resolveReference, reportedEdits } from "@shared/review";
+import { editedText, fileReference, resolveReference, reportedEdits } from "@shared/review";
 import { possibleSecret, promptSources } from "@shared/drafts";
 import { aggregate } from "@shared/metrics";
 import type { RenderItem } from "@shared/chat-model";
@@ -29,6 +29,35 @@ describe("workspace review", () => {
     expect(resolveReference([root, grant], "/grants/library-2/foo")).toBeUndefined();
     expect(resolveReference([root], "/grants/library/foo")).toBeUndefined();
     expect(resolveReference([root, grant], "foo")?.root.id).toBe("workspace");
+  });
+  it("keeps literal paths distinct from links and resolves siblings under the containing root", () => {
+    const source = { root: grant, rel: "docs/guide.md" };
+    expect(fileReference("manual%20draft.md", "tool")?.path).toBe("manual%20draft.md");
+    expect(fileReference("manual%20draft.md", "prose")?.path).toBe("manual%20draft.md");
+    expect(fileReference("50%.md", "prose")?.path).toBe("50%.md");
+    expect(fileReference("a#L2", "tool")).toEqual({ path: "a#L2", line: 1 });
+    expect(fileReference("./manual%20draft.md:2", "url", source)).toEqual({ path: "/grants/library/docs/manual draft.md", line: 2 });
+    expect(fileReference("../notes.md", "url", source)?.path).toBe("/grants/library/notes.md");
+    expect(fileReference("../../notes.md", "url", source)).toBeUndefined();
+    expect(fileReference("../%2e%2e/notes.md", "url", source)).toBeUndefined();
+    expect(fileReference("other.md", "url", { root: { ...grant, file: true }, rel: "" })).toBeUndefined();
+    expect(fileReference("/workspace/app.md", "url", source)?.path).toBe("/workspace/app.md");
+  });
+  it("preserves existing separators and regular permissions on a text replacement", async () => {
+    expect(editedText("one\r\ntwo\r\n", "one\nnew\n")).toBe("one\r\nnew\r\n");
+    expect(editedText("one\ntwo\r\nthree\n", "one\nnew\nthree\n")).toBe("one\nnew\r\nthree\n");
+    expect(editedText("one\ntwo\r\nthree\n", "insert\none\ntwo\nthree\n")).toBe("insert\none\ntwo\r\nthree\n");
+    const dir = mkdtempSync(join(tmpdir(), "pico-mode-"));
+    try {
+      const file = join(dir, "start.sh");
+      writeFileSync(file, "before");
+      chmodSync(file, 0o775);
+      await new FileService().replaceText({ ...root, hostPath: dir }, "start.sh", "after", "before", () => {});
+      expect(statSync(file).mode & 0o777).toBe(0o775);
+      expect(readFileSync(file, "utf8")).toBe("after");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
   it("only offers exact, accessible files and directories in the current session", async () => {
     const dir = mkdtempSync(join(tmpdir(), "pico-links-"));
@@ -59,8 +88,10 @@ describe("workspace review", () => {
       }
       expect(await files.reference(roots, "/workspace")).toMatchObject({ kind: "dir", rel: "", root: ws });
       expect(await files.reference(roots, "/workspace/test/")).toMatchObject({ kind: "dir", rel: "test" });
-      expect(await files.reference(roots, "/grants/library/a%20b.js:2")).toMatchObject({ kind: "file", root: library, rel: "a b.js", line: 2 });
-      expect(await files.reference([ws], "/grants/library/a%20b.js:2")).toBeNull();
+      const ref = fileReference("/grants/library/a%20b.js:2")!;
+      expect(ref.line).toBe(2);
+      expect(await files.reference(roots, ref.path)).toMatchObject({ kind: "file", root: library, rel: "a b.js" });
+      expect(await files.reference([ws], ref.path)).toBeNull();
       const single = { ...grant, hostPath: source, file: true };
       expect(await files.reference([single], single.agentPath)).toMatchObject({ kind: "file", root: single, rel: "" });
       expect(await files.reference([single], single.agentPath + "/child")).toBeNull();
@@ -153,6 +184,13 @@ describe("workspace review", () => {
     } finally {
       rmSync(profile, { recursive: true, force: true });
     }
+  });
+  it("keeps adjacent excerpts independently removable", () => {
+    const draft = "Keep\n> [a.ts:1-1]\n> First\n> [b.ts:2-3]\n> Second\n> Third\n";
+    const refs = promptSources(draft);
+    expect(refs.map((r) => r.label)).toEqual(["a.ts:1-1", "b.ts:2-3"]);
+    expect(refs[1]!.value).toBe("> [b.ts:2-3]\n> Second\n> Third");
+    expect(draft.slice(0, refs[1]!.start) + draft.slice(refs[1]!.end)).toContain("> First");
   });
   it("keeps selection boundaries and session reference names", () => {
     const draft = "Ask @[Other](pico://session/123) about @todo.md\n> [a.ts:4-5]\n> x\n> y\nReview";

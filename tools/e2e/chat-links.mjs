@@ -25,6 +25,13 @@ try {
   mkdirSync(join(workspace, "shots", "inspect"), { recursive: true });
   copyFileSync(new URL("../../docs/screenshots/chat.png", import.meta.url), join(workspace, "shots", "inspect", "car-1.png"));
   writeFileSync(join(workspace, "test", "saved.js"), "First line\nOriginal line\nLast line");
+  writeFileSync(join(workspace, "test", "guide.md"), "[Sibling](notes.md) and [Parent](../notes.md)");
+  writeFileSync(join(shared, "guide.md"), "[Team notes](./notes.md) and [Unavailable](../notes.md)");
+  writeFileSync(join(shared, "notes.md"), "Team copy");
+  writeFileSync(join(workspace, "test", "notes.md"), "Nested copy");
+  writeFileSync(join(workspace, "notes.md"), "Root copy");
+  writeFileSync(join(workspace, "manual%20draft.md"), "Literal percent");
+  writeFileSync(join(workspace, "manual draft.md"), "Space");
   const temporary = join(workspace, "old file.md");
   writeFileSync(temporary, "Temporary");
   const missing = ["/workspace/shots/inspect/car-*.png", "window.GAME", "0.45/0.45", "test/shot.js"];
@@ -35,6 +42,10 @@ try {
     "[Temporary file](old%20file.md) and [deleted](test/shot.js).",
     "![Car screenshot](/workspace/shots/inspect/car-1.png)",
     "[Shared folder](" + grant.agentPath + ") and [shared note](" + grant.agentPath + "/plan.md:2).",
+    "Read [guide](test/guide.md) and [shared guide](" + grant.agentPath + "/guide.md).",
+    "`manual%20draft.md` and [encoded](manual%20draft.md)",
+    "/workspace/test/*.js and /workspace/test/*.md",
+    "**Emphasis** and *normal italics*. **/workspace/test/saved.js** and */workspace/test/*.js*.",
     "A link to [documentation](https://example.org/).",
     "```\ntest/saved.js\n```",
   ].join("\n\n");
@@ -64,13 +75,35 @@ try {
   }
   assert.equal(await md.locator("pre .file-ref").count(), 0);
   assert.equal(await md.getByRole("link", { name: "documentation" }).getAttribute("href"), "https://example.org/");
+  const patterns = md.getByText("/workspace/test/*.js and /workspace/test/*.md", { exact: true });
+  await patterns.waitFor();
+  assert.equal(await patterns.locator(".file-ref").count(), 0);
+  assert.deepEqual(await md.locator("strong").allInnerTexts(), ["Emphasis", "/workspace/test/saved.js"]);
+  assert.deepEqual(await md.locator("em").allInnerTexts(), ["normal italics", "/workspace/test/*.js"]);
   const line = page.locator("dialog .source-lines .current");
   for (const [label, expected] of [
     ["test/saved.js:2", "Original line"],
     ["the last line", "Last line"],
     ["shared note", "Second line"],
+    ["manual%20draft.md", "Literal percent"],
+    ["encoded", "Space"],
   ]) {
     await button(label).click();
+    assert.equal(await line.innerText(), expected);
+    await page.keyboard.press("Escape");
+  }
+
+  for (const [doc, label, expected] of [
+    ["guide", "Sibling", "Nested copy"],
+    ["guide", "Parent", "Root copy"],
+    ["shared guide", "Team notes", "Team copy"],
+  ]) {
+    await button(doc).click();
+    await button("Markdown preview").click();
+    await button(label).waitFor();
+    assert.equal(await button("Unavailable").count(), 0);
+    await button(label).click();
+    await line.filter({ hasText: expected }).waitFor();
     assert.equal(await line.innerText(), expected);
     await page.keyboard.press("Escape");
   }

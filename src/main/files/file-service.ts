@@ -10,6 +10,7 @@ import {
   readFileSync,
   closeSync,
   constants,
+  fchmodSync,
   fstatSync,
   lstatSync,
   mkdirSync,
@@ -24,7 +25,7 @@ import {
 } from "node:fs";
 import { access, lstat, mkdir, readdir, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { fileReference, resolveReference, type FileTarget } from "@shared/review";
+import { validFilePath, resolveReference, type FileTarget } from "@shared/review";
 import type { FileNode, FileRoot, Policy } from "@shared/types";
 import { isApproved } from "../policy/grant-approval";
 import { AGENT } from "../sessions/layout";
@@ -211,10 +212,9 @@ export class FileService {
   }
 
   /** Link discovery only inspects metadata. No file contents, directory scans or workspace creation. */
-  async reference(roots: FileRoot[], value: string): Promise<FileTarget | null> {
-    const ref = fileReference(value);
-    const target = ref && resolveReference(roots, ref.path);
-    if (!ref || !target) return null;
+  async reference(roots: FileRoot[], value: string): Promise<Omit<FileTarget, "line"> | null> {
+    const target = validFilePath(value) && resolveReference(roots, value);
+    if (!target) return null;
     const { root, rel } = target;
     if (rel && (isAbsolute(rel) || rel.split("/").some((part) => !part || part === "."))) return null;
     let parent: Opened | undefined;
@@ -223,9 +223,9 @@ export class FileService {
       const path = parent ? at(parent.fd, basename(rel)) : root.hostPath;
       const st = await lstat(path);
       const kind = st.isDirectory() ? "dir" : st.isFile() ? "file" : null;
-      if (!kind || (kind === "file" && ref.path.endsWith("/"))) return null;
+      if (!kind || (kind === "file" && value.endsWith("/"))) return null;
       await access(path, kind === "dir" ? constants.R_OK | constants.X_OK : constants.R_OK);
-      return { root, rel, kind, line: ref.line };
+      return { root, rel, kind };
     } catch {
       // Old transcripts routinely mention renamed, temporary or no longer shared paths.
       return null;
@@ -315,8 +315,16 @@ export class FileService {
         }
       } else if (previous !== null) throw Error("File was removed.");
       const temp = at(d.fd, ".pico-" + randomUUID());
-      writeFileSync(temp, content, { flag: "wx", mode: st ? st.mode & 0o777 : 0o600 });
+      const fd = openSync(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
       try {
+        try {
+          writeFileSync(fd, content);
+          // Creation applies the process umask. Preserve the existing file's
+          // ordinary mode bits on the new descriptor before replacing it.
+          if (st) fchmodSync(fd, st.mode & 0o777);
+        } finally {
+          closeSync(fd);
+        }
         if (previous === null) {
           linkSync(temp, dest);
           unlinkSync(temp);

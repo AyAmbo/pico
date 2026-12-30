@@ -5,7 +5,8 @@ export function possibleSecret(text: string) {
 }
 
 export function promptSources(text: string) {
-  const pattern = /^> \[([^\n]+)\]\n> [^\n]*(?:\n> [^\n]*)*|@\[([^\n\]]+)\]\(pico:\/\/session\/[\w-]+\)|(?<!\S)@(?:"[^"\n]+"|[^\s]+)|^> \[Paste\]$/gm;
+  const pattern =
+    /^> \[([^\n]+)\]\n> [^\n]*(?:\n> (?!\[[^\n]+\]\n> )[^\n]*)*|@\[([^\n\]]+)\]\(pico:\/\/session\/[\w-]+\)|(?<!\S)@(?:"[^"\n]+"|[^\s]+)|^> \[Paste\]$/gm;
   return [...text.matchAll(pattern)].map((m) => ({
     start: m.index,
     end: m.index + m[0].length,

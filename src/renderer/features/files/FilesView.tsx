@@ -1,4 +1,4 @@
-import { Reader, Checkout, takeTarget, clearTarget } from "./Review";
+import { Reader, Checkout, takeTarget, clearTarget, openInFiles } from "./Review";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronRight, Download, ExternalLink, File, FileText, Folder, FolderPlus, HardDrive, Lock, RefreshCw, Trash2, Upload } from "lucide-react";
 import type { FileTarget } from "@shared/review";
@@ -8,14 +8,45 @@ import { call, invoke, pathForFile } from "../../lib/api";
 import { confirmDialog, promptDialog } from "../../components/dialogs";
 import { Empty, Spinner } from "../../components/primitives";
 import { toast } from "../../stores/ui";
+import { discardDrafts, fileKey, useDraftSession, useFileDrafts } from "./file-drafts";
 import "./files.css";
 
 function folderOf(target: FileTarget) {
   return target.kind === "dir" ? target.rel : target.rel.split("/").slice(0, -1).join("/");
 }
 
+function UnsavedFiles({ id, roots }: { id: string; roots: FileRoot[] }) {
+  const session = useDraftSession(id);
+  const drafts = useFileDrafts();
+  const available = [...drafts.values()].filter(
+    (d) => d.session === session && roots.some((r) => r.id === d.root.id && r.hostPath === d.root.hostPath && r.mode === "rw"),
+  );
+  if (!available.length) return null;
+  return (
+    <select
+      className="select sm unsaved-files"
+      aria-label="Unsaved files"
+      value=""
+      onChange={(e) => {
+        const draft = available[Number(e.target.value)];
+        if (draft) openInFiles(id, { root: draft.root, rel: draft.rel, line: 1, kind: "file" });
+      }}
+    >
+      <option value="" disabled>
+        Unsaved ({available.length})
+      </option>
+      {available.map((d, i) => (
+        <option key={i} value={i}>
+          {d.root.agentPath}/{d.rel}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 export function FilesView({ session }: { session: SessionSummary }) {
   const sid = session.id;
+  const scope = useDraftSession(sid);
   const [roots, setRoots] = useState<FileRoot[]>([]);
   const [target] = useState(() => takeTarget(sid));
   const [root, setRoot] = useState(target?.root.id ?? "workspace");
@@ -23,6 +54,7 @@ export function FilesView({ session }: { session: SessionSummary }) {
   const [nodes, setNodes] = useState<FileNode[] | null>(null);
   const [preview, setPreview] = useState<{ rel: string; name: string; line?: number }>();
   const [revision, refreshGit] = useState(0);
+  const [readTick, refreshReader] = useState(0);
   const [linkTick, follow] = useState(0);
   useEffect(() => {
     function jump() {
@@ -61,7 +93,6 @@ export function FilesView({ session }: { session: SessionSummary }) {
   const listing = useRef(0);
   const load = useCallback(async () => {
     const request = ++listing.current;
-    setNodes(null);
     try {
       const rows = await invoke("files:list", { sessionId: sid, rootId: root, rel });
       if (request === listing.current) setNodes(rows);
@@ -73,11 +104,18 @@ export function FilesView({ session }: { session: SessionSummary }) {
   }, [sid, root, rel]);
 
   useEffect(() => {
+    setNodes(null);
     void load();
     const next = takeTarget(sid);
     setPreview(next?.kind === "file" ? { rel: next.rel, line: next.line, name: next.rel.split("/").pop() || next.root.label } : undefined);
     clearTarget(sid);
   }, [load, sid, linkTick]);
+
+  function refresh() {
+    void load();
+    refreshGit((n) => n + 1);
+    refreshReader((n) => n + 1);
+  }
 
   // Refresh periodically while the agent works.
   useEffect(() => {
@@ -87,6 +125,21 @@ export function FilesView({ session }: { session: SessionSummary }) {
   }, [session.status, load]);
 
   const current = roots.find((r) => r.id === root);
+  // Compare metadata from the listing instead of loading large images on
+  // every poll. An unsaved buffer retains its own original text.
+  const previous = useRef<FileNode | undefined>(undefined);
+  useEffect(() => {
+    if (!nodes || !current || !preview) {
+      previous.current = undefined;
+      return;
+    }
+    const node = nodes.find((n) => n.rel === preview.rel);
+    const old = previous.current;
+    previous.current = node;
+    if (!old || old.rel !== preview.rel) return;
+    if (!node && !useFileDrafts.getState().has(fileKey(scope, current, preview.rel))) setPreview(undefined);
+    else if (!node || node.mtime !== old.mtime || node.size !== old.size) refreshReader((n) => n + 1);
+  }, [nodes, current, preview, scope]);
   const writable = current?.mode === "rw" && !current.file;
   const crumbs = rel ? rel.split("/") : [];
 
@@ -95,7 +148,8 @@ export function FilesView({ session }: { session: SessionSummary }) {
       setRel(n.rel);
       return;
     }
-    setPreview({ rel: n.rel, name: n.name });
+    if (preview?.rel === n.rel) refreshReader((n) => n + 1);
+    else setPreview({ rel: n.rel, name: n.name });
   };
 
   const upload = async (sources: string[]) => {
@@ -138,16 +192,9 @@ export function FilesView({ session }: { session: SessionSummary }) {
             </button>
           ))}
         </div>
+        <UnsavedFiles id={sid} roots={roots} />
         <span className="grow" />
-        <button
-          className="icon-btn"
-          title="Refresh"
-          aria-label="Refresh"
-          onClick={() => {
-            void load();
-            refreshGit((n) => n + 1);
-          }}
-        >
+        <button className="icon-btn" title="Refresh" aria-label="Refresh" onClick={refresh}>
           <RefreshCw size={16} />
         </button>
         <button
@@ -223,11 +270,20 @@ export function FilesView({ session }: { session: SessionSummary }) {
                     aria-label={`Delete ${n.name}`}
                     onClick={async (e) => {
                       e.stopPropagation();
-                      if (
-                        await confirmDialog({ title: `Delete ${n.name}?`, message: "It will be deleted permanently.", confirmLabel: "Delete", danger: true })
-                      ) {
-                        await call("files:delete", { sessionId: sid, rootId: root, rel: n.rel }, "Delete failed");
-                        void load();
+                      const dirty = [...useFileDrafts.getState().values()].filter(
+                        (d) =>
+                          d.session === scope &&
+                          d.root.id === root &&
+                          d.root.hostPath === current?.hostPath &&
+                          (d.rel === n.rel || d.rel.startsWith(n.rel + "/")),
+                      );
+                      const message = dirty.length ? "This will permanently delete the item and discard its unsaved edits." : "It will be deleted permanently.";
+                      if (!(await confirmDialog({ title: `Delete ${n.name}?`, message, confirmLabel: "Delete", danger: true }))) return;
+                      const deleted = await call("files:delete", { sessionId: sid, rootId: root, rel: n.rel }, "Delete failed");
+                      if (deleted?.ok) {
+                        discardDrafts(dirty);
+                        setPreview((p) => (p?.rel === n.rel ? undefined : p));
+                        refresh();
                       }
                     }}
                   >
@@ -242,6 +298,9 @@ export function FilesView({ session }: { session: SessionSummary }) {
           <div className="files-preview">
             <div className="row">
               <b className="ellipsis grow">{preview.name}</b>
+              <button className="icon-btn sm preview-refresh" aria-label="Refresh file" title="Refresh file" onClick={refresh}>
+                <RefreshCw size={15} />
+              </button>
               <button className="btn xs" onClick={() => setPreview(undefined)}>
                 Close
               </button>
@@ -256,6 +315,11 @@ export function FilesView({ session }: { session: SessionSummary }) {
               rel={preview.rel}
               line={preview.line}
               editable
+              refresh={readTick}
+              onSaved={() => {
+                void load();
+                refreshGit((n) => n + 1);
+              }}
               close={() => setPreview(undefined)}
             />
           </div>

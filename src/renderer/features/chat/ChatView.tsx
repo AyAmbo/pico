@@ -34,7 +34,8 @@ import {
   UserMessage,
 } from "./Messages";
 import { Notices, QueueChips, StatusBar, Widgets } from "./Dock";
-import { Composer, setComposerDraft } from "./Composer";
+import { Composer } from "./Composer";
+import { setComposerDraft } from "./composer-draft";
 import { ChangelogModal, ForkModal, HotkeysModal, ModelModal, SessionInfoModal, TreeModal, type ChatModal } from "./ChatModals";
 import { useAllMetrics } from "./useAllMetrics";
 import "./chat.css";

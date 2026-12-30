@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { MAX_LINKS_PER_CHECK, fileReference, type FileTarget } from "@shared/review";
+import { MAX_LINKS_PER_CHECK, fileReference, type FileTarget, type DocumentPath } from "@shared/review";
 import { useApp } from "../../stores/app";
 import { toast } from "../../stores/ui";
 import { invoke } from "../../lib/api";
@@ -82,12 +82,12 @@ function linkChecks(profileId: string, sessionId: string) {
         document.removeEventListener("visibilitychange", refresh);
       };
     },
-    async open(path: string) {
+    async open(path: string, line: number) {
       // A file can be removed or a grant revoked since the last visible check.
       const seq = ++request;
       const [target] = await check([path]).catch(() => []);
       if (seq !== request) return;
-      if (target) window.dispatchEvent(new CustomEvent("pico-file", { detail: { sessionId, target } }));
+      if (target) window.dispatchEvent(new CustomEvent("pico-file", { detail: { sessionId, target: { ...target, line } } }));
       else {
         for (const c of elements.values()) if (c.path === path) c.update(null);
         toast("warning", "Path no longer available", "The file or folder moved, was deleted or is no longer shared.");
@@ -96,6 +96,7 @@ function linkChecks(profileId: string, sessionId: string) {
   };
 }
 
+export const DocumentSource = createContext<DocumentPath | undefined>(undefined);
 const Links = createContext<ReturnType<typeof linkChecks> | null>(null);
 export function FileLinks({ sessionId, children }: { sessionId?: string; children: ReactNode }) {
   const profileId = useApp((s) => s.state?.activeProfile?.id);
@@ -104,25 +105,33 @@ export function FileLinks({ sessionId, children }: { sessionId?: string; childre
   return <Links.Provider value={checks}>{children}</Links.Provider>;
 }
 
-export function FileLink({ path, children }: { path: string; children?: ReactNode }) {
+export function FileLink({ path, children, kind = "prose", offset }: { path: string; children?: ReactNode; kind?: "url" | "prose" | "tool"; offset?: number }) {
   const checks = useContext(Links);
-  const label = children ?? path;
-  return checks && fileReference(path) ? (
-    <CheckedLink key={path} checks={checks} path={path}>
+  const source = useContext(DocumentSource);
+  const ref = checks && fileReference(path, kind, source);
+  const line = offset && Number.isSafeInteger(offset) && offset > 0 ? offset : (ref?.line ?? 1);
+  const label = children ?? (offset ? path + ":" + line : path);
+  return checks && ref ? (
+    <CheckedLink key={ref.path} checks={checks} path={ref.path} line={line}>
       {label}
     </CheckedLink>
   ) : (
     <>{label}</>
   );
 }
-function CheckedLink({ checks, path, children }: { checks: ReturnType<typeof linkChecks>; path: string; children: ReactNode }) {
+function CheckedLink({ checks, path, line, children }: { line: number; checks: ReturnType<typeof linkChecks>; path: string; children: ReactNode }) {
   const el = useRef<HTMLSpanElement>(null);
   const [kind, update] = useState<FileTarget["kind"] | null>(null);
   useEffect(() => checks.watch(el.current!, path, update), [checks, path]);
   return (
     <span ref={el}>
       {kind ? (
-        <button type="button" className="file-ref" title={kind === "dir" ? "Open folder in Files · " + path : path} onClick={() => void checks.open(path)}>
+        <button
+          type="button"
+          className="file-ref"
+          title={kind === "dir" ? "Open folder in Files · " + path : path}
+          onClick={() => void checks.open(path, line)}
+        >
           {children}
         </button>
       ) : (

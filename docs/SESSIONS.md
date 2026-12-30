@@ -57,12 +57,13 @@ Open a thinking block to pause automatic scrolling. It stays expanded and keeps 
 
 Use the menu at the top right of Chat for **Compact** (also fold earlier steps during a run) or **Detailed** (show each step). The display preference applies across sessions. Changing the view leaves the transcript and model context intact.
 
-Chat initially shows up to 24 recent prompts since the latest compaction. Select **Load earlier messages** at the top for another page. The prompt counter opens a searchable list across the active branch. The marks on the right preview prompts on hover and jump on click. Long histories show a sample of marks. Use the list for any prompt. Chat keeps your place, draft and expanded turns when you visit Terminal.
+Chat initially shows up to 24 recent prompts since the latest compaction. Select **Load earlier messages** at the top for another page. The prompt counter opens a list that searches the full text of every prompt on the active branch. Long matches show the words around your search term. The marks on the right preview prompts on hover and jump on click. Long histories show a sample of marks. Use the list for any prompt. Chat keeps your place, draft and expanded turns when you visit Terminal.
 
 **Working** counts active time. Thinking, tools and compaction have their own timers. Pauses and input waits are shown separately. After 15 seconds of quiet, the timer shows how long ago activity was observed.
 
 ## Images and history
 
+- Attach up to 10 images per message. Pico tells you how many it skipped if you select more than fit. Remove an image to make room or send the others in a second message.
 - Click an image in a message or tool result to enlarge it. Use the wheel or zoom controls to scale it, and drag to inspect another area.
 - If a preview is missing or cannot be decoded, click **Retry preview**. A damaged or unsupported file may need to be opened or converted separately.
 - Chat uploads are saved at their original resolution. Pi gets a file path alongside the inline attachment, so tools can inspect or crop the original.

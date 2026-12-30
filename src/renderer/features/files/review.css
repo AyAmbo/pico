@@ -101,7 +101,7 @@
   min-height: 0;
 }
 .files {
-  container-type: inline-size;
+  container-type: size;
 }
 @container (max-width:680px) {
   .files-main {
@@ -112,5 +112,37 @@
   }
   .files-preview {
     flex: 1 1 70%;
+  }
+}
+.unsaved-files {
+  max-width: 10em;
+}
+.files .preview-refresh {
+  display: none;
+}
+.reader .source-lines {
+  min-height: calc(3.2 * var(--code-size) + 16px);
+}
+.reader textarea {
+  min-height: 4.5em;
+}
+.files {
+  overflow: auto;
+}
+.files-main {
+  min-height: 120px;
+}
+/* Use the whole pane for the document on short windows. Close reveals
+   the file list and its navigation again. */
+@container (height < 430px) {
+  .files:has(.files-preview) :is(.files-top, .crumbs, .checkout, .checkout-warning, .files-list) {
+    display: none;
+  }
+  .files .preview-refresh {
+    display: inline-flex;
+  }
+  .files .files-preview {
+    flex: 1;
+    padding: 8px;
   }
 }

@@ -10,21 +10,44 @@ export interface FileTarget {
 
 export const MAX_LINKS_PER_CHECK = 64;
 
-/** Parse a candidate only. A path in a transcript is not evidence that a file exists. */
-export function fileReference(value: string) {
+export type DocumentPath = { root: FileRoot; rel: string };
+export function validFilePath(path: string) {
+  return !!path && path.length <= 4000 && !/[:\\*?\0\r\n]/.test(path) && !path.startsWith("//") && !path.split("/").includes("..");
+}
+
+/** Decode Markdown destinations exactly once. Prose and tool arguments
+ * already contain filenames. A tool path can even end in a literal #L1. */
+export function fileReference(value: string, kind: "url" | "prose" | "tool" = "url", source?: DocumentPath) {
   if (value.length > 4000) return;
-  const match = /^(.+?)(?::(\d+)(?::\d+|-\d+)?|#L(\d+)(?:-L?\d+)?)?$/.exec(value.trim());
-  if (!match) return;
-  let path = match[1]!;
-  try {
-    path = decodeURIComponent(path);
-  } catch {
-    return;
+  let path = value,
+    line = 1;
+  if (kind !== "tool") {
+    const match = /^(.+?)(?::(\d+)(?::\d+|-\d+)?|#L(\d+)(?:-L?\d+)?)?$/.exec(value.trim());
+    if (!match) return;
+    path = match[1]!;
+    const n = Number(match[2] ?? match[3]);
+    if (Number.isSafeInteger(n) && n > 0) line = n;
   }
-  path = path.replace(/^\.\//, "");
-  if (!path || /[:\\*?\0\r\n]/.test(path) || path.startsWith("//") || path.split("/").includes("..")) return;
-  const line = Number(match[2] ?? match[3]);
-  return { path, line: Number.isSafeInteger(line) && line > 0 ? line : 1 };
+  if (kind === "url") {
+    try {
+      path = decodeURIComponent(path);
+    } catch {
+      return;
+    }
+  }
+  if (source && path && !path.startsWith("/")) {
+    if (source.root.file) return;
+    const parts = source.rel.split("/").slice(0, -1);
+    for (const part of path.split("/")) {
+      if (part === "..") {
+        if (!parts.length) return;
+        parts.pop();
+      } else if (part && part !== ".") parts.push(part);
+    }
+    path = [source.root.agentPath, ...parts].join("/") + (path.endsWith("/") ? "/" : "");
+  } else path = path.replace(/^\.\//, "");
+  if (!validFilePath(path)) return;
+  return { path, line };
 }
 export function resolveReference(roots: FileRoot[], path: string) {
   path = path.replace(/\/+$/, "");
@@ -62,4 +85,23 @@ export function reportedEdits(items: RenderItem[]) {
   }
   flush();
   return edits;
+}
+
+/** Textareas expose LF only. Retain the actual separators in the unchanged
+ * prefix and suffix, including when a line is inserted in a mixed file. */
+export function editedText(previous: string, value: string) {
+  if (!previous.includes("\r")) return value;
+  const endings = previous.match(/\r\n?|\n/g)!;
+  if (endings.every((e) => e === endings[0])) return value.replaceAll("\n", endings[0]!);
+  const before = previous.split(/\r\n?|\n/);
+  const after = value.split("\n");
+  let suffix = 0;
+  while (suffix < Math.min(before.length, after.length) - 1 && before.at(-suffix - 1) === after.at(-suffix - 1)) suffix++;
+  return after
+    .map((line, i) => {
+      if (i === after.length - 1) return line;
+      const index = i >= after.length - 1 - suffix ? i + before.length - after.length : i;
+      return line + (endings[index] ?? endings.at(-1));
+    })
+    .join("");
 }

@@ -49,6 +49,7 @@ xvfb-run -a node tools/e2e/recovery.mjs "$image"
 xvfb-run -a node tools/e2e/cleanup.mjs "$image"
 xvfb-run -a node tools/e2e/on-demand.mjs "$image"
 xvfb-run -a node tools/e2e/workspace-review.mjs "$image"
+xvfb-run -a node tools/e2e/workspace-reliability.mjs "$image"
 xvfb-run -a node tools/e2e/chat-links.mjs "$image"
 xvfb-run -a node tools/e2e/appimage-smoke.mjs "$image" "$scratch/package"
 xvfb-run -a node tools/e2e/shared-session.mjs "$image"
@@ -78,6 +79,8 @@ The on-demand test checks Podman after browsing new, stopped and deleted session
 The chat links test reopens saved history after a restart. Set `PICO_PREVIOUS_IMAGE` to an earlier AppImage to create the original session with that version. Verify plain text for missing paths, file and directory navigation, screenshot zoom, deletion and revocation without starting pi.
 
 The workspace review test checks file links, quotes, edit conflicts, text stashes and copying a session setup while pi stays stopped. Verify palette import and export, custom shortcuts and the theme gallery at 100%, 140% and 200% zoom. Check queue changes in the shared session test and pending approvals after navigation in the side work test.
+
+The workspace reliability test checks unsaved edits across navigation, disk changes, permissions and line endings, image retry, separate quotes and visible source lines at high zoom. Check the actual contents of linked files in the chat links test. The window recovery test also checks text and image recovery when a send fails after leaving Chat.
 
 The packaged test copies the AppImage into a separate temporary installation. Set `PICO_TEST_PI_UPDATE` to another published pi version to install it with Podman, switch back to the bundled version, reselect the download and start a session. Include a rootless run with `PICO_TEST_FUSE=1` to verify that Podman can run the packaged installer from the mounted AppImage. Set `PICO_TEST_EXTENSION=1` to install and remove a pinned registry extension in the temporary profile. The window test deliberately crashes and freezes its own renderer.
 

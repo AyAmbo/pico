@@ -1,7 +1,7 @@
 {
   "name": "pico",
   "productName": "pico",
-  "version": "0.1.29",
+  "version": "0.1.30",
   "description": "A portable desktop app for the pi coding agent: chat + terminal, container sessions, permissions, profiles and metrics.",
   "license": "MIT",
   "author": "pico contributors",

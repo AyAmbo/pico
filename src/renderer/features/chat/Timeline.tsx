@@ -47,7 +47,12 @@ function PromptList({ prompts, go, close }: { prompts: PromptMark[]; go: (p: Pro
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(100);
   const match = query.trim().toLowerCase();
-  const found = prompts.filter((p) => p.label.toLowerCase().includes(match)).reverse();
+  const found = prompts.filter((p) => !match || p.text.toLowerCase().includes(match)).reverse();
+  function snippet(p: PromptMark) {
+    if (!match || p.label.toLowerCase().includes(match)) return p.label;
+    const start = Math.max(0, p.text.toLowerCase().indexOf(match) - 70);
+    return (start ? "…" : "") + p.text.slice(start, start + 320);
+  }
   return (
     <Modal title="Jump to prompt" onClose={close}>
       <input
@@ -64,7 +69,7 @@ function PromptList({ prompts, go, close }: { prompts: PromptMark[]; go: (p: Pro
         {found.length === 0 && <p className="muted">No matching prompts.</p>}
         {found.slice(0, limit).map((p) => (
           <button key={p.key} onClick={() => go(p)}>
-            {p.label}
+            {snippet(p)}
           </button>
         ))}
         {found.length > limit && (
@@ -265,7 +270,7 @@ export function Timeline({
                 <p>Successful edit and write tools only. Links open files that are still available.</p>
                 {Array.from(edits.get(item.key)!, (path) => (
                   <div key={path}>
-                    <FileLink path={path} />
+                    <FileLink kind="tool" path={path} />
                   </div>
                 ))}
               </details>

@@ -1,5 +1,6 @@
 import { FileLink } from "../files/FileLink";
-import { fileReference } from "@shared/review";
+import { markdownGlobs } from "./markdown-globs";
+import type { PluggableList } from "unified";
 import { ChatImage } from "./ChatImage";
 import { memo, useState, type ReactNode } from "react";
 import { useUi } from "../../stores/ui";
@@ -42,11 +43,14 @@ export function CopyButton({ text, label = "Copy" }: { text: string; label?: str
 
 const pageLink = /^pico:\/\/open\/(container|permissions|access|files|templates)$/;
 const sessionLink = /^pico:\/\/session\/([\w-]+)$/;
+function localLink(url: string) {
+  return !url.startsWith("#") && !url.startsWith("//") && /^[^:]+(?::\d+(?::\d+|-\d+)?)?$/.test(url);
+}
 function urlTransform(url: string) {
-  return fileReference(url) || pageLink.test(url) || sessionLink.test(url) ? url : defaultUrlTransform(url);
+  return localLink(url) || pageLink.test(url) || sessionLink.test(url) ? url : defaultUrlTransform(url);
 }
 function looksLikePath(value: string) {
-  return value.length <= 4000 && !value.includes("\n") && /\/|\.[\w-]+(?::\d+(?::\d+|-\d+)?|#L\d+(?:-L?\d+)?)?$/.test(value) && !!fileReference(value);
+  return value.length <= 4000 && !value.includes("\n") && /\/|\.[\w-]+(?::\d+(?::\d+|-\d+)?|#L\d+(?:-L?\d+)?)?$/.test(value) && !/[*?]/.test(value);
 }
 // Link bare file locations in prose only. Leave commands, URLs and fenced code untouched.
 function locations(node: ReactNode): ReactNode {
@@ -96,7 +100,12 @@ const components: Components = {
     return <code className={className}>{children}</code>;
   },
   a({ href, children }) {
-    if (href && !href.startsWith("#") && fileReference(href)) return <FileLink path={href}>{textOfNode(children) || href}</FileLink>;
+    if (href && localLink(href))
+      return (
+        <FileLink path={href} kind="url">
+          {textOfNode(children) || href}
+        </FileLink>
+      );
     const target = pageLink.exec(href ?? "")?.[1],
       sessionId = sessionLink.exec(href ?? "")?.[1];
     if (target || sessionId)
@@ -139,21 +148,27 @@ const components: Components = {
   img({ src, alt }) {
     // Remote images are blocked by CSP; show the alt text with the link instead.
     if (typeof src === "string" && /^(data:|blob:)/.test(src)) return <ChatImage src={src} alt={alt || "Image"} />;
-    if (typeof src === "string" && fileReference(src)) return <FileLink path={src}>{alt || src}</FileLink>;
+    if (typeof src === "string" && localLink(src))
+      return (
+        <FileLink path={src} kind="url">
+          {alt || src}
+        </FileLink>
+      );
     return <span className="md-img-alt">[image: {alt || src}]</span>;
   },
 };
 
-const remark = [remarkGfm, remarkMath];
 const rehype = [rehypeKatex, [rehypeHighlight, { detect: false, ignoreMissing: true }]] as never;
 
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
   const math = useApp((s) => s.state?.settings.appearance.math !== false);
+  const remark: PluggableList = [remarkGfm, [markdownGlobs, text]];
+  if (math) remark.push(remarkMath);
   return (
     <div className="md">
       <ReactMarkdown
         urlTransform={urlTransform}
-        remarkPlugins={math ? remark : [remarkGfm]}
+        remarkPlugins={remark}
         rehypePlugins={math ? rehype : ([[rehypeHighlight, { detect: false, ignoreMissing: true }]] as never)}
         components={components}
       >

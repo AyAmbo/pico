@@ -55,6 +55,19 @@ describe("chat timeline", () => {
     expect(prompts[0]?.label).toBe("Question 0");
     expect(prompts.at(-1)?.index).toBe(path.length - 1);
   });
+  it("keeps the complete prompt for search across text blocks", () => {
+    const { prompts } = promptIndex([
+      entry(1, {
+        role: "user",
+        content: [
+          { type: "text", text: "x".repeat(450) },
+          { type: "text", text: "Neptune" },
+        ],
+      }),
+    ]);
+    expect(prompts[0]?.label).toHaveLength(320);
+    expect(prompts[0]?.text).toContain("Neptune");
+  });
   it("keeps phase timers on the active clock through approvals, pauses and compaction", () => {
     const working = { active: true, compacting: false };
     let now = changeClock(undefined, working, 1000)!;

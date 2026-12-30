@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import type { FileTarget } from "@shared/review";
+import { editedText, type FileTarget } from "@shared/review";
+import { discardDrafts, fileKey, updateDraft, useDraftSession, useFileDrafts } from "./file-drafts";
 import { ChatImage, ChatImageScope } from "../chat/ChatImage";
 import type { FileRoot } from "@shared/types";
 import type { IpcResult } from "@shared/ipc";
@@ -7,6 +8,7 @@ import { invoke } from "../../lib/api";
 import { useChat } from "../../stores/chat";
 import { toast, useUi } from "../../stores/ui";
 import { Modal } from "../../components/primitives";
+import { DocumentSource } from "./FileLink";
 import { Markdown } from "../chat/Markdown";
 import { chooseView } from "../../lib/session-setup";
 import "./review.css";
@@ -19,7 +21,7 @@ export function clearTarget(id: string) {
   targets.delete(id);
 }
 
-function openInFiles(id: string, target: FileTarget) {
+export function openInFiles(id: string, target: FileTarget) {
   targets.set(id, target);
   window.dispatchEvent(new Event("pico-open-file"));
   useUi.getState().setSessionTab(id, "files");
@@ -110,6 +112,8 @@ export function Reader({
   line = 1,
   close,
   editable = false,
+  refresh = 0,
+  onSaved,
 }: {
   id: string;
   root: FileRoot;
@@ -117,10 +121,15 @@ export function Reader({
   line?: number;
   close: () => void;
   editable?: boolean;
+  refresh?: number;
+  onSaved?: () => void;
 }) {
   const [data, set] = useState<IpcResult<"files:read">>();
+  const session = useDraftSession(id);
+  const writable = editable && root.mode === "rw" && !root.file;
+  const draft = useFileDrafts((m) => (writable ? m.get(fileKey(session, root, rel)) : undefined));
   const [error, fail] = useState(""),
-    [edit, write] = useState<string>(),
+    [editing, setEditing] = useState(false),
     [saving, save] = useState(false);
   const [query, search] = useState(""),
     [render, preview] = useState(false);
@@ -128,6 +137,7 @@ export function Reader({
     [revision, reload] = useState(0);
   const [selection, select] = useState<{ text: string; from: string; to: string }>();
   const box = useRef<HTMLDivElement>(null);
+  const edit = draft?.text ?? (editing && writable && !data?.truncated ? data?.text : null);
   const name = root.agentPath + (rel ? "/" + rel : "");
   useEffect(() => {
     let active = true;
@@ -161,22 +171,41 @@ export function Reader({
       active = false;
       clearInterval(timer);
     };
-  }, [id, root.id, root.mode, root.hostPath, rel, revision]);
-  const lines = (data?.text ?? "").split("\n"),
+  }, [id, root.id, root.mode, root.hostPath, rel, revision, refresh]);
+  const lines = (edit == null ? (data?.text ?? "") : "").split("\n"),
     first = Math.floor((current - 1) / 400) * 400;
   const hits = query ? lines.flatMap((l, i) => (l.toLowerCase().includes(query.toLowerCase()) ? [i + 1] : [])) : [];
+  const inEditor = edit != null;
   useEffect(() => {
-    const row = box.current?.querySelector<HTMLElement>("[data-line='" + current + "']");
-    if (row && box.current) box.current.scrollTop = row.offsetTop - box.current.clientHeight / 3;
-  }, [current, data, render, edit !== undefined]);
+    select(undefined);
+    const el = box.current;
+    const row = el?.querySelector<HTMLElement>("[data-line='" + current + "']");
+    if (!el || !row) return;
+    const reveal = () => {
+      el.scrollTop = row.offsetTop - el.clientHeight / 3;
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [current, data, render, inEditor]);
+  useEffect(() => {
+    const clear = () => {
+      const s = window.getSelection();
+      if (!s || s.isCollapsed || !box.current?.contains(s.anchorNode) || !box.current.contains(s.focusNode)) select(undefined);
+    };
+    document.addEventListener("selectionchange", clear);
+    return () => document.removeEventListener("selectionchange", clear);
+  }, []);
   async function commit() {
-    if (edit == null || data?.text == null) return;
+    if (!draft) return;
     save(true);
     try {
-      const text = data.text.includes("\r\n") ? edit.replace(/\r?\n/g, "\r\n") : edit;
-      await invoke("files:edit", { sessionId: id, rootId: root.id, rel, previous: data.text, text });
-      write(undefined);
+      await invoke("files:edit", { sessionId: id, rootId: root.id, rel, previous: draft.original, text: draft.text });
+      discardDrafts([draft]);
+      setEditing(false);
       reload((n) => n + 1);
+      onSaved?.();
       toast("success", "Saved file");
     } catch (e) {
       fail((e as Error).message + " Your changes are still in the editor.");
@@ -190,55 +219,71 @@ export function Reader({
         <span className="mono ellipsis grow" title={name}>
           {name}
         </span>
-        {!editable || root.mode !== "rw" || root.file || data?.truncated ? (
+        {draft ? (
+          <span className="muted">Unsaved · kept until quit</span>
+        ) : !writable || data?.truncated ? (
           <span className="muted">{root.mode === "ro" ? "Read-only access" : "Preview only"}</span>
         ) : (
           data?.text != null &&
           edit == null && (
-            <button className="btn xs" onClick={() => write(data.text!)}>
+            <button className="btn xs" onClick={() => setEditing(true)}>
               Edit file
             </button>
           )
         )}
       </div>
       {error && <div role="alert">{error}</div>}
-      {data?.image ? (
-        <div className="file-image">
-          <ChatImageScope sessionId={id}>
-            <ChatImage src={data.image} alt={rel.split("/").pop() || root.label} />
-          </ChatImageScope>
-        </div>
-      ) : data?.binary ? (
-        <div>Preview unavailable. Use Save as in Files to download.</div>
-      ) : (
-        data?.truncated && <div>Preview limited to 512 KiB.</div>
-      )}
-      {data?.text != null &&
-        (edit != null ? (
-          <>
-            <textarea aria-label="File content" className="input mono grow" spellCheck={false} value={edit} onChange={(e) => write(e.target.value)} />
-            <div className="row">
-              <button
-                className="btn sm"
-                disabled={saving}
-                onClick={() => {
-                  write(undefined);
-                  reload((n) => n + 1);
-                }}
-              >
-                Discard and reload
-              </button>
-              <button className="btn sm primary" disabled={saving || edit === data.text} onClick={() => void commit()}>
-                Save file
-              </button>
-            </div>
-          </>
+      {draft && data && data.text !== draft.original && !error && <div role="alert">File changed on disk. Copy your edits before reloading.</div>}
+      {!inEditor &&
+        (data?.image ? (
+          <div className="file-image">
+            <ChatImageScope sessionId={id}>
+              <ChatImage reload={() => reload((n) => n + 1)} src={data.image} alt={rel.split("/").pop() || root.label} />
+            </ChatImageScope>
+          </div>
+        ) : data?.binary ? (
+          <div>Preview unavailable. Use Save as in Files to download.</div>
         ) : (
+          data?.truncated && <div>Preview limited to 512 KiB.</div>
+        ))}
+      {edit != null ? (
+        <>
+          <textarea
+            aria-label="File content"
+            className="input mono grow"
+            spellCheck={false}
+            value={edit.replace(/\r\n?/g, "\n")}
+            readOnly={saving}
+            onChange={(e) => {
+              setEditing(true);
+              updateDraft({ session, root, rel, original: draft?.original ?? data!.text!, text: editedText(edit, e.target.value) });
+            }}
+          />
+          <div className="row">
+            <button
+              className="btn sm"
+              disabled={saving}
+              onClick={() => {
+                if (draft) discardDrafts([draft]);
+                setEditing(false);
+                reload((n) => n + 1);
+              }}
+            >
+              Discard and reload
+            </button>
+            <button className="btn sm primary" disabled={saving || !draft || data?.text !== draft.original || data.truncated} onClick={() => void commit()}>
+              Save file
+            </button>
+          </div>
+        </>
+      ) : (
+        data?.text != null && (
           <>
             <div className="row wrap">
               {!render && (
                 <>
                   <input
+                    onFocus={() => select(undefined)}
                     aria-label="Search file"
                     className="input grow"
                     style={{ width: 110 }}
@@ -246,6 +291,7 @@ export function Reader({
                     value={query}
                     onChange={(e) => {
                       const q = e.target.value;
+                      select(undefined);
                       search(q);
                       if (q) go(Math.max(1, 1 + lines.findIndex((l) => l.toLowerCase().includes(q.toLowerCase()))));
                     }}
@@ -280,7 +326,9 @@ export function Reader({
             </div>
             {render ? (
               <div style={{ overflow: "auto" }}>
-                <Markdown text={data.text} />
+                <DocumentSource.Provider value={{ root, rel }}>
+                  <Markdown text={data.text} />
+                </DocumentSource.Provider>
               </div>
             ) : (
               <>
@@ -326,7 +374,8 @@ export function Reader({
               </>
             )}
           </>
-        ))}
+        )
+      )}
     </div>
   );
 }
@@ -353,7 +402,7 @@ export function Checkout({ id, rootId, tick }: { id: string; rootId: string; tic
       {git && (
         <details className="checkout">
           <summary>
-            {git.branch} · {git.changed.length} differences from index {git.partial ? "(partial)" : ""}
+            {git.branch} · {git.changed.length} {git.changed.length === 1 ? "difference" : "differences"} from index {git.partial ? "(partial)" : ""}
           </summary>
           <p>Compared {git.checked} tracked files by content. Excludes staged and untracked changes.</p>
           {git.changed.map((name) => (

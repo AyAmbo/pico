@@ -230,7 +230,7 @@ export function ToolCard({
       {name === "pico_send" && typeof a.target === "string" && <Delivery target={a.target} result={result} />}
       {showBody && (
         <div className="tool-body">
-          {typeof a.path === "string" && <FileLink path={a.path + (typeof a.offset === "number" ? ":" + a.offset : "")} />}
+          {typeof a.path === "string" && <FileLink kind="tool" path={a.path} offset={typeof a.offset === "number" ? a.offset : undefined} />}
           {edits ? (
             <DiffView edits={edits} />
           ) : name === "write" && typeof a.content === "string" ? (

@@ -8,11 +8,19 @@ Click a highlighted path in Chat to open a preview. For example, `src/app.ts:42`
 
 Pico checks the current files, even for an old conversation. If a file was deleted, moved or never shared, its name stays as text. Patterns such as `shots/*.png` also stay as text. Opening a chat leaves the saved transcript unchanged.
 
+In a Markdown preview, relative links start in the document’s own folder. For example, a link to `notes.md` in `docs/guide.md` opens `docs/notes.md`. This also works inside a shared folder. In **Reported edits**, pico uses the literal filename from the tool, so `landing%20page.md` and `landing page.md` open different files.
+
 - Click `/workspace`, a subfolder or a shared folder to browse it in **Files**.
 - Open a PNG, JPEG, GIF or WebP file up to 16 MiB. Click the preview to zoom and pan. Press **Esc** to return.
 - Search text or preview Markdown. Select lines and choose **Quote to draft** to add the source and an editable excerpt to your message. You can also quote from chat.
 - Choose **Open in Files → Edit file** to edit a complete UTF-8 text file up to 512 KiB in a writable folder. Single-file grants, read-only folders and truncated previews allow viewing only.
-- **Save file** changes the real file. If it has changed since you opened it, pico keeps your edit in the editor. Copy your changes before leaving, reopen the file and reconcile the two versions.
+- At high zoom, the preview can take over the file list. Close the preview to browse again.
+
+## Return to an edit
+
+You can switch files, close a preview or visit another session while editing. Return to the session and choose **Files → Unsaved** or reopen the same file. Unsaved file edits live in this window’s memory. **Save file** before quitting or reloading the window.
+
+**Refresh** rereads the file and keeps any unsaved text. If someone changed the file on disk, pico blocks the save. Copy your edits before choosing **Discard and reload**, then reconcile them with the current version. Saving preserves read, write and execute permissions and keeps existing line endings.
 
 ## Understand what changed
 
@@ -25,6 +33,8 @@ If another session can write to the same checkout, coordinate edits or use separ
 ## Review a prompt
 
 Open **Draft and attachments** in the composer to edit your text and remove references, excerpts or images individually. Removing a reference leaves the file in the workspace.
+
+If a send fails while you are away, return to that session to review the restored text and images alongside anything you typed in the meantime. Pico waits for you to send again.
 
 **Stash draft** sets the text aside in this session. **Restore** appends it to any current text. Images stay with the current draft. Keep up to ten text stashes per session.
 

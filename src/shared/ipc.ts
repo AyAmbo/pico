@@ -229,7 +229,7 @@ export interface IpcRequests {
   "terminal:resize": [{ sessionId: string; viewId: string; cols: number; rows: number }, void];
 
   "files:roots": [{ sessionId: string }, FileRoot[]];
-  "files:references": [{ profileId: string; sessionId: string; paths: string[] }, (import("./review").FileTarget | null)[]];
+  "files:references": [{ profileId: string; sessionId: string; paths: string[] }, (Omit<import("./review").FileTarget, "line"> | null)[]];
   "files:list": [{ sessionId: string; rootId: string; rel: string }, FileNode[]];
   "files:edit": [{ sessionId: string; rootId: string; rel: string; previous: string; text: string }, void];
   "files:checkout": [

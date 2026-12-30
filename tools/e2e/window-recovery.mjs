@@ -256,5 +256,11 @@ async function testFailedSend(page) {
   await file.setInputFiles("docs/screenshots/files.png");
   await page.waitForFunction(() => document.querySelector(".composer textarea").value === "First draft\nSecond draft");
   await page.locator(".composer .attachment-x").nth(1).waitFor();
-  console.log("A delayed send failure preserved both drafts and attachments");
+  await composer.press("Enter");
+  await page.getByRole("button", { name: "Files", exact: true }).click();
+  await page.locator(".files").waitFor();
+  await page.getByRole("button", { name: "Conversation", exact: true }).click();
+  await page.waitForFunction(() => document.querySelector(".composer textarea")?.value === "First draft\nSecond draft");
+  await page.locator(".composer .attachment-x").nth(1).waitFor();
+  console.log("Delayed send failures preserved drafts and attachments across a tab change");
 }

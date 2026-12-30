@@ -11,20 +11,9 @@ import { sessionRef } from "@shared/collaboration";
 import { SESSION_MIME } from "../../stores/collaboration";
 import { useApp } from "../../stores/app";
 
+import { IMAGE_LIMIT, useComposerDraft } from "./composer-draft";
+
 const fileMention = (name: string) => "@" + (/\s/.test(name) ? JSON.stringify(name) : name);
-const drafts = new Map<string, string>();
-const imageDrafts = new Map<string, ImageContent[]>();
-const histories = new Map<string, string[]>();
-
-/** Pre-fill the composer of a session (e.g. after forking from a prompt). */
-/** Drafts are per profile and session (a duplicated profile keeps the same session ids). */
-function draftKey(sessionId: string): string {
-  return `${useApp.getState().state?.settings.activeProfileId ?? ""}/${sessionId}`;
-}
-
-export function setComposerDraft(sessionId: string, text: string): void {
-  drafts.set(draftKey(sessionId), text);
-}
 
 export interface ComposerProps {
   sessionId: string;
@@ -60,8 +49,9 @@ function readImage(file: File): Promise<ImageContent> {
 }
 
 export function Composer(p: ComposerProps) {
-  const [text, setText] = useState(() => drafts.get(draftKey(p.sessionId)) ?? p.initialDraft ?? "");
-  const [images, setImages] = useState<ImageContent[]>(() => imageDrafts.get(draftKey(p.sessionId)) ?? []);
+  const { store, text, images, setText, restore, history: hist } = useComposerDraft(p.sessionId, p.initialDraft);
+  const removeImage = (index: number) => store.setState(({ images }) => ({ images: images.filter((_, i) => i !== index) }));
+  const overLimit = images.length > IMAGE_LIMIT;
   const [review, showReview] = useState(false);
   const [paste, setPaste] = useState<{ value: string; start: number; end: number }>();
   const delivery = useApp((s) => s.state!.settings.delivery);
@@ -80,24 +70,6 @@ export function Composer(p: ComposerProps) {
   const histIdx = useRef<number>(-1);
   const lastEsc = useRef(0);
   const focusTick = useUi((u) => u.composerFocusTick);
-  const profileId = useApp((s) => s.state?.activeProfile?.id);
-
-  useEffect(() => {
-    drafts.set(draftKey(p.sessionId), text);
-    if (!profileId) return;
-    // Keep an in-memory backup for a renderer restart. Do not copy image data,
-    // write drafts to disk or resubmit anything when the window reconnects.
-    const save = () => void invoke("session:draft", { sessionId: p.sessionId, profileId, text }).catch(() => undefined);
-    if (text.length <= 4096) return save();
-    const timer = setTimeout(save, 120);
-    return () => clearTimeout(timer);
-  }, [p.sessionId, profileId, text]);
-  // Attachments survive switching tabs or sessions, like the draft text.
-  useEffect(() => {
-    if (images.length) imageDrafts.set(draftKey(p.sessionId), images);
-    else imageDrafts.delete(draftKey(p.sessionId));
-  }, [p.sessionId, images]);
-
   useEffect(() => {
     ta.current?.focus();
   }, [focusTick, p.sessionId]);
@@ -206,7 +178,7 @@ export function Composer(p: ComposerProps) {
 
   const submit = async (delivery: "steer" | "followUp") => {
     const t = text.trim();
-    if ((!t && !images.length) || p.disabled) return;
+    if ((!t && !images.length) || p.disabled || overLimit) return;
     const risky = possibleSecret(t);
     if (
       risky &&
@@ -219,22 +191,20 @@ export function Composer(p: ComposerProps) {
       }))
     )
       return;
-    const hist = histories.get(draftKey(p.sessionId)) ?? [];
-    if (!risky && t && hist[hist.length - 1] !== t) histories.set(draftKey(p.sessionId), [...hist, t].slice(-100));
+    if (!risky && t && hist[hist.length - 1] !== t) {
+      hist.push(t);
+      if (hist.length > 100) hist.shift();
+    }
     histIdx.current = -1;
-    const prevText = text;
-    const prevImages = images;
-    setText("");
-    setImages([]);
+    store.setState({ text: "", images: [] });
     setPopup(null);
     try {
-      if (await p.onSubmit(t, prevImages, delivery)) return;
+      if (await p.onSubmit(t, images, delivery)) return;
     } catch (err) {
       toast("error", "Could not send", (err as Error).message);
     }
     // A reply may arrive after the next draft has already been started.
-    setText((current) => [prevText, current].filter(Boolean).join("\n"));
-    setImages((current) => [...prevImages, ...current]);
+    restore({ text, images });
   };
 
   const onKeyDown = async (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -292,7 +262,6 @@ export function Composer(p: ComposerProps) {
       p.onCycleThinking();
       return;
     }
-    const hist = histories.get(draftKey(p.sessionId)) ?? [];
     if (e.key === "ArrowUp" && hist.length && (text === "" || histIdx.current >= 0) && !text.includes("\n")) {
       e.preventDefault();
       histIdx.current = histIdx.current < 0 ? hist.length - 1 : Math.max(0, histIdx.current - 1);
@@ -313,8 +282,15 @@ export function Composer(p: ComposerProps) {
     const imgs = files.filter((f) => f.type.startsWith("image/"));
     const others = files.filter((f) => !f.type.startsWith("image/"));
     if (imgs.length) {
-      const read = await Promise.all(imgs.map(readImage));
-      setImages((cur) => [...cur, ...read].slice(0, 10));
+      const available = () => Math.max(0, IMAGE_LIMIT - store.getState().images.length);
+      const results = await Promise.allSettled(imgs.slice(0, available()).map(readImage));
+      const loaded = results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+      const added = loaded.slice(0, available());
+      if (added.length) store.setState((cur) => ({ images: [...cur.images, ...added] }));
+      const failed = results.length - loaded.length;
+      const skipped = imgs.length - added.length - failed;
+      if (failed) toast("error", "Could not read " + failed + (failed === 1 ? " image" : " images"));
+      if (skipped) toast("warning", "Image limit reached", `Skipped ${skipped} of ${imgs.length}. Attach up to ${IMAGE_LIMIT} images per message.`);
     }
     if (others.length) {
       const paths = others.map((f) => pathForFile(f)).filter(Boolean);
@@ -414,12 +390,17 @@ export function Composer(p: ComposerProps) {
           )}
         </div>
       )}
+      {overLimit && (
+        <span role="alert">
+          Restored {images.length} images. Remove extras before sending. The limit is {IMAGE_LIMIT} per message.
+        </span>
+      )}
       {images.length > 0 && (
         <div className="attachments">
           {images.map((img, i) => (
             <div key={i} className="attachment">
               <img src={`data:${img.mimeType};base64,${img.data}`} alt="" />
-              <button className="attachment-x" aria-label="Remove image" onClick={() => setImages(images.filter((_, j) => j !== i))}>
+              <button className="attachment-x" aria-label="Remove image" onClick={() => removeImage(i)}>
                 <X size={12} />
               </button>
             </div>
@@ -453,16 +434,7 @@ export function Composer(p: ComposerProps) {
         }}
         onBlur={() => setTimeout(() => setPopup(null), 120)}
       />
-      {review && (
-        <DraftPanel
-          sessionId={p.sessionId}
-          text={text}
-          update={setText}
-          images={images}
-          remove={(index) => setImages(images.filter((_, i) => i !== index))}
-          close={() => showReview(false)}
-        />
-      )}
+      {review && <DraftPanel sessionId={p.sessionId} text={text} update={setText} images={images} remove={removeImage} close={() => showReview(false)} />}
       {paste && (
         <PasteReview
           initial={paste.value}
@@ -533,6 +505,7 @@ export function Composer(p: ComposerProps) {
             className="icon-btn send-round"
             title={alternate === "steer" ? "Steer (Alt+Enter)" : "Queue as follow-up (Alt+Enter)"}
             aria-label={alternate === "steer" ? "Steer" : "Queue follow-up"}
+            disabled={overLimit}
             onClick={() => void submit(alternate)}
           >
             <ListPlus size={16} />
@@ -542,7 +515,7 @@ export function Composer(p: ComposerProps) {
           className="icon-btn send-round primary"
           title={p.busy ? (delivery === "steer" ? "Steer (Enter)" : "Follow up (Enter)") : "Send (Enter)"}
           aria-label="Send"
-          disabled={p.disabled || (!text.trim() && !images.length)}
+          disabled={p.disabled || overLimit || (!text.trim() && !images.length)}
           onClick={() => void submit(delivery)}
         >
           <ArrowUp size={17} />

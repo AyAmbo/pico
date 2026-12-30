@@ -48,7 +48,7 @@ export function elapsed(ms: number) {
 }
 
 export const PAGE_TURNS = 24;
-export type PromptMark = { key: string; label: string; index: number };
+export type PromptMark = { key: string; label: string; text: string; index: number };
 export function promptIndex(path: SessionEntry[]) {
   const prompts: PromptMark[] = [];
   let compactedAt = 0;
@@ -56,8 +56,10 @@ export function promptIndex(path: SessionEntry[]) {
     if (entry.type === "compaction") compactedAt = index;
     if (entry.message?.role !== "user") return;
     const c = entry.message.content;
-    const text = typeof c === "string" ? c : Array.isArray(c) ? c.find((b) => b?.type === "text")?.text : undefined;
-    prompts.push({ key: entry.id, index, label: (typeof text === "string" && text.trim().slice(0, 320)) || "Image attachment" });
+    const body =
+      typeof c === "string" ? c : Array.isArray(c) ? c.flatMap((b) => (b?.type === "text" && typeof b.text === "string" ? [b.text] : [])).join("\n") : "";
+    const text = body.trim() || "Image attachment";
+    prompts.push({ key: entry.id, index, label: text.slice(0, 320), text });
   });
   const start = Math.max(compactedAt, prompts.length > PAGE_TURNS ? prompts.at(-PAGE_TURNS)!.index : 0);
   return { prompts, start };

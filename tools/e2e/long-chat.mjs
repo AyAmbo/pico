@@ -26,7 +26,7 @@ try {
   append({ type: "thinking_level_change", thinkingLevel: "medium" });
   for (let i = 1; i <= 300; i++) {
     if (i === 251) append({ type: "compaction", summary: "Reviewed 250 prompts.", tokensBefore: 76000, firstKeptEntryId: parentId });
-    msg("user", "Inspect module " + i);
+    msg("user", i === 215 ? "Please review. ".repeat(30) + "Neptune" : "Inspect module " + i);
     for (let j = 1; j <= 3; j++) {
       const key = "t" + i + "_" + j;
       msg("assistant", [
@@ -83,6 +83,9 @@ try {
   if (process.env.PICO_REVIEW_DIR) await page.screenshot({ path: join(process.env.PICO_REVIEW_DIR, "timeline.png") });
   await page.locator(".composer textarea").fill("Keep this draft");
   await page.getByLabel("Jump to prompt", { exact: true }).click();
+  await page.locator(".prompt-search").fill("Neptune");
+  assert.equal(await page.locator(".prompt-list button").count(), 1);
+  assert.match(await page.locator(".prompt-list button").innerText(), /Neptune/);
   await page.locator(".prompt-search").fill("Inspect module 241");
   await page.locator(".prompt-list button").first().click();
   await visible(241);
