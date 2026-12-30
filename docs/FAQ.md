@@ -13,7 +13,7 @@ If startup mentions `libfuse.so.2`, install the FUSE 2 compatibility library. On
 If you cannot install packages or use FUSE, [verify the download](GETTING_STARTED.md#run-the-appimage), then run the following in the AppImage folder.
 
 ```bash
-./pico-0.1.30-x86_64.AppImage --appimage-extract-and-run
+./pico-0.1.31-x86_64.AppImage --appimage-extract-and-run
 ```
 
 This extracts the app into temporary storage on every launch. Allow extra startup time and free space. Run pico as your regular user.
@@ -24,7 +24,7 @@ Two identical AppImages using this fallback can share the same extracted files. 
 (
   export TMPDIR
   TMPDIR="$(mktemp -d)" || exit 1
-  ./pico-0.1.30-x86_64.AppImage --appimage-extract-and-run
+  ./pico-0.1.31-x86_64.AppImage --appimage-extract-and-run
   rmdir "$TMPDIR" 2>/dev/null || true
 )
 ```
@@ -56,6 +56,12 @@ For one launch, pass `--disable-gpu` to the AppImage. The command-line override 
 When saving [provider settings](PROVIDERS.md#save-and-recover), select **Restart pi when each session is idle**. For external edits to `models.json`, restart pi when prompted after work finishes. During a run the meter updates as messages and tool results arrive.
 
 ## Running tasks
+
+### Why couldn't pico pause my container?
+
+If pico reports a missing cgroup, Podman started the container without a Linux control group. It needs one to freeze all the processes together. **The agent may still be working.** Check **Containers** and use **Stop** if you need to interrupt it.
+
+Let any work you want to keep finish. Stop the affected container, then start pico from a normal desktop login and resume the session. On a headless machine, check that the user running pico has a working systemd user session. See [rootless tests](BUILD.md#run-the-tests) for the diagnostic commands.
 
 ### Why is the container status unknown?
 
@@ -116,7 +122,7 @@ pico automatically reopens a crashed window and reconnects to the active session
 If the window stays black, press **Ctrl+Shift+R** in pico. If the shortcut doesn't respond, run the same AppImage again from its folder while pico is still running.
 
 ```bash
-./pico-0.1.30-x86_64.AppImage --recover-window
+./pico-0.1.31-x86_64.AppImage --recover-window
 ```
 
 Both actions replace the window while agents and containers continue running. Pico restores saved chat history and keeps a copy of draft text in memory. You may need to reattach unsent images or reenter unsaved settings. Closing pico normally ends the app and can interrupt running work.

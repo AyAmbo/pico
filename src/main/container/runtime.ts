@@ -333,14 +333,38 @@ export class ContainerRuntime {
     return true;
   }
 
-  async pause(name: string): Promise<boolean> {
-    const session = await this.owned(name);
-    return !!session && (await this.podman.exec(["pause", session.id])).code === 0;
+  pause(name: string): Promise<boolean> {
+    return this.changePause(name, "pause");
   }
 
-  async unpause(name: string): Promise<boolean> {
+  unpause(name: string): Promise<boolean> {
+    return this.changePause(name, "unpause");
+  }
+
+  private async changePause(name: string, command: "pause" | "unpause"): Promise<boolean> {
     const session = await this.owned(name);
-    return !!session && (await this.podman.exec(["unpause", session.id])).code === 0;
+    if (!session || session.networkFor) return false;
+    const result = await this.podman.exec([command, session.id]);
+    const action = command === "pause" ? "pause" : "resume";
+    if (result.timedOut) throw Error("Podman timed out trying to " + action + " the container. Check its state in Containers.");
+    if (result.code === 0) return true;
+
+    // crun prints the cause before Podman's generic "exit status 1" line.
+    const status = result.code === null ? "" : ` (Podman exit ${result.code})`;
+    const failure = `Could not ${action} the container${status}.`;
+    if (/without a cgroup|no cgroup (?:path|configured)/i.test(result.stderr)) {
+      const state = command === "pause" ? "The agent may still be running." : "The agent may still be paused.";
+      throw Error(`${failure} This container has no cgroup. ${state} Check Containers before reopening pico from your desktop login.`);
+    }
+    const detail = result.stderr
+      .split(/\r?\n/)
+      .filter((line) => line.trim() && !line.includes("level=warning"))
+      .slice(-2)
+      .join(" ")
+      .replace(/\b[a-f0-9]{64}\b/gi, "[container]")
+      .replace(/\x1b\[[0-9;]*m|[\x00-\x1f\x7f]/g, "")
+      .slice(-350);
+    throw Error(failure + " " + (detail || "Check the session in Containers."));
   }
 
   /** Kill stray pi processes left in the container (after a forced driver stop). */

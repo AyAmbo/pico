@@ -36,7 +36,21 @@ jobs:
       - name: Install Linux test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y podman slirp4netns passt fuse-overlayfs xvfb xauth libgtk-3-0t64 libnss3 libasound2t64
+          sudo apt-get install -y podman crun dbus-user-session slirp4netns passt fuse-overlayfs xvfb xauth libgtk-3-0t64 libnss3 libasound2t64
+      - name: Configure rootless Podman
+        run: |
+          # A service account may have no desktop login. Without a user
+          # manager, rootless Podman can run workers that it cannot freeze.
+          uid=$(id -u)
+          sudo systemctl start "user@$uid.service"
+          echo "XDG_RUNTIME_DIR=/run/user/$uid" >> "$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus" >> "$GITHUB_ENV"
+          cat > "$RUNNER_TEMP/engine.conf" <<'EOF'
+          [engine]
+          runtime = "crun"
+          cgroup_manager = "systemd"
+          EOF
+          echo "CONTAINERS_CONF_OVERRIDE=$RUNNER_TEMP/engine.conf" >> "$GITHUB_ENV"
           # Each Electron test has its own XDG_DATA_HOME. Keep the runner's
           # image cache shared with the integration tests, outside those homes.
           cat > "$RUNNER_TEMP/storage.conf" <<EOF
@@ -45,6 +59,19 @@ jobs:
           rootless_storage_path = "$RUNNER_TEMP/pico-images"
           EOF
           echo "CONTAINERS_STORAGE_CONF=$RUNNER_TEMP/storage.conf" >> "$GITHUB_ENV"
+      - name: Verify rootless container pause and resume
+        run: |
+          systemctl --user show --property=ControlGroup
+          info=$(podman info --format 'rootless={{.Host.Security.Rootless}} cgroups={{.Host.CgroupsVersion}} manager={{.Host.CgroupManager}} runtime={{.Host.OCIRuntime.Name}}')
+          echo "$info"
+          test "$info" = 'rootless=true cgroups=v2 manager=systemd runtime=crun'
+          # Reuse the base image needed by the integration tests.
+          worker=$(podman run -d --network=none docker.io/library/debian:bookworm-slim sleep 120)
+          trap 'podman rm -f -t 0 "$worker" >/dev/null' EXIT
+          podman pause "$worker"
+          test "$(podman inspect --format '{{.State.Status}}' "$worker")" = paused
+          podman unpause "$worker"
+          test "$(podman inspect --format '{{.State.Status}}' "$worker")" = running
       - name: Build and audit the native installer
         run: |
           npm run installer

@@ -1776,7 +1776,7 @@ export class SessionController {
   async pause(): Promise<void> {
     if (this.paused) return;
     if (this.plan?.runtime === "container") {
-      if (!(await this.host.pauseContainer(this.plan.containerName))) throw new Error("Could not pause the container");
+      if (!(await this.host.pauseContainer(this.plan.containerName))) throw new Error("No matching session container found for this installation.");
     } else if (this.child?.pid) {
       process.kill(this.child.pid, "SIGSTOP");
     } else {
@@ -1789,7 +1789,7 @@ export class SessionController {
   async resume(): Promise<void> {
     if (!this.paused) return;
     if (this.plan?.runtime === "container") {
-      if (!(await this.host.unpauseContainer(this.plan.containerName))) throw new Error("Could not resume the container");
+      if (!(await this.host.unpauseContainer(this.plan.containerName))) throw new Error("No matching session container found for this installation.");
     } else if (this.child?.pid) process.kill(this.child.pid, "SIGCONT");
     this.paused = false;
     this.changed();

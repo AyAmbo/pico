@@ -2,6 +2,13 @@
 
 [pico home](README.md) · [Guides](docs/README.md) · [Screenshots](docs/GALLERY.md)
 
+## 0.1.31 · 30 December 2026
+
+**[Container pause and resume](docs/FAQ.md#why-couldnt-pico-pause-my-container).** Pico now explains missing container control groups and reports Podman errors when a pause or resume fails. It keeps the previous session state if the operation fails.
+
+- Linux checks start a systemd user manager for rootless Podman and verify a real pause and resume before the installer build.
+- The desktop test checks that Podman pauses and resumes the same container during a simulated laptop wake.
+
 ## 0.1.30 · 30 December 2026
 
 **[Keep your work when switching views](docs/WORKSPACE.md).** Return to unsaved file edits from **Files → Unsaved** while the window stays open. If a send fails after you leave Chat, your text and images return to that session alongside any new draft.

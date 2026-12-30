@@ -112,8 +112,15 @@ try {
   await released();
   await wake();
   assert.equal((await status()).status, "paused");
+  // The session flag alone cannot tell us whether Podman froze the worker.
+  const [paused] = await call("containers:list");
+  assert.equal(paused.session.id, sessionId);
+  assert.equal(paused.state, "paused");
   await call("session:resume", { sessionId });
   await wait(blocked, "no request after unpausing");
+  const [resumed] = await call("containers:list");
+  assert.equal(resumed.id, paused.id);
+  assert.equal(resumed.state, "running");
   await wake();
   await button("Keep waiting").waitFor({ timeout: 26000 });
   assert.equal((await status()).wakeIssue.kind, "quiet");

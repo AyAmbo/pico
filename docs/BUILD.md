@@ -36,6 +36,15 @@ The launcher checks the provider on the host. It sets `MOCK_URL` to use `host.co
 
 The tests use disposable profiles. See [release checks](RELEASE.md) for the full UI tour, packaged smoke test, dependency audits and screenshot review.
 
+If a rootless worker runs but cannot pause, check the user session and Podman in the same environment that launches pico.
+
+```bash
+systemctl --user show --property=ControlGroup
+podman info --format 'rootless={{.Host.Security.Rootless}} cgroups={{.Host.CgroupsVersion}} manager={{.Host.CgroupManager}} runtime={{.Host.OCIRuntime.Name}}'
+```
+
+The [Linux workflow](../.github/workflows/ci.yml) starts a systemd user manager, connects the job to its bus and uses cgroups v2 with crun. It checks pause and resume on a temporary container before building the installer. To repeat the desktop check after building, run `node tools/mock-llm/with-server.mjs xvfb-run -a node tools/e2e/power.mjs`.
+
 ## Licensing
 
 pico is licensed under the [MIT License](../LICENSE). Third-party software retains its own licenses. The AppImage includes Electron and Chromium notices and `resources/THIRD_PARTY_NOTICES.txt`.

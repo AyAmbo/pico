@@ -90,7 +90,7 @@ Open a streaming thinking block, scroll inside it and check both scroll position
 
 Verify the provider editor at 100%, 140% and 200% zoom. Check redaction, external file conflicts, backup recovery, model import from a LAN-only session and an idle restart.
 
-The power test hides the window, simulates system sleep notifications and stalls a model stream. On a laptop, also check display timeout, unplugging and reconnecting power during a turn, and the [desktop lid action](FAQ.md#laptop-sleep).
+The power test hides the window, simulates system sleep notifications and stalls a model stream. It checks the paused and running states of the same container through Podman. Run it under a [rootless account](BUILD.md#run-the-tests) as well. On a laptop, also check display timeout, unplugging and reconnecting power during a turn, and the [desktop lid action](FAQ.md#laptop-sleep).
 
 Run `node tools/e2e/startup.mjs "$image"` in a KDE Wayland session too. Verify that both a normal and a maximized window appear with hardware acceleration off. Check two portable copies with separate data folders. Relaunching one should reveal only its own window. Check that starting a copy with a disconnected monitor brings its window back on screen.
 

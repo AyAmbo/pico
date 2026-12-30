@@ -134,13 +134,13 @@ describe("network narrowing (effective reachability)", async () => {
 
 describe("container ownership", async () => {
   const { ContainerRuntime } = await import("../../src/main/container/runtime");
-  const fake = (owner: string) => {
+  const fake = (owner: string, result = { code: 0, stdout: "", stderr: "", timedOut: false }) => {
     const calls: string[][] = [];
     const podman = {
       state: async (name: string) => ({ state: "running", owner, hash: "h", id: `${name}-id` }),
       exec: async (args: string[]) => {
         calls.push(args);
-        return { code: 0, stdout: "", stderr: "" };
+        return result;
       },
     };
     return { calls, rt: new ContainerRuntime(podman as never, "mine") };
@@ -150,8 +150,29 @@ describe("container ownership", async () => {
     await rt.stop("pico-x");
     await rt.remove("pico-x");
     expect(await rt.pause("pico-x")).toBe(false);
+    expect(await rt.unpause("pico-x")).toBe(false);
     await rt.killPi("pico-x");
     expect(calls).toEqual([]);
+  });
+  it("explains a missing cgroup even when Podman ends with a generic runtime error", async () => {
+    const stderr = [
+      'time="12:00" level=warning msg="Falling back to --cgroup-manager=cgroupfs"',
+      "cannot pause the container without a cgroup",
+      "Error: crun pause " + "a".repeat(64) + " failed: exit status 1",
+    ].join("\n");
+    const { rt, calls } = fake("mine", { code: 125, stderr, stdout: "", timedOut: false });
+    await expect(rt.pause("pico-x")).rejects.toThrow(/pause.*125.*no cgroup.*desktop/i);
+    expect(calls).toEqual([["pause", "pico-x-id"]]);
+  });
+  it("reports resume failures without flooding the log with Podman warnings", async () => {
+    const stderr = 'level=warning msg="test"\n'.repeat(50) + "Error: permission denied";
+    const { rt, calls } = fake("mine", { code: 1, stderr, stdout: "", timedOut: false });
+    await expect(rt.unpause("pico-x")).rejects.toThrow(/^.{0,150}resume.*1.*permission denied$/i);
+    expect(calls).toEqual([["unpause", "pico-x-id"]]);
+  });
+  it("does not claim a timed out pause succeeded", async () => {
+    const { rt } = fake("mine", { code: 0, stderr: "", stdout: "", timedOut: true });
+    await expect(rt.pause("pico-x")).rejects.toThrow(/timed out/i);
   });
   it("operates on its own containers", async () => {
     const { calls, rt } = fake("mine");

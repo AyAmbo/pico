@@ -51,10 +51,26 @@ function activeSession() {
     state.finishRun(true);
     return { restored: [] };
   });
-  return { controller, state, start, stop, realStart };
+  return { controller, state, host, start, stop, realStart };
 }
 
 describe("work during display sleep", () => {
+  it("only updates the session and sleep request after Podman succeeds", async () => {
+    const { controller, state, host } = activeSession();
+    host.pauseContainer = vi.fn().mockRejectedValueOnce(Error("no cgroup")).mockResolvedValue(true);
+    host.unpauseContainer = vi.fn().mockRejectedValueOnce(Error("permission denied")).mockResolvedValue(true);
+    await expect(controller.pause()).rejects.toThrow("no cgroup");
+    expect(state.paused).toBe(false);
+    expect(controller.hasActiveWork).toBe(true);
+    await controller.pause();
+    await expect(controller.resume()).rejects.toThrow("permission denied");
+    expect(state.paused).toBe(true);
+    expect(controller.hasActiveWork).toBe(false);
+    await controller.resume();
+    expect(state.paused).toBe(false);
+    expect(controller.hasActiveWork).toBe(true);
+  });
+
   function sleeping() {
     vi.useFakeTimers();
     onTestFinished(() => {
