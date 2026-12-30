@@ -62,10 +62,14 @@ export class ProviderService {
     return { providers, available, catalog: catalog?.models ?? [] };
   }
 
-  /** Models with usable credentials. pi loads the profile's extensions for this, so it runs sandboxed. */
+  /** Models with usable credentials. Profile extensions must not run in the credential helper. */
   async models(profileDir: string): Promise<PiModel[]> {
     const version = modelsVersion(join(profileDir, "agent"));
-    const r = await this.sandbox.pi(profileDir, ["--list-models"], { timeoutMs: 60_000 });
+    const r = await this.sandbox.pi(
+      profileDir,
+      ["--no-extensions", "--no-skills", "--no-context-files", "--no-prompt-templates", "--no-themes", "--list-models"],
+      { timeoutMs: 60_000 },
+    );
     if (r.code !== 0) throw new Error("pi could not list available models.");
     const { providers } = fields(readJsonRaw(join(profileDir, "agent", "models.json")));
     const lines = r.stdout.split("\n").filter((l) => l.trim());

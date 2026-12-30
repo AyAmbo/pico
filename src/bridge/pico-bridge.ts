@@ -202,11 +202,6 @@ export default function picoBridge(pi: Api): void {
     }
   };
 
-  pi.on("before_agent_start", (event: { systemPrompt: string }) => {
-    const settings = loadPolicy().pico;
-    const hint = [settings?.reminder, settings?.instructions].filter(Boolean).join("\n");
-    if (hint) return { systemPrompt: event.systemPrompt + "\n\n" + hint };
-  });
   pi.on("session_start", (_e, ctx) => {
     mode = ctx.mode ?? (ctx.hasUI ? "tui" : "print");
     navigation = undefined;

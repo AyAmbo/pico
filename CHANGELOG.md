@@ -2,6 +2,25 @@
 
 [pico home](README.md) · [Guides](docs/README.md) · [Screenshots](docs/GALLERY.md)
 
+## 0.1.33 · 30 December 2026
+
+### Session boundaries and model access
+
+- Container sessions get a filtered set of extensions, dependencies, skills and prompt templates. Switching a package off also suspends its bundled skills and templates.
+- A separate service handles profile credentials and model requests on the session’s network. New sessions allow the current model only. Approve additional models in **Permissions → Pi → Model access**.
+- Foreground and detached `pi-subagents` workers can use approved models. Pico supplies the installed pi location automatically.
+
+### Instructions and collaboration
+
+- Open **⋯ → System instructions** in chat or terminal. Edit profile defaults or session overrides, preview the assembled prompt and inspect the last run. Agent awareness can stay off. The old 3,000-character limit is gone.
+- Use **⋯ → Delegate task & reports** to send work to another session or a temporary worker. Choose the model, reasoning level and project access for new workers. Review results before sharing them with the main conversation.
+
+### Upgrading
+
+Back up `pico-data` and finish running jobs first. Changed mounts can recreate a worker on its next start. Keep important files in the workspace or linked folders, and record software you need in a template. A session configured with a second side-chat or subagent model needs permission for that model. An older inactive instruction stays paused.
+
+These filesystem protections apply to container sessions. Host sessions and folders you share explicitly can still expose private files. A previously copied file remains wherever it was saved. See [Permissions](docs/PERMISSIONS.md) and [Sessions](docs/SESSIONS.md#system-instructions).
+
 ## 0.1.32 · 30 December 2026
 
 **Protect work across session changes.** Apply complete CPU and memory limits and review container replacements before proceeding. Automatic cleanup checks unsent work across profiles and skips sessions with uncertain activity dates.

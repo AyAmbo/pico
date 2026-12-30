@@ -1,7 +1,6 @@
 // Profile credentials live in agent/credentials/auth.json with agent/auth.json as a relative
-// symlink. Containers get the agent dir copy-on-write but the credentials dir read-write, so
-// pi's token refresh (and its lock, which proper-lockfile places next to the real path) is
-// shared by every session and the host.
+// symlink. Only the trusted model helper mounts the writable credentials
+// directory for inference. Its token refresh lock is shared with the host.
 import {
   closeSync,
   constants,

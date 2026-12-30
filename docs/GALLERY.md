@@ -34,6 +34,11 @@ Open an image to see it at full size. The examples use disposable profiles, a mo
 
 Search the file, quote lines into your draft or open it in Files. The session can stay stopped.
 
+| [System instructions](SESSIONS.md#system-instructions) | [Delegate a task](COLLABORATION.md#delegate-a-task) |
+| --- | --- |
+| ![Editing project rules and reviewing the token estimate](screenshots/instructions.png) | ![Assigning a keyboard navigation review to a temporary worker](screenshots/delegate.png) |
+| Preview changes and save them for the next run. | Choose a worker and review its report separately. |
+
 ## Providers and models
 
 ![Editing the context window and image input for one of two model variants](screenshots/providers.png)

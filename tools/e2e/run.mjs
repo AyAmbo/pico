@@ -17,6 +17,7 @@ const tests = [
   "chat-links",
   "branch-restore",
   "shared-session",
+  "session-boundaries",
   "window-recovery",
   "container-templates",
   "metrics-layout",

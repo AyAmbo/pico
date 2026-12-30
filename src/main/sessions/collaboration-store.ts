@@ -55,6 +55,8 @@ function validate(value: Partial<PicoSettings>) {
           throw Error("Invalid session rule");
         break;
       case "instructions":
+      case "basePrompt":
+        break;
       case "sideModel":
         if (String(v).length > 3000) throw Error("Value too long");
         break;
@@ -82,15 +84,29 @@ export class CollaborationStore {
     if (!saved?.data) return;
     const d = saved.data;
     // Keep imported layout portable. Authority, including group membership, is machine-bound.
-    if (d.profileId === profileId && saved.signature === signCollaboration(profileId, d)) this.data = { ...d, defaults: { ...PICO_DEFAULTS, ...d.defaults } };
-    else {
+    if (d.profileId === profileId && saved.signature === signCollaboration(profileId, d)) {
+      this.data = { ...d, defaults: { ...PICO_DEFAULTS, ...d.defaults } };
+      // Notes previously required an active guide. Keep dormant notes dormant.
+      if (!Object.hasOwn(d.defaults, "instructionsPaused")) {
+        const inactive = (s: PicoSettings) => !!s.instructions && (!s.guide || s.disabled);
+        this.data.defaults.instructionsPaused = inactive(d.defaults);
+        for (const [id, p] of Object.entries(this.data.overrides)) {
+          const paused = inactive(effectivePico(this.data, id));
+          if (paused !== this.data.defaults.instructionsPaused || p.instructions !== undefined) p.instructionsPaused = paused;
+        }
+      }
+    } else {
       this.data.groups = importedGroups(d.groups);
       this.data.untrusted = true;
     }
   }
   private save(d: Collaboration) {
     const clean = JSON.parse(JSON.stringify(d)) as Collaboration;
-    writeJson(this.path, { data: clean, signature: signCollaboration(clean.profileId, clean) }, 0o600);
+    const saved = { data: clean, signature: signCollaboration(clean.profileId, clean) };
+    // Keep the entire signed store readable by readJsonRaw after a large edit.
+    if (Buffer.byteLength(JSON.stringify(saved, null, 2)) >= 16 * 1024 * 1024)
+      throw Error("The combined profile settings exceed the portable store size. Shorten instructions or remove unused overrides.");
+    writeJson(this.path, saved, 0o600);
     this.data = clean;
   }
   settings(id: string) {

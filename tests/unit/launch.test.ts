@@ -86,7 +86,8 @@ describe("launch plan", () => {
     expect(plan.mounts.some((m) => m.host === "/fixtures/ext")).toBe(false);
     expect(plan.piArgs.join(" ")).not.toContain("/fixtures/ext");
     expect(plan.network?.runArgs).toContain("--read-only");
-    expect(plan.mounts.find((m) => m.agent === "/pico/agent")?.mode).toBe("O");
+    expect(plan.mounts.find((m) => m.agent === "/pico/agent")?.host).toBe("/data/profiles/p/sessions/s1/.agent-view");
+    expect(plan.mounts.some((m) => m.host.startsWith(input().agentDirHost))).toBe(false);
     expect(plan.piArgs).toContain("/pico/agent/npm/node_modules/pi-studio/index.ts");
     expect(plan.piArgs).not.toContain("builtin:mcp");
     expect(plan.piArgs).toContain("/pico/agent/skills/bro");
@@ -126,13 +127,33 @@ describe("launch plan", () => {
         const resourcesDir = join(root, version);
         const bundled = join(resourcesDir, "bridge");
         mkdirSync(bundled, { recursive: true });
-        for (const file of ["pico-bridge.js", "session.mjs", "session-ui.mjs", "queue.mjs", "app-tools.mjs", "side-agent.mjs"])
+        for (const file of [
+          "pico-bridge.js",
+          "session.mjs",
+          "session-ui.mjs",
+          "queue.mjs",
+          "app-tools.mjs",
+          "side-agent.mjs",
+          "model-provider.js",
+          "model-service.mjs",
+          "child-provider.js",
+        ])
           writeFileSync(join(bundled, file), version);
         const runtimeDir = join(root, "data", "runtime");
         const runtime = new PiRuntime({ runtimeDir, resourcesDir, binDir: join(runtimeDir, "bin"), execPath: "/app/pico", customPiPath: () => null });
         expect(runtime.bridgeDir(false)).toBe(bundled);
         const bridgeDirHost = runtime.bridgeDir(true);
-        for (const file of ["pico-bridge.js", "session.mjs", "session-ui.mjs", "queue.mjs", "app-tools.mjs", "side-agent.mjs"])
+        for (const file of [
+          "pico-bridge.js",
+          "session.mjs",
+          "session-ui.mjs",
+          "queue.mjs",
+          "app-tools.mjs",
+          "side-agent.mjs",
+          "model-provider.js",
+          "model-service.mjs",
+          "child-provider.js",
+        ])
           expect(readFileSync(join(bridgeDirHost, file), "utf8")).toBe(version);
         return buildLaunchPlan(input({ bridgeDirHost }), []).configHash;
       };

@@ -6,6 +6,7 @@ import { sideRequests } from "./side-agent.mjs";
 import { applicationTools } from "./app-tools.mjs";
 import { once } from "node:events";
 import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
@@ -19,6 +20,17 @@ const send = (record) => write(JSON.stringify(record) + "\n");
 const ui = new SessionUi(send);
 const load = (name) => import(pathToFileURL(join(piDir, "dist", name)).href);
 const pi = await load("index.js");
+const { buildSystemPrompt, buildSystemPromptSections } = await load("core/system-prompt.js");
+// Use pi's own builder for the preview and an opaque run-only prompt for
+// overrides. Structured sections are otherwise written to the transcript.
+function instructions(options, original, draft) {
+  const settings = JSON.parse(readFileSync(process.env.PICO_POLICY_FILE, "utf8")).pico;
+  const { basePrompt, instructions } = draft ?? settings ?? {};
+  const base = basePrompt?.trim() ? buildSystemPrompt({ ...options, customPrompt: basePrompt, forceSystemPrompt: undefined }) : original;
+  const extra = [settings?.reminder, instructions].filter(Boolean).join("\n\n");
+  return extra ? base + "\n\n" + extra : base;
+}
+const prompts = new WeakMap();
 if (!pi.createAgentSessionRuntime || !pi.InteractiveMode || !pi.parseArgs) {
   throw new Error("This pi version lacks the shared session API. Update pi under Settings → Runtime.");
 }
@@ -41,6 +53,9 @@ const savedSelection = process.env.PICO_INITIAL_MODEL ? JSON.parse(process.env.P
 delete process.env.PICO_INITIAL_MODEL;
 let subscribed;
 let modelWarning;
+const currentModel = process.env.PICO_CURRENT_MODEL;
+delete process.env.PICO_CURRENT_MODEL;
+let providerBus;
 
 function state(session) {
   return {
@@ -137,6 +152,14 @@ async function createSession({ cwd, sessionManager, sessionStartEvent }) {
     name: "pico-model",
     hidden: true,
     factory(api) {
+      providerBus = api.events;
+      api.on("before_agent_start", (event) => {
+        const text = instructions(event.systemPromptOptions, event.systemPrompt);
+        if (text !== event.systemPrompt) return { systemPrompt: text };
+      });
+      api.on("agent_start", () => {
+        if (boundSession) prompts.set(boundSession, boundSession.systemPrompt);
+      });
       appTools.install(api);
       // A command from the terminal can open a draft. Only a user gesture in
       // the renderer may initiate a separate inference request.
@@ -181,6 +204,10 @@ async function createSession({ cwd, sessionManager, sessionStartEvent }) {
         scopedModels[0])
       : undefined;
   modelWarning = undefined;
+  if (empty && currentModel && !saved) {
+    const model = services.modelRuntime.getAvailableSnapshot().find((m) => m.provider + "/" + m.id === currentModel);
+    if (model) initial = { model };
+  }
   if (saved) {
     const model = services.modelRuntime.getAvailableSnapshot().find((m) => m.provider === saved.provider && m.id === saved.modelId);
     if (model) initial = { model, thinkingLevel: saved.thinkingLevel };
@@ -297,6 +324,13 @@ async function handle(command) {
       return s.clearQueue();
     case "get_state":
       return { ...state(s), modelWarning, idle: s.isIdle === true && !s.isRetrying };
+    case "get_instructions": {
+      const options = s.extensionRunner.createCommandContext().getSystemPromptOptions?.();
+      if (!options) return { last: prompts.get(s) };
+      const draft = command.draft;
+      const layers = buildSystemPromptSections(draft?.basePrompt?.trim() ? { ...options, customPrompt: draft.basePrompt } : options);
+      return { text: instructions(options, buildSystemPrompt(options), draft), last: prompts.get(s), layers: Object.keys(layers) };
+    }
     case "get_mcp":
       return s.getActiveToolNames().filter((name) => /^mcp__.+?__.+/.test(name));
     case "get_commands":
@@ -307,6 +341,23 @@ async function handle(command) {
       return { models: s.modelRuntime.getAvailableSnapshot() };
     case "get_available_thinking_levels":
       return { levels: s.getAvailableThinkingLevels() };
+    case "refresh_models":
+      await new Promise((resolve, reject) => {
+        const id = setTimeout(() => reject(Error("Model refresh timed out. Restart pi.")), 10000);
+        providerBus.emit("pico:models", {
+          resolve: () => {
+            clearTimeout(id);
+            resolve();
+          },
+          reject: (e) => {
+            clearTimeout(id);
+            reject(e);
+          },
+        });
+      });
+      await s.modelRuntime.refresh({ allowNetwork: false });
+      if (!command.modelId) return;
+    // An explicit choice in the desktop updates both the service and pi.
     case "set_model": {
       const model = s.modelRuntime.getAvailableSnapshot().find((m) => m.provider === command.provider && m.id === command.modelId);
       if (!model) throw new Error("The selected model is no longer available.");
@@ -377,7 +428,7 @@ async function receive(line) {
   const response = { type: "response", id: command.id, command: command.type };
   try {
     const data = await handle(command);
-    if (["set_model", "cycle_model", "set_thinking_level", "cycle_thinking_level", "set_auto_compaction"].includes(command.type)) {
+    if (["set_model", "refresh_models", "cycle_model", "set_thinking_level", "cycle_thinking_level", "set_auto_compaction"].includes(command.type)) {
       send({ type: "model_state", ...state(runtime.session) });
       mode.ui.requestRender();
     }

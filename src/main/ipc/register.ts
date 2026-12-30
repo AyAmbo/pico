@@ -145,6 +145,7 @@ export function registerIpc(s: Services, windows: WindowManager, ready: Promise<
     },
 
     "pico:get": () => access().store.data,
+    "pico:reminder": (p) => access(id(p.profileId)).preview(p.sessionId ? id(p.sessionId) : null, true),
     "pico:preview": (p) => access(id(p.profileId)).preview(p.sessionId ? id(p.sessionId) : null),
     "pico:change": (p) => access(id(p.profileId)).edit(p.change),
     "side:activity": (p) => s.side.activity(sess().controller(id(p.sessionId)), p.sample === true),
@@ -153,6 +154,20 @@ export function registerIpc(s: Services, windows: WindowManager, ready: Promise<
       return s.side.act(sess().controller(id(p.sessionId)), p.action);
     },
     "sessions:list": () => sess().list(),
+    "tasks:list": (p) => sess().tasks.list(sess().controller(id(p.sessionId))),
+    "tasks:start": (p) =>
+      sess().tasks.start({
+        sessionId: id(p.sessionId),
+        target: p.target ? id(p.target) : undefined,
+        text: str(p.text, "task").trim(),
+        archive: p.archive === true,
+        copyWorkspace: p.copyWorkspace === true,
+        model: p.model ? { provider: token(p.model.provider, "provider"), modelId: str(p.model.modelId, "model", 300) } : undefined,
+        thinking: p.thinking ? token(p.thinking, "thinking") : undefined,
+        inheritInstructions: p.inheritInstructions === true,
+        instructions: p.instructions ? str(p.instructions, "instructions", Infinity) : undefined,
+        folders: p.folders.map((f) => ({ id: id(f.id), hostPath: str(f.hostPath, "folder", 4000), mode: f.mode === "rw" ? "rw" : "ro" })),
+      }),
     "sessions:create": (p) =>
       sess().create({
         like: p.like
@@ -231,7 +246,20 @@ export function registerIpc(s: Services, windows: WindowManager, ready: Promise<
       const tools = await c.activeCall<unknown>("get_mcp", {}, 5000);
       return Array.isArray(tools) ? tools.filter((x) => typeof x === "string" && x.length < 300 && x.startsWith("mcp__")).slice(0, 2000) : [];
     },
-    "session:models": (p) => sess().controller(id(p.sessionId)).models(),
+    "session:instructions": ({ sessionId, draft }) =>
+      sess()
+        .controller(id(sessionId))
+        .instructionPreview({ basePrompt: str(draft.basePrompt, "base prompt", Infinity), instructions: str(draft.instructions, "instructions", Infinity) }),
+    "session:modelAccess": ({ sessionId, access }) => {
+      if (!access || !["current", "selected", "all"].includes(access.mode) || !Array.isArray(access.additional)) throw Error("Invalid model access");
+      return sess()
+        .controller(id(sessionId))
+        .setModelAccess({ mode: access.mode, additional: [...new Set(access.additional.map((k) => str(k, "model", 520)))] });
+    },
+    "session:models": (p) =>
+      sess()
+        .controller(id(p.sessionId))
+        .models(p.approvedOnly === true),
     "session:setModel": (p) =>
       sess()
         .controller(id(p.sessionId))

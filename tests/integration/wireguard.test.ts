@@ -37,7 +37,7 @@ time.sleep(180)
 // The test mirror is reachable only over a local WireGuard tunnel. The overlapping host and
 // LAN /32 also exercise the direct-route exceptions without relying on any public service.
 it("downloads packages over WireGuard while keeping the local model exception and firewall intact", async () => {
-  const { podman, runtime, plan, name, inside, cleanup, image } = await testSession();
+  const { podman, runtime, plan, name, inside, checkService, cleanup, image } = await testSession();
   const modelServer = createServer((_req, res) => res.end("local model"));
   const blockedServer = createServer((_req, res) => res.end("private"));
   let peer = "";
@@ -111,6 +111,12 @@ Endpoint = ${host}:${port}`);
       expect(result.code).toBe(28);
     };
     expect(await model()).toBe("local model");
+    const result = await checkService(launch, [
+      "http://10.77.15.1:8080/Packages",
+      "http://host.containers.internal:" + modelPort + "/v1/models",
+      "http://" + host + ":" + blockedPort + "/",
+    ]);
+    expect(result.results).toEqual([200, 200, 0]);
     expect(await inside("cat", "/etc/resolv.conf")).toContain("nameserver 192.168.10.1");
     expect(await inside("ip", "route", "get", "192.168.10.1")).not.toContain("pico-wg");
     expect(await inside("ip", "route", "get", "192.168.10.1", "ipproto", "udp", "dport", "53")).toContain("pico-wg");

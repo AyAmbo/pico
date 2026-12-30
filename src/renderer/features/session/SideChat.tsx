@@ -289,13 +289,13 @@ function SideOwner({ session, panel }: { session: SessionSummary; panel?: Panel 
   useEffect(() => {
     if (!visible || !ready) return;
     let alive = true;
-    void invoke("session:models", { sessionId })
+    void invoke("session:models", { sessionId, approvedOnly: true })
       .then((m) => alive && setModels(m))
       .catch(() => undefined);
     return () => {
       alive = false;
     };
-  }, [ready, visible, sessionId]);
+  }, [ready, visible, sessionId, session.driver, session.model, JSON.stringify(session.modelAccess)]);
   useEffect(() => {
     if (!opening || opened.current === opening || !profileId) return;
     opened.current = opening;
@@ -576,12 +576,13 @@ function SideOwner({ session, panel }: { session: SessionSummary; panel?: Panel 
           <div className="side-models">
             <select className="select" aria-label="Side chat model" disabled={!!pending} value={selected} onChange={(e) => choose(e.target.value)}>
               <option value="">Same as parent</option>
-              {selected && !models.some((m) => m.provider + "/" + m.id === selected) && <option value={selected}>{selected}</option>}
+              {selected && !models.some((m) => m.provider + "/" + m.id === selected) && <option value={selected}>{selected} · Unavailable</option>}
               {models.map((m) => (
                 <option key={m.provider + "/" + m.id} value={m.provider + "/" + m.id}>
                   {m.provider}/{m.id}
                 </option>
               ))}
+              {session.runtime === "container" && session.modelAccess?.mode !== "all" && <option disabled>Manage in Permissions → Pi → Model access</option>}
             </select>
             <select
               disabled={!!pending || reasoning === false}

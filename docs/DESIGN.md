@@ -57,6 +57,14 @@ Template workers mount the managed pi versions read-only and choose the version 
 
 The session tools directory is private to the session. After the worker’s network is ready, pico initializes its Python environment and checks selected APT packages as the session user. Inspection compares manual APT selections to the clean image and scans Python and npm metadata inside the worker. A failed restore reports missing packages and supports retry. The main process never runs the session’s installed programs on the desktop.
 
+## Session files and inference
+
+[Session files](../src/main/sessions/session-files.ts) prepares enabled resources in a fresh directory before each pi launch. The worker has a session-local agent directory. Its changes never merge into the profile. The profile’s credentials and model configuration stay outside that mount.
+
+[ModelService](../src/main/sessions/model-service.ts) starts a separate Podman helper with the session’s network namespace and resolver settings. The desktop controls the allowed models over stdin. The worker uses a session-specific Unix socket for model metadata and streaming requests. The [provider adapter](../resources/bridge/model-provider.js) exposes only approved models. The [service](../resources/bridge/model-service.mjs) resolves each request against its own approved catalog and handles authentication through pi.
+
+The [session bridge](../resources/bridge/session.mjs) assembles instruction overrides per run. It keeps the latest prompt in memory. [Task reports](../src/main/sessions/tasks.ts) are associated with a unique user task marker on the destination branch. Loading a report cannot launch a worker.
+
 ## Agent access and side conversations
 
 A profile owns its groups, scopes and activity log. The host signs the profile ID, layout and authorization data together with a machine-local key. An unverified import keeps the group layout and starts with Pico access disabled. The main process binds a request to its controller, checks the active profile and resolves the most specific rule. Approval decisions live in the host. Pending messages are held in memory and checked again at delivery. Agent messages use a labeled pi custom message so a leading command cannot become a user slash command.

@@ -1,3 +1,6 @@
+import { ModelService } from "./model-service";
+import { TaskBoard } from "./tasks";
+import { prepareSessionFiles, resourceKey, sessionResources } from "./session-files";
 import { modelEndpoints } from "@shared/model-config";
 import type { CleanupSettings } from "@shared/cleanup";
 import { cleanupDue, stoppedPair } from "./cleanup";
@@ -126,6 +129,7 @@ interface ProfileCtx {
 
 export class SessionService {
   access?: AgentAccess;
+  readonly tasks = new TaskBoard(this);
   runningControllers() {
     return this.controllers.values();
   }
@@ -386,6 +390,7 @@ export class SessionService {
 
   private host(ctx: ProfileCtx): ControllerHost {
     return {
+      createModelService: () => new ModelService(this.d.podman),
       plan: (meta) => this.planFor(meta, ctx),
       offlineModels: () => this.d.offlineModels(ctx.profileDir),
       pico: async (c, tool, args, valid) => {
@@ -393,7 +398,11 @@ export class SessionService {
         return this.access.request(c, tool, args, valid);
       },
       settled: (c, aborted) => this.access?.settled(c, aborted),
-      stopped: (c) => this.access?.stopped(c),
+      taskFinished: (c, aborted) => this.tasks.finish(c, aborted),
+      stopped: (c) => {
+        this.tasks.finish(c, true);
+        this.access?.stopped(c);
+      },
       prepareSoftware: (plan, user, packages, retry) => this.d.software.prepare(plan, user, packages, retry),
       ensureContainer: (plan, onLog, current) => this.d.containers.ensure(plan, onLog, current),
       syncPorts: (name, ports, strictPort) => this.d.containers.syncPorts(name, ports, strictPort),
@@ -431,7 +440,7 @@ export class SessionService {
     const hosts = new Set<string>();
     const agentDir = join(profileDir, "agent");
     const settings = readJsonRaw<{ defaultProvider?: string }>(join(agentDir, "settings.json"));
-    // Host-owned sources only (the credentials file is writable from inside sessions).
+    // Use the host-maintained provider inventory for automatic network rules.
     for (const p of [settings?.defaultProvider, ...configuredProviders(profileDir)]) for (const h of PROVIDER_HOSTS[p ?? ""] ?? []) hosts.add(h);
     for (const h of this.modelEndpointHosts(profileDir)) hosts.add(h);
     return [...hosts];
@@ -521,7 +530,7 @@ export class SessionService {
       helperImage,
       template: meta.runtime === "container" ? meta.template : undefined,
       legacyModels: meta.legacyModels,
-      endpointNames: this.modelEndpointHosts(profileDir),
+      endpointNames: container.allowProviderHosts ? this.providerHosts(profileDir) : this.modelEndpointHosts(profileDir),
       wireGuard:
         meta.runtime === "container" && container.network === "wireguard"
           ? await planWireGuard(profileDir, container.wireGuardProfileId, container.wireGuardDns, container.wireGuardRoutes)
@@ -542,6 +551,7 @@ export class SessionService {
       execUser,
       hostExecPath: this.d.execPath,
     };
+    if (meta.runtime === "container") await prepareSessionFiles(paths, agentDirHost, resources, policy);
     const plan = buildLaunchPlan(input, knownExtensionTools);
     return { plan, cmdInput: input };
   }
@@ -599,7 +609,7 @@ export class SessionService {
       // Every folder is separately opted into, including inherited profile grants.
       const active = this.d.policy.activeGrants(policy, scopesFor(ctx.profileId, like.id));
       const grantsAdded = like.folders.map((f) => {
-        const g = active.find((g) => g.id === f.id && g.mode === f.mode && g.canonical === f.hostPath);
+        const g = active.find((g) => g.id === f.id && (f.mode === "ro" || g.mode === f.mode) && g.canonical === f.hostPath);
         if (!g) throw Error("Folder access changed. Review the folders again.");
         return approve(
           { id: newId(), name: g.name, hostPath: f.hostPath, mode: f.mode, addedAt: new Date().toISOString() },
@@ -608,6 +618,10 @@ export class SessionService {
       });
       meta.policyOverride = { grantsRemoved: this.d.policy.defaults(ctx.profileDir).grants.map((g) => g.id), grantsAdded };
       if (like.tools) meta.policyOverride.tools = structuredClone(policy.tools);
+      if (like.resources) {
+        const { extensions, skills, prompts, workspaceMode, contextFiles } = policy;
+        Object.assign(meta.policyOverride, structuredClone({ extensions, skills, prompts, workspaceMode, contextFiles }));
+      }
     }
     if (runtime === "host") meta.hostApproval = signHostSession(sessionScope(this.ctx().profileId, meta.id));
     if (input.prompt) meta.title = autoTitle(input.prompt);
@@ -845,11 +859,12 @@ export class SessionService {
     for (const { name, description, extensionId } of inventory.commands) {
       if (extensions.has(extensionId)) commands.push({ name, description, source: "extension" });
     }
-    for (const skill of inventory.skills) {
+    const visible = c.meta.runtime === "container" ? sessionResources(this.d.resources.get(this.ctx().profileDir), effective) : inventory;
+    for (const skill of visible.skills) {
       if (effective.skills[skill.id] ?? skill.enabledInPi) commands.push({ name: "skill:" + skill.name, description: skill.description, source: "skill" });
     }
-    for (const prompt of inventory.prompts) {
-      if (effective.prompts[prompt.id] ?? prompt.enabledInPi) commands.push({ name: prompt.name, source: "prompt" });
+    for (const prompt of visible.prompts) {
+      if (prompt.name && (effective.prompts[prompt.id] ?? prompt.enabledInPi)) commands.push({ name: prompt.name, source: "prompt" });
     }
     return commands;
   }
@@ -919,7 +934,9 @@ export class SessionService {
         for (const agent of desired.keys()) if (!applied.some((m) => m.agent === agent)) changed = true;
       }
       // No container applied yet: the next start plans from the current policy anyway.
-      if (narrowed || changed) {
+      const key = c.currentDriver !== "none" && c.launchPlan()?.resourceKey;
+      const resourcesChanged = key && key !== resourceKey(this.d.resources.get(ctx.profileDir), after);
+      if (narrowed || changed || resourcesChanged) {
         c.markConfigChanged();
         revocations.push({ c, op: c.applyRuntimeChanges(narrowed) });
       } else {

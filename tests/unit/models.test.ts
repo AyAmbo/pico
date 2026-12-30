@@ -160,7 +160,7 @@ describe("model discovery", () => {
       expect(() => probeInput({ ...auth, connection: { baseUrl } })).toThrow();
   });
   it("checks ownership and uses only the running worker, with credentials on stdin", async () => {
-    const worker = { name: "session", user: "1000", persistent: false };
+    const worker = { name: "session", helperImage: "trusted-helper", user: "1000", persistent: false };
     const state = { id: "container", state: "running", owner: "foreign" };
     const exec = vi.fn(async (_args: string[], _o: { input: string }) => ({
       code: 0,
@@ -173,7 +173,9 @@ describe("model discovery", () => {
     state.owner = "mine";
     await expect(run()).resolves.toEqual({ status: 200, listed: true, models: ["one"] });
     const [args, opts] = exec.mock.calls[0]!;
-    expect(args).toContain("container");
+    expect(args).toContain("container:container");
+    expect(args).toContain("trusted-helper");
+    expect(args[0]).toBe("run");
     expect(args.join(" ")).not.toContain("example-secret");
     expect(opts.input).toContain("example-secret");
   });

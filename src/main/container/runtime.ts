@@ -1,3 +1,4 @@
+import { writeText } from "../core/json-store";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { DnsMonitor, probeDns } from "./dns";
@@ -296,7 +297,17 @@ export class ContainerRuntime {
         const mode = args.indexOf("--network");
         if (mode < 0 || args[mode + 1] !== `container:${network.name}`) throw new Error("Missing session network binding.");
         args[mode + 1] = `container:${id}`;
-        args.splice(args.length - 1, 0, ...(await this.podman.networkFiles(id, network.dnsDisabled, network.resolverPath)));
+        const files = await this.podman.networkFiles(id, network.dnsDisabled, network.resolverPath);
+        if (network.workerHosts) {
+          const { hide, path } = network.workerHosts;
+          const hosts = await this.podman.exec(["exec", id, "cat", "/etc/hosts"]);
+          const index = files.findIndex((v) => v.endsWith(":/etc/hosts:ro"));
+          if (hosts.code !== 0 || index < 0) throw Error("Could not prepare session host mappings.");
+          const visible = hosts.stdout.split("\n").filter((line) => !line.split(/\s+/).some((h) => hide.includes(h.toLowerCase())));
+          writeText(path, visible.join("\n"), 0o644);
+          files[index] = path + ":/etc/hosts:ro";
+        }
+        args.splice(args.length - 1, 0, ...files);
       }
       check();
       const workerId = await this.start(session, args, onLog);

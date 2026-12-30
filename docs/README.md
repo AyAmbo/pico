@@ -14,6 +14,9 @@
 | I want to… | Where to go |
 | --- | --- |
 | Switch between chat and terminal during a task | [Chat and terminal](SESSIONS.md#chat-and-terminal) · [Keyboard shortcuts](SESSIONS.md#keyboard-shortcuts) |
+| Edit the instructions pi follows and inspect the last run | [System instructions](SESSIONS.md#system-instructions) |
+| Give a session or temporary worker a task and review its report | [Delegate a task](COLLABORATION.md#delegate-a-task) |
+| Choose which models a session and its subagents can use | [Model access](PERMISSIONS.md#model-access) |
 | Open a file from chat, review changes or stash a draft | [Workspace review and drafts](WORKSPACE.md) |
 | Inspect a screenshot, trim a conversation or compare models | [Sessions and metrics](SESSIONS.md) |
 | Check a long-running job without interrupting it | [Side chat and diagnostics](SESSIONS.md#side-chat) |

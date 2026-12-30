@@ -114,7 +114,7 @@ export interface PolicyOverride {
 
 /** What the bridge reads at runtime (written by pico, mounted read-only). */
 export interface BridgePolicyFile {
-  pico?: { tools: string[]; reminder: string; instructions: string; guidePages?: string[] };
+  pico?: { tools: string[]; reminder: string; instructions: string; basePrompt?: string; shareInstructions?: boolean; guidePages?: string[] };
   version: 1;
   tools: Record<string, Decision>;
   /** Path rules in the coordinate system of the pi process (container or host paths) */
@@ -235,7 +235,11 @@ export interface PodmanStatus {
 
 // ---------------------------------------------------------------- sessions
 
+export type ModelAccess = { mode: "current" | "selected" | "all"; additional: string[] };
 export interface SessionMeta {
+  /** Desktop-authorized primary model. The transcript is written by the worker. */
+  modelPrimary?: string;
+  modelAccess?: ModelAccess;
   id: string;
   title: string;
   titleIsAuto: boolean;
@@ -292,8 +296,39 @@ export interface SessionSummary extends SessionMeta {
   wakeIssue?: { id: string; kind: "quiet" | "unresponsive" };
 }
 
+export interface TaskRequest {
+  sessionId: string;
+  target?: string;
+  text: string;
+  copyWorkspace: boolean;
+  folders: { id: string; hostPath: string; mode: AccessMode }[];
+  model?: { provider: string; modelId: string };
+  thinking?: string;
+  instructions?: string;
+  inheritInstructions: boolean;
+  archive: boolean;
+}
+export interface TaskReport {
+  id: string;
+  target: string;
+  temporary: boolean;
+  title: string;
+  status: "running" | "completed" | "interrupted" | "failed";
+  createdAt: number;
+  finishedAt?: number;
+  result?: string;
+}
+
 export interface CreateSessionInput {
-  like?: { id: string; model: boolean; template: boolean; network: boolean; tools: boolean; folders: { id: string; hostPath: string; mode: AccessMode }[] };
+  like?: {
+    id: string;
+    model: boolean;
+    template: boolean;
+    network: boolean;
+    tools: boolean;
+    resources?: boolean;
+    folders: { id: string; hostPath: string; mode: AccessMode }[];
+  };
   templateId?: string;
   title?: string;
   runtime?: RuntimeKind;

@@ -1,3 +1,5 @@
+import { Instructions } from "../session/Instructions";
+import { ModelAccess } from "./ModelAccess";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, FileText, Info, Puzzle, RefreshCw, RotateCcw, Sparkles, Terminal, Wrench } from "lucide-react";
 import type { PermissionTree } from "@shared/ipc";
@@ -23,6 +25,7 @@ type MapKey = "tools" | "extensions" | "skills" | "prompts";
 
 export function PermissionTreeEditor({ sessionId }: { sessionId: string | null }) {
   const session = useApp((s) => (sessionId ? s.sessions.find((x) => x.id === sessionId) : undefined));
+  const [instructions, setInstructions] = useState(false);
   const [category, setCategory] = useState<"Pi" | "Extensions" | "Pico">("Pi");
   const [library, setLibrary] = useState(false);
   const [query, search] = useState("");
@@ -72,7 +75,7 @@ export function PermissionTreeEditor({ sessionId }: { sessionId: string | null }
     }
     if (next) setTree(next);
     else load();
-    if (launchTime && live) setNeedsRestart(true);
+    if (launchTime && live && (key === "tools" || session?.runtime !== "container")) setNeedsRestart(true);
   };
 
   const overridden = (key: MapKey, k: string) => !!sessionId && o[key] != null && k in (o[key] as object);
@@ -176,7 +179,28 @@ export function PermissionTreeEditor({ sessionId }: { sessionId: string | null }
           No matching {only ? "overrides" : "permissions"} in {category}.
         </div>
       )}
+      {category === "Pi" && !only && "system instructions prompt".includes(filter) && (
+        <section className="perm-section">
+          <div className="perm-row">
+            <div className="perm-label">
+              <span>System instructions</span>
+              <span className="perm-desc">{session ? "Customize this session’s prompt." : "Set the default prompt for sessions in this profile."}</span>
+            </div>
+            <button className="btn sm" onClick={() => setInstructions(true)}>
+              View & edit
+            </button>
+          </div>
+        </section>
+      )}
+      {instructions && <Instructions sessionId={sessionId} onClose={() => setInstructions(false)} />}
+      {category === "Pi" &&
+        session?.runtime === "container" &&
+        (!only || session.modelAccess?.mode === "selected" || session.modelAccess?.mode === "all") &&
+        "model access providers subagents".includes(filter) && <ModelAccess session={session} />}
       {category === "Pico" && <PicoPermissions sessionId={sessionId} filter={filter} only={only} />}
+      {session?.pendingMountChange && session.driver !== "none" && (
+        <div className="banner warn">Changes apply when pi restarts after the current work. Previously enabled files may still be visible until then.</div>
+      )}
       {needsRestart && (
         <div className="banner warn">
           <Info size={16} />
@@ -286,6 +310,9 @@ export function PermissionTreeEditor({ sessionId }: { sessionId: string | null }
                 </div>
                 {isOpen && (
                   <div className="perm-sub">
+                    {!on && session?.runtime === "container" && (
+                      <div className="perm-empty">Disabled for this session. Child settings are saved for the next time you enable it.</div>
+                    )}
                     {!tools.length && !cmds.length && !skills.length && !prompts.length && (
                       <div className="perm-empty">Nothing reported yet — run a session with this extension enabled (or press Rescan after it ran).</div>
                     )}

@@ -1,5 +1,6 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { signCollaboration } from "../policy/grant-approval";
+import { basename, join } from "node:path";
 import type { RuntimeKind, SessionMeta } from "@shared/types";
 import { parseTemplate, packageList } from "@shared/templates";
 import { sanitizePortForwards } from "@shared/ports";
@@ -27,7 +28,10 @@ export function newSessionMeta(id: string, runtime: RuntimeKind, title?: string)
 }
 
 /** session.json comes from the profile folder (possibly imported): accept only well-typed fields. */
-function sanitize(raw: unknown, id: string): SessionMeta | null {
+function approveModels(dir: string, id: string, value: unknown) {
+  return signCollaboration(basename(dir), { purpose: "models", id, value });
+}
+function sanitize(raw: unknown, id: string, dir: string): SessionMeta | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const m = raw as Record<string, unknown>;
   const str = (v: unknown, max = 2000) => (typeof v === "string" ? v.slice(0, max) : undefined);
@@ -51,6 +55,9 @@ function sanitize(raw: unknown, id: string): SessionMeta | null {
   const provider = str(selection.provider, 200);
   const modelId = str(selection.modelId, 300);
   const thinkingLevel = str(selection.thinkingLevel, 24);
+  const access = obj<NonNullable<SessionMeta["modelAccess"]>>(m.modelAccess);
+  const primary = str(m.modelPrimary, 520);
+  const approved = (primary || m.modelAccess) && m.modelsApproval === approveModels(dir, id, { primary, access: m.modelAccess });
   const legacy = m.legacyModels as SessionMeta["legacyModels"];
   const created = date(m.createdAt) ?? new Date(0).toISOString();
   return {
@@ -78,6 +85,11 @@ function sanitize(raw: unknown, id: string): SessionMeta | null {
     activeTranscript: str(m.activeTranscript, 300),
     initialSelection:
       provider && modelId ? { provider, modelId, thinkingLevel: thinkingLevel && /^[a-z0-9_-]+$/i.test(thinkingLevel) ? thinkingLevel : undefined } : undefined,
+    modelPrimary: approved ? primary : undefined,
+    modelAccess:
+      approved && ["selected", "all"].includes(access.mode) && Array.isArray(access.additional)
+        ? { mode: access.mode, additional: access.additional.filter((k) => typeof k === "string") }
+        : undefined,
     policyOverride: sanitizeOverride(m.policyOverride),
     template,
     templateInvalid,
@@ -110,7 +122,7 @@ export class SessionStore {
       } catch {
         continue;
       }
-      const m = sanitize(readJsonRaw<unknown>(p.meta), id);
+      const m = sanitize(readJsonRaw<unknown>(p.meta), id, this.profileDir);
       if (m) out.push(m);
     }
     return out;
@@ -119,7 +131,7 @@ export class SessionStore {
   get(id: string): SessionMeta | null {
     const p = sessionPaths(this.profileDir, id);
     if (!lstatSync(p.dir, { throwIfNoEntry: false })?.isDirectory()) return null;
-    return sanitize(readJsonRaw<unknown>(p.meta), id);
+    return sanitize(readJsonRaw<unknown>(p.meta), id, this.profileDir);
   }
 
   /** Cleanup requires intact metadata. Never act on the fallback dates or
@@ -130,7 +142,7 @@ export class SessionStore {
     const raw = readJsonRaw<SessionMeta>(p.meta);
     if (!raw || raw.id !== id || !["host", "container"].includes(raw.runtime) || typeof raw.pinned !== "boolean" || typeof raw.archived !== "boolean")
       return null;
-    const meta = sanitize(raw, id);
+    const meta = sanitize(raw, id, this.profileDir);
     if (!meta || meta.createdAt !== raw.createdAt || meta.updatedAt !== raw.updatedAt || meta.lastUsedAt !== raw.lastUsedAt) return null;
     return meta;
   }
@@ -147,7 +159,12 @@ export class SessionStore {
     for (const d of [p.pi, p.workspace, p.state, p.policyDir]) if (existsSync(d)) assertContainedDir(d, this.profileDir);
     ensureSessionDirs(p);
     if (lstatSync(p.meta, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error("session.json must not be a symlink");
-    writeJson(p.meta, meta);
+    writeJson(
+      p.meta,
+      meta.modelAccess || meta.modelPrimary
+        ? { ...meta, modelsApproval: approveModels(this.profileDir, meta.id, { primary: meta.modelPrimary, access: meta.modelAccess }) }
+        : meta,
+    );
     return meta;
   }
 }

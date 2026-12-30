@@ -277,11 +277,6 @@ function picoBridge(pi) {
 			});
 		} catch {}
 	};
-	pi.on("before_agent_start", (event) => {
-		const settings = loadPolicy().pico;
-		const hint = [settings?.reminder, settings?.instructions].filter(Boolean).join("\n");
-		if (hint) return { systemPrompt: event.systemPrompt + "\n\n" + hint };
-	});
 	pi.on("session_start", (_e, ctx) => {
 		mode = ctx.mode ?? (ctx.hasUI ? "tui" : "print");
 		navigation = void 0;

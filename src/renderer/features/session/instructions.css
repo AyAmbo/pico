@@ -1,0 +1,52 @@
+.instructions .modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.instructions .modal-body > * {
+  flex-shrink: 0;
+}
+.instructions .row,
+.instructions .modal-foot {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.instructions .modal-body > .row:first-child {
+  justify-content: space-between;
+}
+.instructions p {
+  margin: 0;
+  line-height: 1.55;
+}
+.instructions .textarea,
+.instructions pre {
+  width: 100%;
+  min-height: min(28vh, 16rem);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  resize: vertical;
+  line-height: 1.55;
+}
+.instructions pre {
+  margin: 0;
+  font-size: 0.94em;
+}
+.instructions details > * + * {
+  margin-top: 10px;
+}
+.instructions summary {
+  cursor: pointer;
+  font-weight: 550;
+}
+.instruction-layers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.instruction-layers span {
+  border: 1px solid var(--border);
+  padding: 3px 8px;
+  border-radius: 12px;
+  font-size: 0.88em;
+  overflow-wrap: anywhere;
+}

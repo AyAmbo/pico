@@ -86,7 +86,7 @@ export function sideRequests(send, createBashTool) {
     try {
       const runtime = session.modelRuntime;
       const model = cmd.model ? runtime.getAvailableSnapshot().find((m) => m.provider + "/" + m.id === cmd.model) : session.model;
-      if (!model) throw Error("Side model unavailable. Select another model.");
+      if (!model) throw Error("Side model unavailable. Select the parent model or allow another under Permissions → Pi → Model access.");
       const { systemPrompt, messages } = context(cmd, model);
       const maxTokens = Math.min(cmd.mode === "work" ? 16384 : 8192, model.maxTokens || 8192);
       const options = { signal, maxTokens, sessionId: "side-" + requestId };

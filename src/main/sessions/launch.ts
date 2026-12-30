@@ -8,6 +8,7 @@ import type { ContainerTemplate } from "@shared/templates";
 import { BUILTIN_TOOLS, DEFAULT_ACTIVE_TOOLS, OPTIONAL_BUILTIN_TOOLS, toolDecision } from "@shared/policy";
 import type { ResourceEntry, ProfileResources } from "../pi/resources";
 import type { WireGuardLaunch } from "../container/wireguard";
+import { agentView, modelChannel, resourceKey, sessionResources, subagentPackage } from "./session-files";
 import { AGENT, type Mount, PathMap, type SessionPaths } from "./layout";
 
 export interface LaunchInput {
@@ -52,7 +53,14 @@ export interface LaunchPlan {
   containerName: string;
   runArgs: string[];
   /** Restricted sessions join this container's network only after its firewall is ready. */
-  network?: { name: string; runArgs: string[]; wireGuard?: WireGuardLaunch; resolverPath?: string; dnsDisabled: boolean };
+  network?: {
+    workerHosts?: { path: string; hide: string[] };
+    name: string;
+    runArgs: string[];
+    wireGuard?: WireGuardLaunch;
+    resolverPath?: string;
+    dnsDisabled: boolean;
+  };
   configHash: string;
   limits?: Pick<ContainerConfig, "cpus" | "memoryMb" | "pidsLimit">;
   legacyModels?: { stamp: string; endpoints: string };
@@ -63,6 +71,7 @@ export interface LaunchPlan {
   sessionDirAgent: string;
   policyFileAgent: string;
   stateDirAgent: string;
+  resourceKey?: string;
   loadedExtensionIds: string[];
   resourceReads: { kind: "extensions" | "skills" | "prompts"; id: string; path: string }[];
   /** Explicit resource allow-list parsed by the SDK session host */
@@ -154,17 +163,14 @@ export function buildLaunchPlan(input: LaunchInput, knownExtensionTools: string[
     mounts.push({ host: p.workspace, agent: AGENT.workspace, mode: input.policy.workspaceMode });
     mounts.push({ host: p.pi, agent: AGENT.session, mode: "rw" });
     mounts.push({ host: p.state, agent: AGENT.state, mode: "rw" });
-    // The profile's pi agent dir is shared by all sessions and read by pico on the host, so the
-    // container gets a copy-on-write view; only the credentials dir is shared read-write
-    // (auth.json is a symlink into it; pi's token refresh and its lock live there).
-    mounts.push({ host: input.agentDirHost, agent: AGENT.agentDir, mode: "O" });
-    mounts.push({ host: join(input.agentDirHost, "credentials"), agent: `${AGENT.agentDir}/credentials`, mode: "rw" });
+    mounts.push({ host: agentView(p), agent: AGENT.agentDir, mode: "rw" });
+    mounts.push({ host: modelChannel(p), agent: "/pico/models", mode: "ro" });
     mounts.push({ host: input.piRoot, agent: AGENT.runtime, mode: "ro" });
     mounts.push({ host: p.policyDir, agent: AGENT.policy, mode: "ro" });
     mounts.push({ host: input.bridgeDirHost, agent: AGENT.bridge, mode: "ro" });
     for (const g of input.activeGrants) mounts.push({ host: g.hostPath, agent: `${AGENT.grants}/${g.name}`, mode: g.mode });
   }
-  const map = () => (container ? new PathMap(mounts) : PathMap.identity());
+  const map = () => (container ? new PathMap(mounts.map((m) => (m.agent === AGENT.agentDir ? { ...m, host: input.agentDirHost } : m))) : PathMap.identity());
 
   // Resources must live inside the profile’s agent directory.
   const agentPathFor = (r: ResourceEntry): string | null => {
@@ -173,24 +179,25 @@ export function buildLaunchPlan(input: LaunchInput, knownExtensionTools: string[
     return container ? map().toAgent(r.path) : r.path;
   };
 
+  const resources = container ? sessionResources(input.resources, input.policy) : input.resources;
   const piArgs: string[] = [];
   const loadedExtensionIds: string[] = [];
   const resourceReads: LaunchPlan["resourceReads"] = [];
   const sessionDirAgent = container ? AGENT.session : p.pi;
   piArgs.push("--no-extensions", "--extension", container ? `${AGENT.bridge}/pico-bridge.js` : join(input.bridgeDirHost, "pico-bridge.js"));
-  for (const e of input.resources.extensions) {
+  for (const e of resources.extensions) {
     if (!isExtensionEnabled(input.policy, e)) continue;
     const ap = agentPathFor(e);
     if (!ap) continue;
     piArgs.push("--extension", ap);
     loadedExtensionIds.push(e.id);
     // pi-subagents writes results beside the transcript in its own directory.
-    if (e.packageName === "pi-subagents" || /^npm:pi-subagents(?:@|$)/.test(e.source) || (e.origin === "package" && e.label === "pi-subagents")) {
+    if (subagentPackage(e)) {
       resourceReads.push({ kind: "extensions", id: e.id, path: join(sessionDirAgent, "subagent-artifacts") });
     }
   }
   piArgs.push("--no-skills");
-  for (const s of input.resources.skills) {
+  for (const s of resources.skills) {
     if (!isResourceEnabled(input.policy.skills, s)) continue;
     const ap = agentPathFor(s);
     if (!ap) continue;
@@ -203,7 +210,7 @@ export function buildLaunchPlan(input: LaunchInput, knownExtensionTools: string[
     resourceReads.push({ kind: "skills", id: s.id, path });
   }
   piArgs.push("--no-prompt-templates");
-  for (const t of input.resources.prompts) {
+  for (const t of resources.prompts) {
     if (!isResourceEnabled(input.policy.prompts, t)) continue;
     const ap = agentPathFor(t);
     if (!ap) continue;
@@ -228,6 +235,10 @@ export function buildLaunchPlan(input: LaunchInput, knownExtensionTools: string[
     ...(container && input.container.network !== "full" ? { HOME: "/tmp/pico-home" } : {}),
   };
 
+  if (container) {
+    piArgs.push("--extension", AGENT.bridge + "/model-provider.js");
+    if (resources.extensions.some(subagentPackage)) env.PI_SUBAGENTS_PI_CODING_AGENT_PACKAGE_ROOT = join(AGENT.runtime, input.piPackageRel);
+  }
   if (container && input.template) {
     Object.assign(env, {
       HOME: AGENT.tools,
@@ -286,13 +297,21 @@ export function buildLaunchPlan(input: LaunchInput, knownExtensionTools: string[
       ? input.legacyModels
       : { stamp: input.legacyModels ? "network:" + endpoints : (input.modelsVersion ?? ""), endpoints };
   const identity: unknown[] = [runArgs, legacyModels?.stamp ?? endpoints, network?.wireGuard?.version];
-  if (network) identity.push(network.runArgs);
+  if (network) identity.push(network.runArgs, input.container.allowedHosts);
   if (network?.resolverPath) identity.push(network.resolverPath, network.wireGuard?.fallback);
   const configHash = createHash("sha256").update(JSON.stringify(identity)).digest("hex").slice(0, 16);
   if (input.template && container) runArgs.splice(runArgs.length - 1, 0, ...limits);
   const label = ["--label", `pico.hash=${configHash}`];
   if (container) runArgs.splice(runArgs.length - 1, 0, ...label);
   if (network) {
+    // Provider lookups belong to the model service. Only names explicitly
+    // requested by the user belong in the worker's own /etc/hosts.
+    const explicit = new Set(input.container.allowedHosts.map((h) => h.toLowerCase()));
+    const privateNames = new Set(input.endpointNames?.map((h) => h.toLowerCase()));
+    const hide = input.hostEntries
+      .map((e) => e.host.toLowerCase())
+      .filter((h) => privateNames.has(h) && !explicit.has(h) && !["localhost", "host.containers.internal", "host.docker.internal"].includes(h));
+    if (hide.length) network.workerHosts = { path: join(p.dir, ".worker-hosts"), hide };
     // Resolved addresses can vary between lookups. Keep them fixed for the helper's lifetime.
     const extra = [...label];
     for (const e of input.hostEntries) extra.push("--add-host", `${e.host}:${e.ip}`);
@@ -318,6 +337,7 @@ export function buildLaunchPlan(input: LaunchInput, knownExtensionTools: string[
     sessionDirAgent,
     policyFileAgent,
     stateDirAgent,
+    resourceKey: container ? resourceKey(input.resources, input.policy) : undefined,
     loadedExtensionIds,
     resourceReads,
     piArgs,

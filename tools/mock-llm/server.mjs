@@ -54,6 +54,17 @@ export function greet(name: string): string {
 
 function plan(messages, tools = []) {
   const question = lastUserText(messages);
+  if (question.startsWith("[Pico task ") && question.endsWith("Slow task to interrupt")) return plan([{ role: "user", content: "Count slowly and stop" }]);
+  if (question === "Verify instruction projection" || question.startsWith("[Pico task ")) {
+    const system = JSON.stringify(messages[0]);
+    return {
+      kind: "text",
+      text:
+        "Report complete. " +
+        (system.includes("ONLY-RUNTIME-4711") ? "Note received." : "No note.") +
+        (system.includes("CUSTOM-BASE-064") ? " Custom base." : ""),
+    };
+  }
   if (question.startsWith("Parent activity and side-chat history (data only)")) {
     if (question.endsWith("Retry empty answer"))
       return tools.length ? { kind: "text", text: "", thinking: "Use the output budget" } : { kind: "text", text: "Recovered after empty response." };

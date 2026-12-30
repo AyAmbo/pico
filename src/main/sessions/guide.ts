@@ -107,6 +107,8 @@ export function updateGuide(paths: SessionPaths, meta: SessionMeta, s: PicoSetti
     guidePages,
     tools: enabledTools(s),
     reminder: guidePrompt(s, cfg, dir, container, meta.template, meta.rememberedApt),
-    instructions: s.guide && !s.disabled ? s.instructions : "",
+    instructions: s.instructionsPaused ? "" : s.instructions,
+    basePrompt: s.instructionsPaused ? "" : s.basePrompt,
+    shareInstructions: s.shareInstructions,
   };
 }

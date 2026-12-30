@@ -50,7 +50,7 @@ export async function snapshotProject(src: string, dest: string, check: () => vo
 }
 
 function policy(c: SessionController) {
-  const p = JSON.parse(readTextNoFollow(c.paths.policyFile, 1024 * 1024) ?? "null");
+  const p = JSON.parse(readTextNoFollow(c.paths.policyFile, 16 * 1024 * 1024) ?? "null");
   if (!isBridgePolicy(p)) throw Error("The session permissions are unavailable.");
   return p;
 }

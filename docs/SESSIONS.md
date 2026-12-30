@@ -20,6 +20,18 @@ Sending a message or side question, running a command that needs pi, or selectin
 
 To start pi as soon as you open a conversation, set **Settings → Sessions → Start pi → When opening a session**. This applies across profiles in this installation. Archived sessions stay stopped until you unarchive them.
 
+## System instructions
+
+In chat or terminal, choose **⋯ → System instructions**. For profile defaults, open **Settings → Permissions → Pi → System instructions**. **Use profile defaults** restores inheritance when you save.
+
+- **Edit** adds project rules to pi’s prompt. Use the switch to pause custom instructions without losing the text. Agent awareness is independent. The token estimate uses roughly four characters per token and warns about large drafts when the model’s context size is known.
+- **Preview** assembles your draft with pi’s base prompt, loaded project files, enabled skills and Pico guidance. If pi is stopped, you can still edit and preview Pico additions without starting it.
+- **Last run** shows the prompt at the start of the latest run in this pi process, including run-time extension contributions. It clears when pi stops. Extensions and providers can still modify the outgoing request.
+- **Advanced** replaces pi’s base prompt, including its default tool guidance. Leave it empty to restore pi’s base. Existing project context and skill settings still apply.
+- **Save for next run** leaves the current run alone. The instructions are stored with the profile. Pico injects them for the run without adding another message to your saved conversation. A response or an extension could still repeat them.
+
+Keep credentials out of instructions. **Include additional instructions in pi-subagents prompts** is optional. Child processes in the same container share files and model access even when automatic inclusion is off. For separate permissions, [delegate to another session](COLLABORATION.md#delegate-a-task).
+
 ## Chat and terminal
 
 Click **Chat** or **Terminal**, or press **Ctrl+J**. You can start a prompt in one view, switch while
@@ -105,7 +117,7 @@ Choose **Use a private project copy** before sending a Work request to avoid mod
 
 ### Models and history
 
-Set the default in **Permissions → Pico → Side chat**. You can select a separate model and thinking level in the panel. A single-request local server may queue the side question until the main agent finishes. A second endpoint can help.
+Set the default in **Permissions → Pico → Side chat**. You can select a separate model and thinking level in the panel. In containers, allow any extra model under [Model access](PERMISSIONS.md#model-access) first. A single-request local server may queue the side question until the main agent finishes. A second endpoint can help.
 
 The model receives recent visible messages, activity, side history and results of its permitted lookups. Answers stream into the panel with a tool log, token count and cost. An empty answer gets one automatic retry with tools disabled. If it still fails, the question stays in the composer. For Work, check any changes before manually retrying.
 

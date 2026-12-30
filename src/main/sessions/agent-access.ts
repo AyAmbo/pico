@@ -55,7 +55,7 @@ export class AgentAccess {
   ) {
     this.store = new CollaborationStore(dir, profileId);
   }
-  preview(id: string | null) {
+  preview(id: string | null, reminderOnly = false) {
     const c = id ? this.sessions.controller(id) : null;
     const settings = c ? this.store.settings(c.meta.id) : this.store.data.defaults;
     const container = c?.meta.runtime !== "host";
@@ -68,7 +68,8 @@ export class AgentAccess {
       template,
       c?.meta.rememberedApt,
     );
-    return [reminder, settings.guide && !settings.disabled ? settings.instructions : ""].filter(Boolean).join("\n");
+    if (reminderOnly) return reminder;
+    return [reminder, settings.instructionsPaused ? "" : settings.instructions].filter(Boolean).join("\n");
   }
   edit(change: PicoChange) {
     if (change.kind === "undoIdle") {
@@ -193,7 +194,7 @@ export class AgentAccess {
       .map((g) => [g.canonical ?? g.hostPath, g.mode])
       .sort();
     const { idleStopMinutes, cpus, pidsLimit, memoryMb, ...network } = this.cfg(c);
-    return JSON.stringify([c.meta.runtime, { ...p, grants }, c.meta.runtime === "container" ? network : null]);
+    return JSON.stringify([c.meta.runtime, c.meta.modelPrimary, c.meta.modelAccess, { ...p, grants }, c.meta.runtime === "container" ? network : null]);
   }
   private authority(id: string, peers: string[]) {
     const s = this.store.settings(id);

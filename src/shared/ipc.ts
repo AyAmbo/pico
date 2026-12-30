@@ -22,6 +22,9 @@ import type {
   PackageInfo,
   PiCommand,
   PiMessage,
+  ModelAccess,
+  TaskRequest,
+  TaskReport,
   PiModel,
   PodmanStatus,
   Policy,
@@ -153,6 +156,7 @@ export interface CommandResult {
 export interface IpcRequests {
   "pico:get": [void, import("./collaboration").Collaboration];
   "pico:change": [{ profileId: string; change: import("./collaboration").PicoChange }, import("./collaboration").Collaboration];
+  "pico:reminder": [{ sessionId: string | null; profileId: string }, string];
   "pico:preview": [{ sessionId: string | null; profileId: string }, string];
   "side:activity": [{ sessionId: string; sample?: boolean }, import("./collaboration").Activity];
   "side:chat": [{ sessionId: string; profileId: string; action: import("./collaboration").SideAction }, import("./collaboration").SideResult];
@@ -176,6 +180,8 @@ export interface IpcRequests {
   "profiles:reveal": [{ id: string }, void];
 
   "sessions:list": [void, SessionSummary[]];
+  "tasks:list": [{ sessionId: string }, TaskReport[]];
+  "tasks:start": [TaskRequest, TaskReport];
   "sessions:create": [CreateSessionInput, SessionSummary];
   "sessions:search": [{ query: string }, { id: string; snippet: string }[]];
   "sessions:import": [{ path: string }, SessionSummary];
@@ -200,7 +206,9 @@ export interface IpcRequests {
   "session:bash": [{ sessionId: string; command: string; excludeFromContext: boolean; requestId: string }, { exitCode: number | null; output: string }];
   "session:uiResponse": [{ sessionId: string; requestId: string; response: ExtensionUiResponse }, void];
   "session:mcp": [{ sessionId: string }, string[]];
-  "session:models": [{ sessionId: string }, PiModel[]];
+  "session:instructions": [{ sessionId: string; draft: { basePrompt: string; instructions: string } }, { text?: string; last?: string; layers?: string[] }];
+  "session:modelAccess": [{ sessionId: string; access: ModelAccess }, void];
+  "session:models": [{ sessionId: string; approvedOnly?: boolean }, PiModel[]];
   "session:setModel": [{ sessionId: string; provider: string; modelId: string }, void];
   "session:cycleModel": [{ sessionId: string }, void];
   "session:setThinking": [{ sessionId: string; level: string }, void];
@@ -363,6 +371,7 @@ export type IpcResult<C extends IpcRequestChannel> = IpcRequests[C][1];
 export const IPC_REQUEST_CHANNELS = [
   "pico:get",
   "pico:change",
+  "pico:reminder",
   "pico:preview",
   "side:activity",
   "side:chat",
@@ -384,6 +393,8 @@ export const IPC_REQUEST_CHANNELS = [
   "profiles:import",
   "profiles:reveal",
   "sessions:list",
+  "tasks:list",
+  "tasks:start",
   "sessions:create",
   "sessions:search",
   "sessions:import",
@@ -404,6 +415,8 @@ export const IPC_REQUEST_CHANNELS = [
   "session:bash",
   "session:uiResponse",
   "session:mcp",
+  "session:instructions",
+  "session:modelAccess",
   "session:models",
   "session:setModel",
   "session:cycleModel",

@@ -77,7 +77,14 @@ export function probeInput(req: ProbeRequest, storedKey?: string) {
   return JSON.stringify({ url: url.href, headers });
 }
 
-export async function probeModels(podman: Podman, owner: string, worker: Worker, req: ProbeRequest, dir: string, savedUrl?: string): Promise<ProbeResult> {
+export async function probeModels(
+  podman: Podman,
+  owner: string,
+  worker: Worker & { helperImage?: string; network?: { name: string; dnsDisabled: boolean; resolverPath?: string } },
+  req: ProbeRequest,
+  dir: string,
+  savedUrl?: string,
+): Promise<ProbeResult> {
   let key: string | undefined;
   if (req.useStoredKey) {
     const auth = readCredentials(dir);
@@ -94,10 +101,33 @@ export async function probeModels(podman: Podman, owner: string, worker: Worker,
   if (!state.id || state.owner !== owner || state.networkFor || state.state !== "running")
     throw new Error("The selected session container is no longer running.");
   const user = worker.user ? ["--user", worker.user] : [];
-  const result = await podman.exec(["exec", "-i", ...user, "-w", "/", state.id, "/usr/local/bin/pico-run", "/usr/local/bin/node", "-e", PROBE_PROGRAM], {
-    input,
-    timeoutMs: 12000,
-  });
+  if (!worker.helperImage) throw Error("Restart pi to use isolated model discovery.");
+  const net = worker.network;
+  const files = net ? await podman.networkFiles(net.name, net.dnsDisabled, net.resolverPath) : [];
+  // A probe may carry a profile key. Share only the session's network.
+  const result = await podman.exec(
+    [
+      "run",
+      "--rm",
+      "-i",
+      "--read-only",
+      "--cap-drop=ALL",
+      "--security-opt=no-new-privileges",
+      "--network",
+      "container:" + state.id,
+      ...(files.length ? ["--no-hosts", ...files] : []),
+      ...user,
+      "--entrypoint",
+      "/usr/local/bin/node",
+      worker.helperImage,
+      "-e",
+      PROBE_PROGRAM,
+    ],
+    {
+      input,
+      timeoutMs: 12000,
+    },
+  );
   if (result.timedOut || result.code === 2) throw new Error("The endpoint timed out from this session.");
   if (result.code !== 0) throw new Error("No response from this session. Check the URL, server, DNS, TLS and session network rules.");
   let data: unknown;

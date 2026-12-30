@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { ModelService } from "../../src/main/sessions/model-service";
+import { mkdirSync, writeFileSync, copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect } from "vitest";
@@ -9,6 +10,7 @@ import { Podman } from "../../src/main/container/podman";
 import { ContainerRuntime } from "../../src/main/container/runtime";
 import { DEFAULT_CONTAINER } from "../../src/main/policy/policy-service";
 import { buildLaunchPlan, type LaunchInput } from "../../src/main/sessions/launch";
+import { agentView, modelChannel } from "../../src/main/sessions/session-files";
 import { ensureSessionDirs, sessionPaths } from "../../src/main/sessions/layout";
 
 /** Exercise the real session launch path with an empty temporary profile and no provider credentials. */
@@ -27,34 +29,69 @@ export async function testSession() {
   const agentDirHost = join(root, "agent");
   const piRoot = join(root, "runtime");
   const bridgeDirHost = join(root, "bridge");
-  for (const dir of [join(agentDirHost, "credentials"), piRoot, bridgeDirHost]) mkdirSync(dir, { recursive: true });
-  const plan = (overrides: Partial<LaunchInput>) =>
-    buildLaunchPlan(
-      {
-        runtime: "container",
-        sessionId: "test",
-        profileId: "profile",
-        ownerTag,
-        paths,
-        agentDirHost,
-        piRoot,
-        bridgeDirHost,
-        policy: defaultPolicy(),
-        activeGrants: [],
-        container: DEFAULT_CONTAINER,
-        resources: { extensions: [], skills: [], prompts: [], installFailures: [], scannedAt: "test" },
-        piPackageRel: ".",
-        image: image.tag(),
-        networkBackend: "slirp4netns",
-        lanSubnets: [],
-        allowHosts: [],
-        hostEntries: [],
-        execUser: null,
-        hostExecPath: "",
-        ...overrides,
-      },
-      [],
+  for (const dir of [join(agentDirHost, "credentials"), agentView(paths), modelChannel(paths), piRoot, bridgeDirHost]) mkdirSync(dir, { recursive: true });
+  const input = (overrides: Partial<LaunchInput>): LaunchInput => ({
+    runtime: "container",
+    sessionId: "test",
+    profileId: "profile",
+    ownerTag,
+    paths,
+    agentDirHost,
+    piRoot,
+    bridgeDirHost,
+    policy: defaultPolicy(),
+    activeGrants: [],
+    container: DEFAULT_CONTAINER,
+    resources: { extensions: [], skills: [], prompts: [], installFailures: [], scannedAt: "test" },
+    piPackageRel: ".",
+    image: image.tag(),
+    networkBackend: "slirp4netns",
+    lanSubnets: [],
+    allowHosts: [],
+    hostEntries: [],
+    execUser: null,
+    hostExecPath: "",
+    ...overrides,
+  });
+  const plan = (overrides: Partial<LaunchInput>) => buildLaunchPlan(input(overrides), []);
+  // Exercise the real isolated service with a tiny SDK stand-in. No dependency
+  // on a seed, a paid account, public DNS or a remote inference server.
+  const checkService = async (launch: ReturnType<typeof plan>, urls: string[] = []) => {
+    copyFileSync(resolve("resources/bridge/model-service.mjs"), join(bridgeDirHost, "model-service.mjs"));
+    mkdirSync(join(piRoot, "dist"), { recursive: true });
+    writeFileSync(
+      join(piRoot, "dist/index.js"),
+      `
+      exports.ModelRuntime={create:async()=>({
+        getError:()=>undefined,
+        getAvailableSnapshot:()=>[{provider:"fixture",id:"demo"}],
+        dispose:async()=>{},
+        async *streamSimple(){
+          const hosts=require("fs").readFileSync("/etc/hosts","utf8");
+          const results=await Promise.all(${JSON.stringify(urls)}.map(async u=>{
+            try{return (await fetch(u,{signal:AbortSignal.timeout(2500)})).status}catch{return 0}
+          }));
+          yield {type:"done",results,privateHost:hosts.includes("private-model.example")};
+        }
+      })};
+    `,
     );
+    const service = new ModelService(podman);
+    try {
+      await service.start((await podman.locate())!, launch, input({}), "fixture/demo");
+      const response = await inside(
+        "node",
+        "-e",
+        `
+        const socket=require("net").connect("/pico/models/model.sock",()=>socket.write(JSON.stringify({type:"stream",key:"fixture/demo",messages:[]})+"\\n"));
+        socket.pipe(process.stdout);
+      `,
+      );
+      return JSON.parse(response);
+    } finally {
+      await service.close();
+    }
+  };
   const name = plan({}).containerName;
   const inside = async (...args: string[]) => {
     const result = await podman.exec(["exec", name, "/usr/local/bin/pico-run", ...args]);
@@ -69,7 +106,7 @@ export async function testSession() {
       rmSync(root, { recursive: true, force: true });
     }
   };
-  return { podman, runtime, plan, name, ownerTag, inside, cleanup, image: image.tag() };
+  return { podman, runtime, plan, name, ownerTag, inside, checkService, cleanup, image: image.tag() };
 }
 
 // No public mirror required. Even the package's maintainer script must run with the reduced bounds.

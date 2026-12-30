@@ -144,6 +144,7 @@ try {
   assert.ok(!(await status(a)).idleHold);
   await call("session:start", { sessionId: b });
   await settled(b);
+  await call("session:modelAccess", { sessionId: a, access: { mode: "selected", additional: ["lan/devstral-small"] } });
   await call("session:prompt", { sessionId: a, text: "Check all screenshots" });
   await wait(async () => (await call("side:activity", { sessionId: a })).tools.length, "tool started");
   const pid = () => JSON.parse(readFileSync(file(a, "state/bridge.json"), "utf8")).driverId;
@@ -211,6 +212,8 @@ try {
   await page.getByLabel("Close side chat").click();
   await call("session:abort", { sessionId: a });
   await settled(a);
+  // Return both peers to the same authority before the allow-without-review case.
+  await call("session:modelAccess", { sessionId: a, access: { mode: "current", additional: [] } });
   await edit({ kind: "policy", sessionId: a, patch: { idle: "allow" } });
   await edit({ kind: "policy", sessionId: b, patch: { idle: "allow" } });
   await call("container:setOverride", { sessionId: b, override: { idleStopMinutes: 0 } });
@@ -236,6 +239,7 @@ try {
   await page.keyboard.press("Enter");
   await wait(async () => (await input.isVisible()) && (await input.inputValue()).endsWith("Are we done?"), "terminal side draft", 6000);
   assert.equal(await input.inputValue(), "slow question\n\nAre we done?", "An incoming draft must keep the cancelled side question");
+  await side.locator("select[aria-label='Side chat model']").selectOption("");
   await input.fill("");
   await input.press("Escape");
   assert.ok(!history(a).includes("Are we done?"));

@@ -1,3 +1,5 @@
+import { Delegate } from "./Delegate";
+import { Instructions } from "./Instructions";
 import { useEffect, useState, useRef } from "react";
 import {
   BarChart3,
@@ -127,6 +129,8 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
   const load = useChat((c) => c.load);
   const chat = useChatSession(sessionId);
   const menu = useMenu();
+  const [delegate, setDelegate] = useState(false);
+  const [instructions, setInstructions] = useState(false);
   const [side, setSide] = useState<SideOpen | null>(null);
   const resume = useSideJobs((s) => s.resume);
   useEffect(() => {
@@ -250,6 +254,17 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
       onClick: () => void call("session:stop", { sessionId }, "Stop failed"),
     },
     { separator: true, label: "" },
+    {
+      label: "Delegate task & reports…",
+      disabled: !container,
+      icon: <GitFork size={15} />,
+      onClick: () => setDelegate(true),
+    },
+    {
+      label: "System instructions…",
+      icon: <Brain size={15} />,
+      onClick: () => setInstructions(true),
+    },
     {
       label: "Side chat history…",
       icon: <MessagesSquare size={15} />,
@@ -446,6 +461,8 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
           </button>
         </div>
       )}
+      {delegate && <Delegate source={s} onClose={() => setDelegate(false)} />}
+      {instructions && <Instructions sessionId={sessionId} onClose={() => setInstructions(false)} />}
       <FileDialog id={sessionId} />
       <div className="session-panes">
         <div className="s-body">

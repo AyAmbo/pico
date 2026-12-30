@@ -1,6 +1,8 @@
 // One SDK process per session serves chat and the live terminal. Lifecycle
 // changes are serialized and stale callbacks are ignored after a restart.
 import { activeTime, changeClock, parseBreaks } from "@shared/turns";
+import type { ModelService } from "./model-service";
+import type { ModelAccess } from "@shared/types";
 import type { Activity, Watch, SideProgress } from "@shared/collaboration";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -50,9 +52,11 @@ const log = logger("session");
 type SideReader = (name: string, args: Record<string, unknown>) => Promise<unknown>;
 
 export interface ControllerHost {
+  createModelService?(): ModelService;
   offlineModels(): ProfileModels;
   pico?(c: SessionController, tool: string, args: unknown, valid: () => boolean): Promise<unknown>;
   settled?(c: SessionController, aborted: boolean): void;
+  taskFinished?(c: SessionController, aborted: boolean): void;
   stopped?(c: SessionController): void;
   /** Build a fresh launch plan (policy, mounts, args) for this session. */
   plan(meta: SessionMeta): Promise<{ plan: LaunchPlan; cmdInput: LaunchInput }>;
@@ -122,6 +126,7 @@ export class SessionController {
   private generation = 0;
   private driver: Driver = "none";
   private rpc: RpcClient | null = null;
+  private modelService?: ModelService;
   private child: ChildProcess | null = null;
   private terminalView: string | null = null;
   private plan: LaunchPlan | null = null;
@@ -706,7 +711,13 @@ export class SessionController {
 
   toolWorker() {
     if (!this.applied || !this.plan || !this.cmdInput) return null;
-    return { name: this.plan.containerName, user: this.cmdInput.execUser, persistent: !!this.plan.env.PICO_TOOLS_DIR };
+    return {
+      name: this.plan.containerName,
+      helperImage: this.cmdInput.helperImage,
+      network: this.plan.network,
+      user: this.cmdInput.execUser,
+      persistent: !!this.plan.env.PICO_TOOLS_DIR,
+    };
   }
 
   private workInProgress(): boolean {
@@ -925,6 +936,24 @@ export class SessionController {
     this.bridgeReport = null;
     this.bridgeStamp = "";
     try {
+      if (plan.runtime === "container" && this.host.createModelService) {
+        await this.modelService?.close();
+        const service = (this.modelService = this.host.createModelService());
+        const initial = this.selectionForCopy();
+        const current = this.meta.modelPrimary ?? (initial ? initial.provider + "/" + initial.modelId : this.meta.model);
+        await service.start(podmanBin, plan, this.cmdInput!, current, this.meta.modelAccess);
+        if (this.cancelStart || this.disposed || gen !== this.generation) {
+          await service.close();
+          return;
+        }
+        if (service.primary) {
+          plan.env.PICO_CURRENT_MODEL = service.primary;
+          if (this.meta.modelPrimary !== service.primary) {
+            this.meta = { ...this.meta, modelPrimary: service.primary };
+            this.host.saveMeta(this.meta);
+          }
+        }
+      }
       const cmd = driverCommand(
         { ...plan, env: { ...plan.env, PICO_DRIVER_ID: this.driverId, PICO_INITIAL_MODEL: JSON.stringify(this.meta.initialSelection ?? null) } },
         this.cmdInput as NonNullable<typeof this.cmdInput>,
@@ -934,7 +963,10 @@ export class SessionController {
       log.info(`start shared pi session ${this.meta.id} (gen ${gen})`);
       await this.startRpc(gen, cmd, plan, openLatest);
     } catch (err) {
-      if (gen === this.generation) this.fail(err);
+      if (gen === this.generation) {
+        await this.modelService?.close();
+        this.fail(err);
+      }
     } finally {
       this.restoringLeaf = false;
     }
@@ -1037,6 +1069,7 @@ export class SessionController {
   }
 
   private onDriverExit(code: number | null, signal: string | null, stderr: string): void {
+    void this.modelService?.close();
     const expected = this.closingDriver;
     log.info(`driver exit ${this.meta.id} code=${code} signal=${signal} expected=${expected}`);
     // Capture the last position published by session_shutdown, even between watch ticks.
@@ -1175,6 +1208,7 @@ export class SessionController {
       // A killed `podman exec` client can leave pi running inside the container.
       if (unclean && this.plan?.runtime === "container") await this.host.killPiInContainer(this.plan.containerName);
     } finally {
+      if (gen === this.generation) await this.modelService?.close();
       this.closingDriver = false;
       // A newer driver may exist if this was an emergency stop racing a start — leave it alone.
       if (gen === this.generation) {
@@ -1214,6 +1248,18 @@ export class SessionController {
         .slice(0, 12)
         .map((t) => ({ ...t, args: JSON.stringify(t.args ?? {}).slice(0, 1700), partial: t.partial?.slice(-3500) })),
     };
+  }
+  taskResult(marker: string) {
+    const entries = this.history.entries;
+    const leaf = this.live.leafId === undefined ? this.meta.leafId : this.live.leafId;
+    const path = activePath(buildIndex(entries), leaf, entries);
+    const start = path.findLastIndex((e) => e.message?.role === "user" && textOf(e.message.content).startsWith(marker));
+    if (start < 0) return;
+    const messages = path.slice(start + 1).map((e) => e.message);
+    const end = messages.findIndex((m) => m?.role === "user");
+    const final = messages.slice(0, end < 0 ? undefined : end).findLast((m) => m?.role === "assistant");
+    if (!final || ["error", "aborted", "toolUse"].includes(final.stopReason ?? "")) return;
+    return textOf(final.content).trim();
   }
   recentHistory(limit = 12, before?: string, tools = false) {
     const file = this.transcriptFile();
@@ -1304,17 +1350,71 @@ export class SessionController {
     this.pushLive(catalog.display(selection));
   }
 
-  async models() {
+  async models(approvedOnly = false) {
     if (this.driver === "none") {
       const catalog = this.host.offlineModels();
       this.showSavedModel(catalog);
-      return catalog.models;
+      const access = this.meta.modelAccess;
+      if (!approvedOnly || this.meta.runtime !== "container" || access?.mode === "all") return catalog.models;
+      const model = this.live.model;
+      return catalog.models.filter(
+        (m) => (m.provider === model?.provider && m.id === model.id) || (access?.mode === "selected" && access.additional.includes(m.provider + "/" + m.id)),
+      );
     }
-    return (await this.activeCall<{ models: PiModel[] }>("get_available_models", {})).models ?? [];
+    const live = (await this.activeCall<{ models: PiModel[] }>("get_available_models", {})).models ?? [];
+    return this.modelService && !approvedOnly
+      ? [...this.modelService.catalog, ...live.filter((m) => !this.modelService!.catalog.some((v) => v.provider === m.provider && v.id === m.id))]
+      : live;
+  }
+
+  async instructionPreview(draft: { basePrompt: string; instructions: string }) {
+    if (this.driver !== "shared" || this.starting) return {};
+    return this.activeCall<{ text?: string; last?: string; layers?: string[] }>("get_instructions", { draft });
+  }
+
+  async setModelAccess(access: ModelAccess) {
+    if (this.meta.runtime !== "container") throw Error("Scoped model access requires a container.");
+    if (this.starting || this.restarting || this.closingDriver) throw Error("Wait for pi to finish starting.");
+    const service = this.driver === "shared" ? this.modelService : undefined;
+    const current = this.live.model;
+    if (service) await service.select(service.primary, access);
+    this.meta = { ...this.meta, modelAccess: access.mode === "current" ? undefined : access };
+    this.host.saveMeta(this.meta);
+    this.changed();
+    if (service) {
+      const live = current && current.provider + "/" + current.id;
+      const fallback = service.catalog.find((m) => m.provider + "/" + m.id === service.primary);
+      const reset = live && live !== service.primary && access.mode !== "all" && !(access.mode === "selected" && access.additional.includes(live));
+      await this.activeCall("refresh_models", reset && fallback ? { provider: fallback.provider, modelId: fallback.id } : {});
+    }
   }
 
   async changeModel(change: ModelChange) {
     if (this.driver === "shared") {
+      const service = this.modelService;
+      if (service?.catalog.length && (change.type === "set_model" || change.type === "cycle_model")) {
+        const current = service.catalog.findIndex((m) => m.id === this.live.model?.id && m.provider === this.live.model?.provider);
+        const next = change.type === "set_model" ? { provider: change.provider, id: change.modelId } : service.catalog[(current + 1) % service.catalog.length]!;
+        const key = next.provider + "/" + next.id;
+        const previous = service.primary;
+        if (previous !== key) {
+          if (this.hasSessionActivity()) throw Error("Wait for the session to finish before changing model access.");
+          await service.select(key, this.meta.modelAccess);
+          try {
+            await this.activeCall("refresh_models", { provider: next.provider, modelId: next.id });
+            if (service !== this.modelService || this.driver !== "shared") throw Error("Session closed.");
+            this.meta = { ...this.meta, modelPrimary: key };
+            this.host.saveMeta(this.meta);
+            this.changed();
+          } catch (error) {
+            await service.select(previous, this.meta.modelAccess);
+            await this.activeCall("refresh_models", {}).catch(() => {});
+            throw error;
+          }
+          return;
+        }
+        if (change.type === "cycle_model") return;
+      }
       const { type, ...params } = change;
       await this.activeCall(type, params);
       return;
@@ -1322,7 +1422,13 @@ export class SessionController {
     if (this.disposed || this.starting || this.restarting || this.meta.archived || this.status === "unknown") throw Error("Session is not ready.");
     const catalog = this.host.offlineModels();
     const initialSelection = nextSelection(catalog, branchSelection(this.history.entries, this.meta), change);
-    const next = { ...this.meta, initialSelection };
+    const next = {
+      ...this.meta,
+      initialSelection,
+      ...(this.meta.runtime === "container" && (change.type === "set_model" || change.type === "cycle_model")
+        ? { modelPrimary: initialSelection.provider + "/" + initialSelection.modelId }
+        : {}),
+    };
     this.host.saveMeta(next);
     this.meta = next;
     this.showSavedModel(catalog);
@@ -1639,6 +1745,7 @@ export class SessionController {
       this.meta = { ...this.meta, unread: true };
       this.host.saveMeta(this.meta);
     }
+    this.host.taskFinished?.(this, aborted);
     this.host.settled?.(this, aborted);
     if (!aborted) this.host.notify("finished", this.meta, "Finished");
     this.changed();

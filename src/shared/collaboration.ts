@@ -27,6 +27,9 @@ export interface PicoSettings extends Record<LocalAction, Decision> {
   guide: boolean;
   reminder: boolean;
   instructions: string;
+  instructionsPaused: boolean;
+  basePrompt: string;
+  shareInstructions: boolean;
   rules: Rule[];
   loop: "off" | "warn" | "pause";
   exchanges: number;
@@ -43,6 +46,9 @@ export const PICO_DEFAULTS: PicoSettings = {
   guide: false,
   reminder: false,
   instructions: "",
+  instructionsPaused: false,
+  basePrompt: "",
+  shareInstructions: false,
   info: "deny",
   model: "deny",
   idle: "deny",

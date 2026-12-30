@@ -8,7 +8,7 @@ Open **Settings → Providers & models**. Search by name, model ID, host or port
 
 1. Choose **Add provider**. For a built-in service, search pi’s catalog. For your own server, start with **LM Studio**, **vLLM**, **Ollama** or **Custom endpoint**.
 2. In **Connection**, check the provider ID, display name, API format and endpoint URL. The local presets use OpenAI Chat Completions and a placeholder key. For a server on the same computer, try `http://host.containers.internal:1234/v1` with your server’s port. In a container, `localhost` reaches the container itself.
-3. Choose authentication. **API key** saves a key to the active profile. **Sign in** opens pi’s login terminal for providers that support it. For an inline key or environment reference such as `$MODEL_API_KEY`, expand **JSON key and request headers**. Environment variables must be available to pi inside the session.
+3. Choose authentication. **API key** saves a key to the active profile. **Sign in** opens pi’s login terminal for providers that support it. For an inline key or environment reference such as `$MODEL_API_KEY`, expand **JSON key and request headers**. In container sessions, set the variable in the session’s environment. Pico passes referenced credential variables and common API key variables to the model service and removes them from the worker launch environment. Other environment variables may be visible to commands. Prefer profile credentials for secrets.
 4. Choose **Add model** and enter the exact ID the server accepts. On a fresh profile, copy the first ID manually from your model server. Use the star beside a chat model to set the default for new sessions.
 5. Choose **Review changes**, check the values and affected sessions, then **Save changes**. Create a session with that model, click **Start** to run its container, then return here to [discover additional models](#test-a-connection). Send a short prompt to verify inference.
 
@@ -29,6 +29,12 @@ Select the IDs to import. Verify limits, pricing, reasoning and image input sepa
 - **Pricing** uses US dollars per million tokens. Set input, output, cache read and cache write rates individually. Expand **Advanced** for model-specific options. For a local server that uses session affinity, open **Connection → Compatibility**.
 - **Copy settings** lets you select fields and destination models of the same type. Check the preview before applying. For example, copy the context limit alone to keep each model’s own prices.
 - For a model supplied by pi, edit its overrides. Clear a field to inherit it again or choose **Reset overrides**. Removing provider settings keeps separately stored credentials and built-in catalog entries.
+
+## Session model access
+
+Choose the primary model from the session header. For a second model in side chat or an extension, allow it in [Permissions → Pi → Model access](PERMISSIONS.md#model-access). A profile provider and an approved model serve different purposes. Saving a new provider does not give every container permission to use it.
+
+In container sessions, provider authentication and model discovery run separately from the worker. Commands in provider configuration run in the helper environment and cannot depend on files or tools in the project. Extensions that require direct access to the original `models.json` or credentials may need a different integration.
 
 ## Save and recover
 

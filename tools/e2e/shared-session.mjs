@@ -29,6 +29,7 @@ export default function(pi) {
   }});
   pi.registerCommand("other-model", {handler:async (_, ctx) => {
     const model = ctx.modelRegistry.find("lan","devstral-small");
+    if (!model) return ctx.ui.notify("Model not approved");
     await pi.setModel(model);
   }});
   pi.registerCommand("count-views",{ handler:async(_args,ctx)=>{
@@ -221,6 +222,9 @@ try {
   await wait(() => visible("Shared custom terminal screen"), "Custom screen was discarded", 3000);
   await page.keyboard.press("z");
   await wait(async () => (await status()).status !== "waiting", "Custom component did not close");
+  await terminalSend("/other-model");
+  await wait(() => visible("Model not approved"), "The extension could select a model without approval");
+  await call("session:modelAccess", { sessionId, access: { mode: "selected", additional: ["lan/devstral-small"] } });
   await terminalSend("/other-model");
   await wait(async () => (await page.locator(".model-pill").innerText()).includes("Devstral"), "Model change did not reach chat", 5000);
   sameSession();

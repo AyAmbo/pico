@@ -212,24 +212,6 @@ export function PicoPermissions({ sessionId, filter, only }: Props) {
               {v.guide && (
                 <>
                   {toggle("reminder", "Short reminder", "Include a link and storage advice with each run.")}
-                  {visible("instructions", "extra instructions") && (
-                    <div className="perm-row">
-                      <div className="perm-label">
-                        <span>Extra instructions</span>
-                      </div>
-                      {reset("instructions")}
-                      <textarea
-                        className="textarea"
-                        key={v.instructions}
-                        maxLength={3000}
-                        placeholder="Optional instructions for this agent"
-                        defaultValue={v.instructions}
-                        onBlur={(e) => {
-                          if (e.target.value !== v.instructions) void patch({ instructions: e.target.value });
-                        }}
-                      />
-                    </div>
-                  )}
                   {toggle("includeSoftware", "Include configured software", "Template packages and remembered APT packages.")}
                   {toggle("includeNetwork", "Include network mode")}
                   {toggle("includeResources", "Include resource limits and idle timeout")}

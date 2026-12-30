@@ -14,11 +14,25 @@ Removing access can interrupt a running task. If pico cannot confirm that a cont
 
 | Section | What it controls |
 | --- | --- |
-| **Pi** | Built-in tools such as `read`, `edit` and `bash`, plus standalone skills |
+| **Pi** | Built-in tools such as `read`, `edit` and `bash`, standalone skills, [system instructions](SESSIONS.md#system-instructions) and container model access |
 | **Extensions** | Installed extensions and the tools, commands, skills and templates they provide |
 | **Pico** | Optional [agent guidance, settings requests and access to other sessions](COLLABORATION.md#pico-permissions) |
 
 Choose **Allow**, **Ask** or **Off** for a tool. With **Ask**, review the call in the conversation and approve it once, approve it for the session or deny it. **Details** shows the proposed input. **Allow for session** also approves later calls to that tool in the same session, including calls with different arguments. Folder restrictions and explicit denials still apply. For example, choose **Ask** for `bash` if you want to review shell commands before they run.
+
+## Model access
+
+Open a container session’s **Permissions → Pi → Model access**. This controls the profile models available to pi, side chat, extensions and subagents in that worker.
+
+| Choice | Available through pico |
+| --- | --- |
+| Current model only | The primary model you select in pico. This is the default. |
+| Current + selected | The primary model plus the models you check, for example a smaller review model. |
+| All profile models | All models configured for this profile, including models you add later. |
+
+Use the model picker in the session header to change the primary model. The terminal and extensions can select from the approved set. Revoking a model can cancel requests using it. Additional approvals are local to this machine.
+
+Pico’s separate model service uses the same network path as the session. A worker can request inference from approved models and incur charges. This setting does not prevent arbitrary software using its own credentials or contacting other services allowed by the network.
 
 ## Import and manage skills
 
@@ -33,7 +47,7 @@ Click a skill’s name to preview or edit its instructions and group. Those chan
 
 Toggle individual skills or a whole group. In a session, use the reset arrow to follow the profile default again. Manage skills that came with an extension under **Permissions → Extensions**.
 
-Import trusted skills only. The importer copies files without running scripts. Once enabled, instructions can ask the agent to use its tools. Turning a skill off controls pi’s skill list and command access. A shell with access to the profile may still read those files.
+Import trusted skills only. The importer copies files without running scripts. Once enabled, instructions can ask the agent to use its tools. Disabled skills are omitted from the container’s session copy. A host session or an explicitly linked folder can still provide another route to a file.
 
 Use a UTF-8 `SKILL.md` with a YAML header containing `name` and `description`. The name becomes the command and must be unique. Imports accept up to 1,500 entries and 32 MB in total, with a 512 KB limit per `SKILL.md`. Links and special files are unsupported.
 
@@ -46,8 +60,12 @@ an absolute folder path into **Package source** and click **Install**. Pico copi
 active profile without its Git metadata or `node_modules`. After editing your source, install from
 the same folder again. To load it in a running session, choose **⋯ → Restart pi** in that session.
 
-Pico loads enabled extensions, skills and prompt templates from the active profile. Pi’s file tools
-can read enabled skill and template files, including supporting files in dedicated skill folders.
+Pico builds a session copy of enabled extensions, their dependencies, skills and prompt templates. Turning off an extension package also hides its bundled resources and preserves their individual settings. When a running session has pending changes, the old files may remain accessible until pi restarts after the current work. Stop the session and verify its state if access needs to end immediately. Files previously copied to another folder are unaffected.
+
+For `pi-subagents`, pico supplies the installed pi location for background runs and makes the approved models available to children. Set additional [model access](#model-access) before choosing a different model for a role.
+
+Pi’s file tools can read enabled skill and template files, including supporting files in dedicated
+skill folders.
 For `pi-subagents`, they can also read that session’s `subagent-artifacts` directory. The extension
 writes its own results there, and file tools still follow the configured Allow, Ask or Off decision.
 Other extensions can return content directly or store files in the session workspace under its
@@ -60,7 +78,7 @@ Use Terminal for extension commands that require a custom terminal interface.
 ## Trust and access
 
 - **Container sessions** use Podman mounts and network rules. Tool permissions add checks for pi commands. A shell or extension can use other interfaces within the container. Run only trusted extensions and choose the narrowest folder grants you need.
-- **Credentials** are available to pi for provider access and token refresh. Other code in that container may also read them. Treat profile folders, WireGuard files, exports and chat attachments as private.
+- **Credentials** for profile models and the original provider configuration stay outside the session container. A separate service handles authentication and token refresh. Treat profile folders, WireGuard files, exports and chat attachments as private.
 - **Host mode** is off by default. Enabling it in **Settings → Sessions** allows sessions, shell commands and extensions to run directly on the desktop. If Podman is unavailable, extension operations and other profile tools may also run on the host. Turning the setting off leaves existing drivers running. Stop them explicitly.
 - **Local approvals** use a machine-local key outside the portable folder. Imported host sessions and folder grants require approval on this computer.
 

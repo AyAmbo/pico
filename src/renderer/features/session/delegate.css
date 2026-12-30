@@ -1,0 +1,52 @@
+.delegate .modal-body {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+}
+.delegate .modal-body > * {
+  flex-shrink: 0;
+}
+.delegate label:not(.row) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.delegate .textarea {
+  min-height: 7em;
+  width: 100%;
+  resize: vertical;
+}
+.delegate-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(14em, 100%), 1fr));
+  gap: 10px;
+}
+.delegate .row {
+  flex-wrap: wrap;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.delegate .select {
+  max-width: 100%;
+  min-width: 0;
+}
+.delegate details,
+.delegate article {
+  background: var(--bg-elev);
+  border-radius: var(--radius, 12px);
+  padding: 12px;
+}
+.delegate details > * + *,
+.delegate article > * + * {
+  margin: 10px 0 0;
+}
+.delegate summary {
+  cursor: pointer;
+  font-weight: 550;
+}
+.delegate pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}

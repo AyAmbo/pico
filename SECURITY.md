@@ -17,9 +17,15 @@ Include the pico and pi versions, Linux distribution, Podman version, session ty
 - [WireGuard DNS settings](docs/NETWORKING.md#choose-wireguard-dns) control who receives the session’s system lookups. Automatic fallback is off by default. A backup can see requested domain names during an outage. Connection tests query the listed resolvers and contact a fixed TLS endpoint through the tunnel.
 - If pico cannot confirm that a worker stopped, treat its previous grants as active. Retry **Stop** and verify the worker’s status in Podman before relying on the change.
 
+## Container model access
+
+A session receives a filtered agent directory and a socket to a separate model service. The service uses the session’s network, handles profile authentication and enforces [model access](docs/PERMISSIONS.md#model-access). Code in the worker can spend tokens on approved models, read the session’s instructions and access its mounted files. Both extension code and child processes share this authority. Use distinct container sessions when permissions need to differ.
+
+Changing the loaded resources may wait for a busy session to restart. Verify Stop first for immediate revocation. An existing copy of a file in a workspace, installed tool, linked folder or conversation remains available. Keep model secrets out of those locations, custom instructions and application logs.
+
 ## Agent communication and side chats
 
-Pico tools and extra instructions start disabled. Enabling a tool gives the agent and code running in its session the ability to request that action. **Allow** can change settings without further approval. Model changes can send future prompts to a different provider. Template edits can influence future workers. Network changes or container replacement may expand access or stop background work. Start with **Ask** for sensitive actions.
+Pico tools start disabled and custom instructions start empty. Enabling a tool gives the agent and code running in its session the ability to request that action. **Allow** can change settings without further approval. Model changes can send future prompts to a different provider. Template edits can influence future workers. Network changes or container replacement may expand access or stop background work. Start with **Ask** for sensitive actions.
 
 Use separate profiles for separate trust boundaries. Treat agent messages and tool output as untrusted input. Read access shares visible user and assistant text on the current branch. Messages sent to another agent can trigger work and provider charges. Check group membership before enabling a group rule. Pico signs group membership and Pico permissions together. A profile copied to a different machine requires fresh authorization.
 
