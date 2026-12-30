@@ -69,6 +69,26 @@ export function registerIpc(s: Services, windows: WindowManager, ready: Promise<
     if (!d) throw new Error("No active profile");
     return d;
   };
+  const copySession = async (sid: string, copy: () => ReturnType<Services["sessions"]["clone"]>) => {
+    const profileId = sess().activeProfile?.id;
+    const grants = sess().inheritedAccess(sid);
+    if (grants.length) {
+      const options = {
+        type: "warning" as const,
+        buttons: ["Cancel", "Copy session"],
+        defaultId: 0,
+        cancelId: 0,
+        message: "Keep these permissions in the copy?",
+        detail: "The workspace is copied. Linked folders still point to the originals. Changes there affect both sessions.\n\n" + grants.join("\n"),
+      };
+      const window = getWindow();
+      const result = await (window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options));
+      if (result.response !== 1) return null;
+      if (profileId !== sess().activeProfile?.id || JSON.stringify(grants) !== JSON.stringify(sess().inheritedAccess(sid)))
+        throw Error("Session access changed. Review access and try again.");
+    }
+    return copy();
+  };
   const library = new SkillLibrary();
   const checkedProfileDir = (profileId: string) => {
     if (sess().activeProfile?.id !== id(profileId, "profileId")) throw new Error("Active profile changed.");
@@ -156,11 +176,14 @@ export function registerIpc(s: Services, windows: WindowManager, ready: Promise<
     "session:open": (p) => {
       const sid = id(p.sessionId);
       sess().setVisible(sid);
-      return sess().controller(sid).open();
+      return sess().controller(sid).open(p.historyToken);
     },
     "session:image": (p) => sess().controller(id(p.sessionId)).image(id(p.ref, "image reference")),
     "session:draft": (p) => {
-      if (p.profileId === s.activeProfile()?.id) sess().controller(id(p.sessionId)).draft = str(p.text, "draft", 2_000_000);
+      const profile = id(p.profileId),
+        sid = id(p.sessionId);
+      if ("text" in p) sess().setDraft(profile, sid, { text: str(p.text, "draft", 2_000_000), images: p.images === true });
+      else if (p.area === "files" || p.area === "side" || p.area === "edits") sess().setDraft(profile, sid, { [p.area]: p.dirty === true });
     },
     "session:close": (p) => {
       sess().controller(id(p.sessionId)).close();
@@ -231,8 +254,8 @@ export function registerIpc(s: Services, windows: WindowManager, ready: Promise<
     },
     "session:branch": (p) => sess().controller(id(p.sessionId)).branch(id(p.entryId, "entryId")),
     "session:trim": (p) => sess().controller(id(p.sessionId)).trim(id(p.entryId, "entryId")),
-    "session:fork": (p) => sess().fork(id(p.sessionId), id(p.entryId, "entryId"), p.position === "at" ? "at" : "before"),
-    "session:clone": (p) => sess().clone(id(p.sessionId)),
+    "session:fork": (p) => copySession(id(p.sessionId), () => sess().fork(p.sessionId, id(p.entryId, "entryId"), p.position === "at" ? "at" : "before")),
+    "session:clone": (p) => copySession(id(p.sessionId), () => sess().clone(p.sessionId)),
     "session:exportHtml": (p) => s.exportSession(id(p.sessionId), "html"),
     "session:exportJsonl": (p) => s.exportSession(id(p.sessionId), "jsonl"),
     "session:reload": async (p) => {
@@ -368,7 +391,12 @@ export function registerIpc(s: Services, windows: WindowManager, ready: Promise<
       await s.files.mkdir(await s.fileRoot(id(p.sessionId), id(p.rootId, "rootId")), str(p.rel, "rel", 4000));
       return { ok: true };
     },
-    "files:saveAs": async (p) => s.saveFileAs(await s.fileRoot(id(p.sessionId), id(p.rootId, "rootId")), str(p.rel, "rel", 4000)),
+    "files:saveAs": async (p) =>
+      s.saveFileAs(
+        await s.fileRoot(id(p.sessionId), id(p.rootId, "rootId")),
+        str(p.rel, "rel", 4000),
+        p.draft === undefined ? undefined : str(p.draft, "draft", 2_000_000),
+      ),
     "files:reveal": async (p) => {
       const root = await s.fileRoot(id(p.sessionId), id(p.rootId, "rootId"));
       shell.showItemInFolder(await s.files.resolveInside(root, str(p.rel, "rel", 4000)));

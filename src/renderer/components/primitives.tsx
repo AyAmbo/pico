@@ -64,11 +64,20 @@ export function Segmented<T extends string>({
 }) {
   return (
     <div className={`segmented${size ? ` ${size}` : ""}${className ? ` ${className}` : ""}`} role="radiogroup" aria-label={label}>
-      {options.map((o) => (
+      {options.map((o, index) => (
         <button
           key={o.value}
           type="button"
           role="radio"
+          tabIndex={value === o.value || (index === 0 && !options.some((o) => o.value === value)) ? 0 : -1}
+          onKeyDown={(e) => {
+            const delta = ["ArrowRight", "ArrowDown"].includes(e.key) ? 1 : ["ArrowLeft", "ArrowUp"].includes(e.key) ? -1 : 0;
+            if (!delta) return;
+            e.preventDefault();
+            const next = (index + delta + options.length) % options.length;
+            e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>("button")[next]?.focus();
+            onChange(options[next]!.value);
+          }}
           aria-checked={value === o.value}
           title={o.title}
           className={`${value === o.value ? "on " : ""}${o.className ?? ""}`}
@@ -175,11 +184,16 @@ export function Menu({
   useLayoutEffect(() => {
     const trigger = document.activeElement;
     const menu = ref.current!;
-    menu.querySelector<HTMLButtonElement>("button:enabled")?.focus({ preventScroll: true });
+    (menu.querySelector<HTMLButtonElement>("button:enabled") ?? menu).focus({ preventScroll: true });
     return () => {
       if (menu.contains(document.activeElement) && trigger instanceof HTMLElement) trigger.focus({ preventScroll: true });
     };
   }, []);
+  useLayoutEffect(() => {
+    const menu = ref.current;
+    if (menu && (document.activeElement === menu || document.activeElement === document.body))
+      menu.querySelector<HTMLButtonElement>("button:enabled")?.focus({ preventScroll: true });
+  }, [items]);
   const [pos, setPos] = useState<{ left: number; top: number }>({ left: -9999, top: -9999 });
   useLayoutEffect(() => {
     const el = ref.current;
@@ -192,7 +206,7 @@ export function Menu({
     if (left + w > window.innerWidth - 8) left = window.innerWidth - w - 8;
     if (top + h > window.innerHeight - 8) top = Math.max(8, (isRect ? anchor.top - 6 : anchor.y) - h);
     setPos({ left: Math.max(8, left), top: Math.max(8, top) });
-  }, [anchor, align]);
+  }, [anchor, align, items.length]);
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) onClose();
@@ -218,6 +232,7 @@ export function Menu({
       ref={ref}
       style={pos}
       role="menu"
+      tabIndex={-1}
       onKeyDown={(e) => {
         e.stopPropagation();
         if (e.key === "Escape" || e.key === "Tab") {

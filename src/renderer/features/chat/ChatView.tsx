@@ -2,6 +2,7 @@ import { SelectionQuote } from "../files/Review";
 import { Timeline, useHistoryWindow } from "./Timeline";
 import { Timing, WorkingTime } from "./Timing";
 import { inheritGroup } from "../../stores/collaboration";
+import { useSideJobs } from "../session/SideChat";
 import { openSide } from "../session/side";
 import { ChatImageScope } from "./ChatImage";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -158,11 +159,13 @@ function ChatConversation({ session }: { session: SessionSummary }) {
   const editMessage = useCallback(
     async (entry: SessionEntry, text: string) => {
       const r = await call("session:branch", { sessionId: id, entryId: entry.id }, "Could not edit");
-      if (!r) return;
+      if (!r) return false;
       stick.current = true;
       // Keep the original attachments of the edited prompt.
       const images = imagesOf(entry.message?.content);
-      await call("session:prompt", { sessionId: id, text, images: images.length ? images : undefined }, "Could not send");
+      const sent = await call("session:prompt", { sessionId: id, text, images: images.length ? images : undefined }, "Could not send");
+      if (!sent) useChat.getState().appendToEditor(id, text);
+      return !!sent;
     },
     [id],
   );
@@ -237,6 +240,7 @@ function ChatConversation({ session }: { session: SessionSummary }) {
           await newSession(session.runtime);
           return true;
         case "resume":
+          if (useApp.getState().state?.settings.sidebarCollapsed) await useApp.getState().updateSettings({ sidebarCollapsed: false });
           useUi.getState().focusSearch();
           return true;
         case "name":
@@ -328,6 +332,12 @@ function ChatConversation({ session }: { session: SessionSummary }) {
           toast("warning", "Side questions currently accept text only.");
           return false;
         }
+        const job = useSideJobs.getState().jobs[id];
+        if (side[1] && (job === "working" || job === "approval")) {
+          toast("warning", "A side question is already running. Your message is still in the composer.");
+          openSide();
+          return false;
+        }
         openSide(side[1], !!side[1]);
         return true;
       }
@@ -353,7 +363,8 @@ function ChatConversation({ session }: { session: SessionSummary }) {
         await invoke("session:prompt", { sessionId: id, text, images, delivery });
         return true;
       } catch (err) {
-        toast("error", "Could not send", (err as Error).message);
+        // Startup errors already have an inline banner with recovery actions.
+        if (!/Podman is required|Podman is unavailable/i.test((err as Error).message)) toast("error", "Could not send", (err as Error).message);
         return false;
       } finally {
         if (preview) setSending(null);
@@ -408,6 +419,8 @@ function ChatConversation({ session }: { session: SessionSummary }) {
                           images={it.images}
                           siblings={it.siblings}
                           busy={busy}
+                          sessionId={id}
+                          transcript={chat?.activeTranscript}
                           onEdit={editMessage}
                           onFork={forkBefore}
                           onTrim={trimFrom}
@@ -626,7 +639,7 @@ function ChatConversation({ session }: { session: SessionSummary }) {
             commandsVersion={session.driver === "shared" && session.status !== "starting" ? commandsVersion : -1}
           />
           <Widgets chat={chat} placement="belowEditor" />
-          <StatusBar chat={chat} session={session} metrics={allMetrics} />
+          <StatusBar chat={chat} session={session} fit={chat.live.model ? (fits.get(chat.live.model.provider + "/" + chat.live.model.id) ?? null) : null} />
         </div>
       </div>
       {modal?.kind === "model" && <ModelModal sessionId={id} onClose={() => setModal(null)} />}

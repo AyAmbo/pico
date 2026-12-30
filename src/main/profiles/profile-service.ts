@@ -31,6 +31,7 @@ export class ProfileService {
   private debounce: NodeJS.Timeout | null = null;
   private followUps: NodeJS.Timeout[] = [];
   private cache: Profile[] = [];
+  unavailable: string[] = [];
 
   /** Host-owned map profile id → folder (next to the profiles folder, not inside a profile). */
   private get indexFile(): string {
@@ -60,6 +61,7 @@ export class ProfileService {
 
   /** Scan the profiles dir. Folders dropped in via the file manager are picked up here. */
   scan(): Profile[] {
+    this.unavailable = [];
     const out: Profile[] = [];
     let entries: string[] = [];
     try {
@@ -79,15 +81,20 @@ export class ProfileService {
         const data = this.adopt(folder);
         if (data) found.push({ folder, data });
       } catch (err) {
+        this.unavailable.push(folder);
         log.warn(`ignoring profile folder ${folder}: ${(err as Error).message}`);
       }
     }
-    const owner = new Map<string, string>();
+    // Keep an unreadable profile's identity reserved while it is being
+    // restored. A second folder must not acquire its machine approvals.
+    const unavailable = new Set(this.unavailable);
+    const reserved = Object.entries(index).filter(([, folder]) => unavailable.has(folder));
+    const owner = new Map<string, string>(reserved);
     for (const { folder, data } of found) {
       const cur = owner.get(data.id);
       if (!cur || index[data.id] === folder) owner.set(data.id, folder);
     }
-    const nextIndex: Record<string, string> = {};
+    const nextIndex: Record<string, string> = Object.fromEntries(reserved);
     for (const f of found) {
       let data = f.data;
       if (owner.get(data.id) !== f.folder) {
@@ -95,6 +102,7 @@ export class ProfileService {
         try {
           writeJson(join(this.root, f.folder, "profile.json"), data);
         } catch (err) {
+          this.unavailable.push(f.folder);
           log.warn(`ignoring profile folder ${f.folder}: ${(err as Error).message}`);
           continue;
         }
@@ -105,9 +113,11 @@ export class ProfileService {
         // caches came from elsewhere and are discarded (pico rebuilds them when needed). A folder
         // the user merely renamed keeps its id and its caches.
         try {
-          for (const cache of [".host-agent", ".host-tooling"]) rmSync(join(this.root, f.folder, cache), { recursive: true, force: true });
+          for (const cache of [".host-agent", ".host-tooling", "resources.json", "inventory.json"])
+            rmSync(join(this.root, f.folder, cache), { recursive: true, force: true });
         } catch (err) {
           // Not adopted (and not indexed, so retried on the next scan) while foreign caches remain.
+          this.unavailable.push(f.folder);
           log.warn(`ignoring profile folder ${f.folder}: cannot remove its host caches: ${(err as Error).message}`);
           continue;
         }
@@ -168,6 +178,7 @@ export class ProfileService {
     const file = join(dir, "profile.json");
     let data = readJsonRaw<ProfileFile>(file);
     if (!data || typeof data !== "object" || typeof data.id !== "string") {
+      if (lstatSync(file, { throwIfNoEntry: false })) throw new Error("Cannot read profile.json. Restore the original metadata and refresh Profiles.");
       // A folder without profile.json that looks like a profile (or a plain pi agent dir) is adopted.
       if (!existsSync(join(dir, "agent")) && !existsSync(join(dir, "sessions")) && !existsSync(join(dir, "settings.json"))) return null;
       if (existsSync(join(dir, "settings.json")) && !existsSync(join(dir, "agent"))) {
@@ -178,9 +189,18 @@ export class ProfileService {
       writeJson(file, data);
     }
     if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(data.id)) {
+      // An unusable path-like ID was never eligible for approvals. Preserve
+      // the original file before adopting it under a fresh safe ID.
+      const backup = join(dir, "profile.invalid-" + newId() + ".json");
+      renameSync(file, backup);
       data = { ...data, id: newId() };
-      writeJson(file, data);
-      log.info(`assigned a new id to profile folder ${folder}`);
+      try {
+        writeJson(file, data);
+      } catch (error) {
+        renameSync(backup, file);
+        throw error;
+      }
+      log.warn("Preserved invalid profile metadata before assigning a safe ID.");
     }
     return data;
   }

@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { SkillLibrary } from "../skills/SkillLibrary";
 import { Providers } from "../providers/Providers";
+import { toast } from "../../stores/ui";
 import { call, invoke } from "../../lib/api";
 import { useApp } from "../../stores/app";
 import { useUi, type SettingsSection } from "../../stores/ui";
@@ -503,7 +504,13 @@ function Sessions() {
           title="Keep text stashes after closing"
           desc="Save stashed text in the portable session folder as plain text. Turning this off removes saved copies in available profiles. Images stay in memory."
         >
-          <Toggle label="Keep text stashes after closing" on={s.persistStashes} onChange={(persistStashes) => void update({ persistStashes })} />
+          <Toggle
+            label="Keep text stashes after closing"
+            on={s.persistStashes}
+            onChange={(persistStashes) =>
+              void update({ persistStashes }).catch((e) => toast("error", "Stash setting unchanged", "Some files may still be on disk. " + e.message))
+            }
+          />
         </Row>
         <Row
           title="Allow host sessions"

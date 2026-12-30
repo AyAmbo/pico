@@ -261,12 +261,20 @@ export function Sidebar() {
       setHits(null);
       return;
     }
+    let active = true;
     const t = setTimeout(() => {
       void invoke("sessions:search", { query: q })
-        .then((r) => setHits(new Map(r.map((x) => [x.id, x.snippet]))))
-        .catch(() => setHits(new Map()));
+        .then((r) => {
+          if (active) setHits(new Map(r.map((x) => [x.id, x.snippet])));
+        })
+        .catch(() => {
+          if (active) setHits(new Map());
+        });
     }, 200);
-    return () => clearTimeout(t);
+    return () => {
+      active = false;
+      clearTimeout(t);
+    };
   }, [query]);
 
   const collaboration = useCollaboration((s) => s.data);

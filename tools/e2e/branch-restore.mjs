@@ -31,7 +31,7 @@ writeFileSync(
 `,
 );
 
-const { app, page } = await launch(installation);
+const { app, page } = await launch(installation, process.argv[2]);
 const call = (key, payload) => page.evaluate(([k, v]) => window.pico.invoke(k, v), [key, payload]);
 const timestamp = new Date().toISOString();
 const message = (id, parentId, role, content) => ({

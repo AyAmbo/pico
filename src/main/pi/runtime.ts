@@ -1,4 +1,5 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, lstatSync, mkdtempSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { RuntimeInfo } from "@shared/ipc";
@@ -94,10 +95,25 @@ export class PiRuntime {
     chmodSync(pnpm, 0o755);
   }
 
+  private intact(root: string, version: string) {
+    const dir = join(root, "node_modules", PI_PACKAGE);
+    const pkg = readJsonRaw<{ version: string; name: string; bin?: string | { pi?: string } }>(join(dir, "package.json"));
+    const bin = typeof pkg?.bin === "string" ? pkg.bin : pkg?.bin?.pi;
+    return (
+      pkg?.name === PI_PACKAGE &&
+      pkg.version === version &&
+      !!bin &&
+      [bin, "dist/index.js", "dist/extensions/index.js"].every((file) => {
+        const st = lstatSync(join(dir, file), { throwIfNoEntry: false });
+        return st?.isFile() && st.size > 0;
+      })
+    );
+  }
+
   installedVersions(): string[] {
     try {
       return readdirSync(this.versionsDir)
-        .filter((v) => isPiVersion(v) && existsSync(this.packageDirFor(v)))
+        .filter((v) => isPiVersion(v) && this.intact(this.versionRoot(v), v))
         .sort(compareVersions)
         .reverse();
     } catch {
@@ -173,7 +189,7 @@ export class PiRuntime {
 
   /** Install only the bundled, build-time archive, never a downloaded file or a profile archive. */
   async seedIfNeeded(): Promise<void> {
-    if (this.installedVersions().length) return;
+    const installed = this.installedVersions();
     // Packaged builds ship resources/pi-seed; development uses build/pi-seed (scripts/seed-pi.mjs).
     const seedRoot = [join(this.o.resourcesDir, "pi-seed"), join(this.o.resourcesDir, "..", "build", "pi-seed")].find((p) => existsSync(p)) ?? "";
     if (!seedRoot) {
@@ -183,6 +199,14 @@ export class PiRuntime {
     const archive = readdirSync(seedRoot).find((name) => name.endsWith(".tar") && isPiVersion(name.slice(0, -4)));
     if (!archive) throw Error("Missing bundled pi archive. Rebuild the pi seed.");
     const version = archive.slice(0, -4);
+    if (installed.length) {
+      const lock = join(this.versionRoot(version), "package-lock.json");
+      const marker = join(seedRoot, version + ".sha256");
+      // Only a bundled seed carries this lockfile. Never overwrite a pi
+      // version selected by the user or a pnpm installation.
+      if (this.activeVersion() !== version || !existsSync(lock) || !existsSync(marker)) return;
+      if (createHash("sha256").update(readFileSync(lock)).digest("hex") === readFileSync(marker, "utf8").trim()) return;
+    }
     log.info(`seeding pi ${version}`);
     // Never merge with files from an interrupted installation or expose a
     // partial runtime to a worker. Cleanup only pico's own staging folders.
@@ -196,7 +220,7 @@ export class PiRuntime {
         timeoutMs: 180_000,
       });
       if (r.code !== 0) throw Error("Could not unpack pi. Check tar, available space and support for symbolic links. " + r.stderr.slice(-360));
-      if (this.packageVersion(join(stage, "node_modules", PI_PACKAGE)) !== version) throw Error("The bundled pi version is incomplete.");
+      if (!this.intact(stage, version)) throw Error("The bundled pi version is incomplete.");
       this.publish(stage, version);
     } finally {
       await rm(stage, { recursive: true, force: true });
@@ -225,13 +249,24 @@ export class PiRuntime {
   /** Both renames are local to the portable runtime. Undo publication if the active pointer cannot be written. */
   publish(stage: string, version: string): void {
     const dest = this.versionRoot(version);
-    renameSync(stage, dest);
+    if (!this.intact(stage, version)) throw Error("The new pi installation is incomplete.");
+    if (this.mounted.has(version)) throw Error("Restart pico before repairing a pi version used in this run.");
+    const backup = existsSync(dest) ? mkdtempSync(join(this.o.runtimeDir, ".pico-repair-")) : null;
+    const old = backup ? join(backup, "old") : null;
+    if (old) renameSync(dest, old);
     try {
-      this.activate(version);
+      renameSync(stage, dest);
+      try {
+        this.activate(version);
+      } catch (error) {
+        renameSync(dest, stage);
+        throw error;
+      }
     } catch (error) {
-      renameSync(dest, stage);
+      if (old) renameSync(old, dest);
       throw error;
     }
+    if (backup) void rm(backup, { recursive: true, force: true }).catch((err) => log.warn("Could not clean repair backup", err));
   }
 
   /** Preserve rollback even after an update from an older, manually selected version. */

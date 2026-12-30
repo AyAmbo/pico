@@ -1,7 +1,7 @@
 // File access for paths that a container (i.e. the agent) can write to.
 // Never follow symlinks and never leave the expected root.
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
-import { chmod, copyFile, mkdtemp, rename, rm, stat } from "node:fs/promises";
+import { chmod, writeFile, copyFile, mkdtemp, rename, rm, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 /** true when `child` is `root` or below it (lexical, after resolve). */
@@ -25,15 +25,19 @@ export function openNoFollow(path: string): number | null {
   }
 }
 
-/** Copy a verified regular file atomically on Linux, even if source and destination coincide. */
-export async function copyDescriptorAtomic(fd: number, destination: string, privateCopy = false): Promise<void> {
-  const size = fstatSync(fd).size;
+/** Publish a verified file or in-memory draft atomically, even over the source. */
+export async function copyDescriptorAtomic(source: number | { text: string }, destination: string, privateCopy = false): Promise<void> {
   const dir = await mkdtemp(join(dirname(destination), ".pico-copy-"));
   const temp = join(dir, "snapshot");
   try {
-    await copyFile("/proc/self/fd/" + fd, temp, constants.COPYFILE_EXCL);
-    if ((await stat(temp)).size !== size || fstatSync(fd).size !== size) {
-      throw new Error("The file changed during the copy. Try again when it is idle.");
+    if (typeof source !== "number") await writeFile(temp, source.text, { flag: "wx", mode: 0o600 });
+    else {
+      const fd = source;
+      const size = fstatSync(fd).size;
+      await copyFile("/proc/self/fd/" + fd, temp, constants.COPYFILE_EXCL);
+      if ((await stat(temp)).size !== size || fstatSync(fd).size !== size) {
+        throw new Error("The file changed during the copy. Try again when it is idle.");
+      }
     }
     const previous = lstatSync(destination, { throwIfNoEntry: false });
     await chmod(temp, !privateCopy && previous?.isFile() ? previous.mode & 0o777 : 0o600);

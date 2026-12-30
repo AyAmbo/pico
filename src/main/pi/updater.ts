@@ -12,6 +12,23 @@ import { isPiVersion, PI_PACKAGE, type PiRuntime } from "./runtime";
 const log = logger("pi-update");
 const INSTALL = "/install";
 const INSTALLER = "/opt/pico-pnpm";
+// Exercise the imports and argument contract used by the session bridge in
+// a read-only offline worker. None of the candidate code runs on the host.
+export const sdkProbe = `
+  import {createRequire} from "node:module";
+  import {pathToFileURL} from "node:url";
+  const dir="${INSTALL}/node_modules/${PI_PACKAGE}";
+  const pi=await import(dir+"/dist/index.js");
+  for(const name of ["InteractiveMode","SessionManager","SettingsManager","createAgentSessionRuntime","createAgentSessionServices","createAgentSessionFromServices","createBashTool","getAgentDir","initTheme","parseArgs","resolveModelScopeWithDiagnostics"]){
+    if(typeof pi[name]!=="function") throw Error("Missing session API "+name);
+  }
+  const {builtInExtensions}=await import(dir+"/dist/extensions/index.js");
+  const tui=createRequire(dir+"/package.json").resolve("@earendil-works/pi-tui");
+  if(!Array.isArray(builtInExtensions)||typeof (await import(pathToFileURL(tui))).StdinBuffer!=="function")throw Error("Incompatible pi extensions or terminal");
+  const flags=pi.parseArgs(["--session","test.jsonl","--session-dir","/tmp","--no-extensions","--no-skills","--no-prompt-templates","--no-approve"]);
+  if(flags.session!=="test.jsonl"||flags.sessionDir!=="/tmp"||!flags.noExtensions||!flags.noSkills||!flags.noPromptTemplates||flags.projectTrustOverride!==false)throw Error("Incompatible session options");
+  console.log("session-ok");
+`;
 const STAGING = ".pico-update-";
 
 type Progress = (line: string) => void;
@@ -133,6 +150,16 @@ export class PiUpdater {
       if (reported.trim() !== version) throw new Error(`The installed pi CLI did not report version ${version}.`);
       if (this.closing) throw new Error("Update cancelled while closing pico.");
 
+      const sdk = await this.runWorker(
+        image,
+        "none",
+        30,
+        ["-v", `${stage}:${INSTALL}:ro,nodev,nosuid`],
+        ["/usr/local/bin/node", "--input-type=module", "--eval", sdkProbe],
+        onLog,
+      );
+      if (sdk.trim() !== "session-ok") throw Error("The pi session compatibility check failed.");
+      if (this.closing) throw Error("Update cancelled while closing pico.");
       this.runtime.publish(stage, version);
       await this.runtime.prune(previous).catch((error) => log.warn("Could not remove older pi versions", error));
     } finally {

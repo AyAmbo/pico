@@ -30,7 +30,7 @@ import type {
   SessionSummary,
   TreeNavigation,
 } from "@shared/types";
-import { activePath, buildIndex, isTreeEntry, mergeEntries, textOf } from "@shared/chat-model";
+import { activePath, buildIndex, isTreeEntry, textOf } from "@shared/chat-model";
 import { parseJsonl } from "../core/jsonl";
 import { isInside, readNoFollow, readTextNoFollow } from "../core/safe-fs";
 import { modelsVersion } from "../pi/credentials";
@@ -41,8 +41,9 @@ import { restoreTarget, samePosition } from "./branch-restore";
 import { branchSelection, nextSelection, type ModelChange, type ProfileModels } from "./model-selection";
 import { driverCommand, type LaunchInput, type LaunchPlan } from "./launch";
 import type { ContainerTemplate } from "@shared/templates";
+import { SessionLifecycle } from "./lifecycle";
 import type { SessionPaths } from "./layout";
-import { listTranscripts, readTranscript, trimTranscript, TranscriptTail, transcriptMetadata } from "./transcript";
+import { listTranscripts, readTranscript, trimTranscript, TranscriptHistory, transcriptMetadata } from "./transcript";
 
 const log = logger("session");
 
@@ -56,7 +57,7 @@ export interface ControllerHost {
   /** Build a fresh launch plan (policy, mounts, args) for this session. */
   plan(meta: SessionMeta): Promise<{ plan: LaunchPlan; cmdInput: LaunchInput }>;
   /** Ensure the container exists/runs (container runtime only). */
-  ensureContainer(plan: LaunchPlan, onLog: (s: string) => void): Promise<void>;
+  ensureContainer(plan: LaunchPlan, onLog: (s: string) => void, current: () => boolean): Promise<void>;
   prepareSoftware(plan: LaunchPlan, user: string | null, packages: string[], retry?: boolean): Promise<string | undefined>;
   syncPorts(name: string, ports: PortForward[], strictPort?: number): Promise<void>;
   checkContainer(name: string, id: string): Promise<ContainerState>;
@@ -146,9 +147,7 @@ export class SessionController {
   private live: LiveState = { isStreaming: false, isCompacting: false, steeringQueue: [], followUpQueue: [], statusEntries: {}, widgets: {} };
   private stream: StreamState | null = null;
   private pending: PiMessage[] = [];
-  private entries: SessionEntry[] = [];
-  private tail: TranscriptTail | null = null;
-  private tailFile: string | null = null;
+  private readonly history = new TranscriptHistory((entries, reset, replay) => this.onEntries(entries, reset, replay));
   private metrics: MetricRecord[] = [];
   private modelsRestartRequired = false;
   private metricsOffset = 0;
@@ -173,14 +172,23 @@ export class SessionController {
   /** Volatile UI backup only. Never written to the transcript or sent to pi. */
   draft = "";
   /** Lifecycle operations (start, stop, recreate) run strictly one after another. */
-  private ops: Promise<unknown> = Promise.resolve();
-  private opsPending = 0;
+  private readonly lifecycle = new SessionLifecycle();
+  private get ops() {
+    return this.lifecycle.settled;
+  }
+  private get opsPending() {
+    return this.lifecycle.pending;
+  }
   private wasWorking = false;
+  private wasReady = false;
+  private terminalDraft = false;
   /** A stopped driver can leave a perfectly valid but obsolete bridge.json behind. */
   private driverId = "";
   private bridgeReport: { leafId: string | null; navigation?: TreeNavigation; settled?: boolean; aborted?: boolean } | null = null;
   /** Counts explicit stops (user, archive, idle, teardown) so queued restarts can yield to them. */
-  private stopRequests = 0;
+  private get stopRequests() {
+    return this.lifecycle.epoch;
+  }
   private disposed = false;
   private restartWhenIdle = false;
   private applyingChanges = 0;
@@ -264,7 +272,11 @@ export class SessionController {
     );
     if (clock !== this.live.clock) this.pushLive({ clock });
     if (this.status !== "running" || this.live.isCompacting) this.clearWakeCheck();
+    this.suspendWatchers();
     this.host.summaryChanged();
+    const ready = !active && !this.workInProgress() && !this.disposed && !this.stopFailed && this.driver === "shared";
+    if (ready && !this.wasReady) this.host.settled?.(this, false);
+    this.wasReady = ready;
     if (this.restartWhenIdle && !this.applyingChanges && !this.workInProgress()) {
       this.restartWhenIdle = false;
       if (!this.disposed && this.driver !== "none" && this.meta.pendingMountChange) void this.applyRuntimeChanges(false).catch((err) => this.fail(err));
@@ -274,7 +286,7 @@ export class SessionController {
   /** Refresh only the visible pane. Reopening a session here could replace a new draft. */
   refreshView() {
     if (!this.host.isViewed(this.meta.id) || !this.rpc || this.rpc.isClosed || this.closingDriver) return;
-    this.tail?.check();
+    this.history.tail?.check();
     this.pushLive(this.live);
     this.pushStream();
     if (this.terminalView && !this.paused) {
@@ -298,7 +310,7 @@ export class SessionController {
     if (!rpc || rpc.isClosed || this.closingDriver || this.status !== "running" || this.live.isCompacting) return;
     this.clearWakeCheck();
     this.changed();
-    this.tail?.check();
+    this.history.tail?.check();
     this.readBridgeState();
     const check = setTimeout(async () => {
       const state = await rpc.call<{ idle?: boolean }>("get_state", {}, 5000).catch(() => null);
@@ -351,7 +363,7 @@ export class SessionController {
     // serialize it again on every token of the next answer.
     if (
       typeof message.timestamp === "number" &&
-      this.entries.slice(-200).some((e) => e.message?.timestamp === message.timestamp && e.message?.role === message.role)
+      this.history.entries.slice(-200).some((e) => e.message?.timestamp === message.timestamp && e.message?.role === message.role)
     )
       return;
     // The transcript supplies the image references shortly after this event.
@@ -383,24 +395,22 @@ export class SessionController {
   }
 
   private attachTail(file: string | null): void {
-    if (file === this.tailFile && this.tail) return;
-    this.tail?.dispose();
-    this.tail = null;
-    this.tailFile = file;
-    this.entries = [];
+    if (file === this.history.file && this.history.tail) {
+      this.history.tail.start();
+      return;
+    }
+    this.history.select(file);
     this.push({ kind: "entries", entries: [], reset: true });
     if (!file) return;
     if (basename(file) !== this.meta.activeTranscript) {
       this.meta = { ...this.meta, activeTranscript: basename(file) };
       this.host.saveMeta(this.meta);
     }
-    this.tail = new TranscriptTail(file, (entries, reset, replay) => this.onEntries(entries, reset, replay));
-    this.tail.start();
+    this.history.tail?.start();
     this.push({ kind: "transcripts", transcripts: listTranscripts(this.paths.pi), active: basename(file) });
   }
 
   private onEntries(entries: SessionEntry[], reset: boolean, replay: boolean): void {
-    this.entries = reset ? entries : mergeEntries(this.entries, entries);
     if (!replay && !this.restoringLeaf && this.driver === "shared" && this.busy) {
       // The persisted entry can reach the renderer before the bridge publishes its new leaf.
       const last = [...entries].reverse().find(isTreeEntry);
@@ -409,7 +419,7 @@ export class SessionController {
     // Drop pending live messages that are now persisted.
     if (this.pending.length) {
       const ts = new Set(
-        this.entries
+        this.history.entries
           .slice(-200)
           .map((e) => e.message?.timestamp)
           .filter((x): x is number => typeof x === "number"),
@@ -421,6 +431,7 @@ export class SessionController {
     this.push({ kind: "entries", entries, reset });
     if (entries.length) {
       this.meta = transcriptMetadata(this.meta, entries, replay);
+      if (replay && this.opened && this.driver === "none" && !this.starting) this.showSavedModel();
       if (!replay && !this.starting && this.meta.initialSelection && entries.some((e) => e.message?.role === "user" || e.message?.role === "assistant")) {
         this.meta = { ...this.meta, initialSelection: undefined };
       }
@@ -445,10 +456,10 @@ export class SessionController {
   private updateLeaf(leafId: string | null | undefined): void {
     // Pi assigns IDs in memory before the first conversation is flushed to disk.
     // Those IDs cannot be resumed after a restart.
-    if (!this.entries.length && typeof leafId === "string") leafId = undefined;
+    if (!this.history.entries.length && typeof leafId === "string") leafId = undefined;
     if (leafId !== this.live.leafId) this.pushLive({ leafId });
     if (!this.restoringLeaf && leafId !== this.meta.leafId) {
-      const restoreExactLeaf = leafId !== undefined && this.entries.length > 0 && this.entries.at(-1)?.id !== leafId;
+      const restoreExactLeaf = leafId !== undefined && this.history.entries.length > 0 && this.history.entries.at(-1)?.id !== leafId;
       this.meta = { ...this.meta, leafId, restoreExactLeaf: restoreExactLeaf || undefined };
       this.host.saveMeta(this.meta);
     }
@@ -495,9 +506,9 @@ export class SessionController {
       if (typeof b.sessionFile !== "string" || (typeof b.leafId !== "string" && b.leafId !== null)) return;
       const host = this.plan.map.toHost(b.sessionFile);
       if (!this.validTranscript(host)) return;
-      if (this.restoringLeaf && this.tailFile && host !== this.tailFile && existsSync(this.tailFile)) return;
-      if (host !== this.tailFile) this.attachTail(host);
-      this.tail?.check();
+      if (this.restoringLeaf && this.history.file && host !== this.history.file && existsSync(this.history.file)) return;
+      if (host !== this.history.file) this.attachTail(host);
+      this.history.tail?.check();
       this.bridgeStamp = stamp;
       this.bridgeReport = { leafId: b.leafId, navigation: b.navigation, settled: b.busy === false, aborted: b.aborted === true };
       if (!this.restoringLeaf && !this.busy) this.updateLeaf(b.leafId);
@@ -537,17 +548,22 @@ export class SessionController {
         this.metricsIno = st.ino;
         this.metricsOffset = 0;
       }
-      if (st.size === this.metricsOffset) return;
-      const chunk = readNoFollow(f, { offset: this.metricsOffset, maxBytes: 8 * 1024 * 1024 });
-      if (!chunk) return;
-      const lastNl = chunk.data.lastIndexOf(0x0a);
-      if (lastNl < 0) return;
-      this.metricsOffset += lastNl + 1;
-      const { records } = parseJsonl<MetricRecord>(chunk.data.subarray(0, lastNl + 1).toString("utf8"));
-      for (const r of records) {
-        if (!isMetric(r)) continue;
-        this.metrics.push(r);
-        if (this.opened) this.push({ kind: "metric", record: r });
+      while (this.metricsOffset < st.size) {
+        const chunk = readNoFollow(f, { offset: this.metricsOffset, maxBytes: 8 * 1024 * 1024 });
+        if (!chunk) return;
+        const lastNl = chunk.data.lastIndexOf(0x0a);
+        if (lastNl < 0) {
+          if (chunk.data.length < 8 * 1024 * 1024) return;
+          this.metricsOffset += chunk.data.length;
+          continue;
+        }
+        this.metricsOffset += lastNl + 1;
+        const { records } = parseJsonl<MetricRecord>(chunk.data.subarray(0, lastNl + 1).toString("utf8"));
+        for (const r of records) {
+          if (!isMetric(r)) continue;
+          this.metrics.push(r);
+          if (this.opened) this.push({ kind: "metric", record: r });
+        }
       }
     } catch {
       /* no metrics yet */
@@ -564,7 +580,7 @@ export class SessionController {
   /** Visits never postpone cleanup. Side chats and shell commands can leave the transcript unchanged. */
   private recordActivity(field: "lastUsedAt" | "lastViewedAt"): void {
     if (this.disposed) return;
-    this.meta = { ...this.meta, [field]: new Date().toISOString() };
+    this.meta = { ...this.meta, cleanupUncertain: field === "lastUsedAt" ? undefined : this.meta.cleanupUncertain, [field]: new Date().toISOString() };
     try {
       this.host.saveMeta(this.meta);
     } catch (error) {
@@ -572,26 +588,29 @@ export class SessionController {
     }
   }
 
-  open(): SessionSnapshot {
+  open(cached?: string): SessionSnapshot {
     this.opened = true;
-    if (!this.tail) this.attachTail(this.activeTranscriptFile());
-    else this.tail.check();
+    if (!this.history.tail) this.attachTail(this.activeTranscriptFile());
+    else this.history.tail.start();
     const unread = this.meta.unread;
     this.meta = { ...this.meta, unread: false };
     this.recordActivity("lastViewedAt");
     if (this.driver === "none" && !this.starting) {
-      this.live = { ...this.live, ...this.host.offlineModels().display(branchSelection(this.entries, this.meta)) };
+      this.live = { ...this.live, ...this.host.offlineModels().display(branchSelection(this.history.entries, this.meta)) };
     }
     if (unread) this.changed();
     // The snapshot includes the entire transcript. Don't send the same entries
     // a second time as events while the renderer is waiting for it.
     const metrics = this.allMetrics();
-    this.outbox = this.outbox.filter((e) => e.kind !== "entries" && e.kind !== "stream");
+    const historyToken = this.epoch + ":" + this.history.version;
+    this.outbox = this.outbox.filter((e) => e.kind !== "entries" && e.kind !== "stream" && e.kind !== "metric" && e.kind !== "metricsReset");
     this.flush();
     return {
       summary: this.summary(),
       draft: this.draft,
-      entries: this.entries,
+      historyToken,
+      reusedHistory: cached === historyToken,
+      entries: cached === historyToken ? [] : this.history.entries,
       transcripts: listTranscripts(this.paths.pi),
       live: this.live,
       stream: this.stream,
@@ -604,7 +623,7 @@ export class SessionController {
   }
 
   image(ref: string): ImageContent {
-    const image = this.tail?.image(ref);
+    const image = this.history.tail?.image(ref);
     if (!image) throw new Error("This image is no longer available in the active transcript.");
     return image;
   }
@@ -613,14 +632,11 @@ export class SessionController {
 
   /** Run a lifecycle operation after all previously queued ones. */
   private serial<T>(fn: () => Promise<T>): Promise<T> {
-    this.opsPending++;
-    const run = this.ops.then(fn, fn);
-    this.ops = run
-      .catch(() => undefined)
-      .finally(() => {
-        this.opsPending--;
-      });
-    return run;
+    return this.lifecycle.run(fn);
+  }
+
+  private checkDriver(stops: number, rpc: RpcClient) {
+    this.lifecycle.check(stops, this.canStart(stops) && this.rpc === rpc && !rpc.isClosed && !this.closingDriver);
   }
 
   private canStart(stops: number): boolean {
@@ -628,7 +644,7 @@ export class SessionController {
   }
 
   private cancelRestarts(): void {
-    this.stopRequests++;
+    this.lifecycle.invalidate();
     this.cancelStart = true;
     this.restartWhenIdle = false;
   }
@@ -664,7 +680,9 @@ export class SessionController {
     if (this.opsPending === 0 && this.driver === "shared" && this.rpc && !this.rpc.isClosed) return this.rpc;
     return this.serial(async () => {
       if (!this.canStart(stops)) throw new Error("Session start cancelled.");
-      return this.ensureRpcNow();
+      const rpc = await this.ensureRpcNow();
+      this.checkDriver(stops, rpc);
+      return rpc;
     });
   }
 
@@ -672,6 +690,7 @@ export class SessionController {
     if (this.host.unverified?.(this.meta)) throw new Error("Container status unknown. Retry the container check before starting pi.");
     if (this.disposed || this.meta.archived) throw new Error("This session is no longer active.");
     if (this.driver === "shared" && this.rpc && !this.rpc.isClosed) return this.rpc;
+    const stops = this.stopRequests;
     this.starting = this.startDriver(openLatest);
     this.changed();
     try {
@@ -680,6 +699,7 @@ export class SessionController {
       this.starting = null;
       this.changed();
     }
+    this.lifecycle.check(stops, this.canStart(stops));
     if (!this.rpc) throw new Error(this.lastError ?? "pi did not start");
     return this.rpc;
   }
@@ -699,6 +719,7 @@ export class SessionController {
       this.promptRequests ||
       this.shellRequests ||
       this.driverShell ||
+      this.terminalDraft ||
       this.sideRequests.size ||
       this.paused ||
       this.live.isStreaming ||
@@ -787,15 +808,27 @@ export class SessionController {
    * plan again — the pending flag is cleared only when the applied config is the latest one.
    */
   private async prepare(): Promise<LaunchPlan> {
+    const stops = this.stopRequests;
+    const valid = () => this.canStart(stops);
+    const check = () => this.lifecycle.check(stops, valid());
     for (let attempt = 0; ; attempt++) {
+      check();
       const version = this.configVersion;
       const { plan, cmdInput } = await this.host.plan(this.meta);
+      check();
+      if (version !== this.configVersion && attempt < 4) continue;
       this.plan = plan;
       this.cmdInput = cmdInput;
       this.modelsRestartRequired = false;
       this.host.writeBridgePolicy(this.meta, plan);
       if (plan.runtime === "container") {
-        await this.host.ensureContainer(plan, (s) => log.debug(s));
+        await this.host.ensureContainer(
+          plan,
+          (s) => log.debug(s),
+          () => valid() && version === this.configVersion,
+        );
+        this.resetIdleTimer();
+        check();
         // Only now is this what the container really has.
         this.applied = {
           mounts: plan.mounts,
@@ -820,6 +853,7 @@ export class SessionController {
             this.host.saveMeta(this.meta);
           }
           if (this.meta.template || this.meta.rememberedApt?.length) await this.provision(plan, cmdInput.execUser);
+          check();
           if (version !== this.configVersion) continue;
         }
         if (this.meta.pendingMountChange && version === this.configVersion) {
@@ -841,7 +875,7 @@ export class SessionController {
   private applied: { mounts: LaunchPlan["mounts"]; container: ContainerConfig; net: EffectiveNet } | null = null;
 
   private driverSession(plan: LaunchPlan) {
-    const file = this.tailFile ?? this.activeTranscriptFile();
+    const file = this.history.file ?? this.activeTranscriptFile();
     const sessionId = this.meta.id;
     if (file) {
       this.attachTail(file);
@@ -866,6 +900,10 @@ export class SessionController {
     try {
       plan = await this.prepare();
     } catch (err) {
+      if (this.cancelStart) {
+        this.outcome = "interrupted";
+        return;
+      }
       this.fail(err);
       return;
     }
@@ -917,6 +955,7 @@ export class SessionController {
     rpc.on("stderr", (s: string) => log.debug(`[${this.meta.id} stderr] ${s.trim()}`));
     rpc.on("exit", (code: number | null, signal: string | null) => gen === this.generation && this.onDriverExit(code, signal, rpc.lastStderr));
     try {
+      const stops = this.stopRequests;
       const state = await rpc.call<{
         model?: PiModel;
         thinkingLevel?: string;
@@ -927,6 +966,7 @@ export class SessionController {
         modelWarning?: string;
       }>("get_state", {}, 90_000);
       if (this.rpc !== rpc || gen !== this.generation) return;
+      this.checkDriver(stops, rpc);
       if (state.modelWarning) this.push({ kind: "notice", level: "warning", message: state.modelWarning });
       this.pushLive({
         model: state.model,
@@ -938,7 +978,12 @@ export class SessionController {
       });
       // Prompts must not reach pi on another branch than the one the user was on.
       await this.waitForBridge(gen, 5000);
-      await this.restoreLeaf((message) => rpc.call("prompt", { message }, 30_000), openLatest);
+      this.checkDriver(stops, rpc);
+      await this.restoreLeaf((message) => {
+        this.checkDriver(stops, rpc);
+        return rpc.call("prompt", { message }, 30_000);
+      }, openLatest);
+      this.checkDriver(stops, rpc);
       // Non-empty transcripts load their own model. Apply any offline change
       // to the restored branch before accepting a prompt or a side question.
       const saved = this.meta.initialSelection;
@@ -946,10 +991,11 @@ export class SessionController {
         if (this.live.model?.provider !== saved.provider || this.live.model.id !== saved.modelId) {
           await rpc.call("set_model", { provider: saved.provider, modelId: saved.modelId });
         }
+        this.checkDriver(stops, rpc);
         if (saved.thinkingLevel && saved.thinkingLevel !== this.live.thinkingLevel) {
           await rpc.call("set_thinking_level", { level: saved.thinkingLevel });
         }
-        if (this.entries.some((e) => e.message?.role === "user" || e.message?.role === "assistant")) {
+        if (this.history.entries.some((e) => e.message?.role === "user" || e.message?.role === "assistant")) {
           this.meta = { ...this.meta, initialSelection: undefined };
           this.host.saveMeta(this.meta);
         }
@@ -957,7 +1003,7 @@ export class SessionController {
       void this.refreshStats();
       this.resetIdleTimer();
     } catch (err) {
-      if (gen !== this.generation) return;
+      if (gen !== this.generation || this.cancelStart) return;
       this.fail(err);
       // Don't leave a half-started pi behind.
       await this.stopDriver(true).catch(() => undefined);
@@ -974,6 +1020,8 @@ export class SessionController {
 
   terminalInput(viewId: string, data: string): void {
     if (this.terminalView !== viewId || this.paused || (this.restoringLeaf && !this.live.terminalDialog) || this.pendingUi.size) return;
+    // Protect the interval before the editor reports its post-input state.
+    if (this.rpc) this.terminalDraft = true;
     this.rpc?.terminal("terminal_input", { data });
     this.resetIdleTimer();
   }
@@ -999,6 +1047,7 @@ export class SessionController {
     this.terminalView = null;
     this.driver = "none";
     this.driverShell = false;
+    this.terminalDraft = false;
     this.busy = false;
     this.stream = null;
     this.pushStream();
@@ -1017,7 +1066,7 @@ export class SessionController {
       }
     }
     this.pushLive({ isStreaming: false, isCompacting: false, terminalDialog: false, steeringQueue: [], followUpQueue: [] });
-    this.tail?.check();
+    this.history.tail?.check();
     this.changed();
   }
 
@@ -1029,7 +1078,7 @@ export class SessionController {
       this.readBridgeState();
       const report = this.bridgeReport;
       // The bridge can report a leaf in a later batch of a screenshot-heavy transcript.
-      if (report && !this.tail?.catchingUp) {
+      if (report && !this.history.tail?.catchingUp) {
         if (!requestId) return report.leafId;
         if (report.navigation?.id === requestId) {
           if (report.navigation.status === "cancelled") throw new Error("An extension cancelled the branch switch.");
@@ -1058,15 +1107,15 @@ export class SessionController {
     let actual = this.bridgeReport.leafId;
     try {
       // A new session can have an in-memory position before pi creates the file.
-      if (!openLatest && typeof saved === "string" && !this.entries.length) {
+      if (!openLatest && typeof saved === "string" && !this.history.entries.length) {
         throw new Error("The saved branch cannot be verified against an empty transcript.");
       }
       const mustNavigate = this.meta.restoreExactLeaf && actual !== saved;
-      if (!openLatest && saved !== undefined && this.entries.length && (mustNavigate || !samePosition(this.entries, saved, actual))) {
-        const { target, expected } = restoreTarget(this.entries, saved);
-        const firstNewEntry = this.entries.length;
+      if (!openLatest && saved !== undefined && this.history.entries.length && (mustNavigate || !samePosition(this.history.entries, saved, actual))) {
+        const { target, expected } = restoreTarget(this.history.entries, saved);
+        const firstNewEntry = this.history.entries.length;
         actual = await this.navigateTree(target, true, send);
-        if (!samePosition(this.entries, expected, actual, firstNewEntry)) throw new Error("pi opened a different branch.");
+        if (!samePosition(this.history.entries, expected, actual, firstNewEntry)) throw new Error("pi opened a different branch.");
       }
     } catch (err) {
       this.branchRecoveryAvailable = true;
@@ -1108,6 +1157,7 @@ export class SessionController {
     this.host.stopped?.(this);
     this.hold = undefined;
     this.closingDriver = true;
+    this.terminalDraft = false;
     let unclean = force;
     try {
       if (this.rpc && this.child) {
@@ -1134,6 +1184,7 @@ export class SessionController {
         this.terminalView = null;
         this.driver = "none";
         this.driverShell = false;
+        this.terminalDraft = false;
         this.busy = false;
         this.stream = null;
         this.pushStream();
@@ -1166,7 +1217,7 @@ export class SessionController {
   }
   recentHistory(limit = 12, before?: string, tools = false) {
     const file = this.transcriptFile();
-    const entries = this.tail ? this.entries : file ? readTranscript(file).entries : [];
+    const entries = this.history.tail ? this.history.entries : file ? readTranscript(file).entries : [];
     const leaf = this.live.leafId === undefined ? this.meta.leafId : this.live.leafId;
     if (leaf && !entries.some((e) => e.id === leaf)) return [];
     const path = activePath(buildIndex(entries), leaf, entries);
@@ -1186,6 +1237,11 @@ export class SessionController {
     if (!this.rpc || this.rpc.isClosed || this.closingDriver || this.starting || this.paused || this.restoringLeaf || this.meta.archived)
       throw Error("This session is not ready. Start or resume it first.");
     return this.rpc.call<T>(type, params, ms);
+  }
+  async cancelSide(requestId: string) {
+    if (!this.sideRequests.get(requestId)) return;
+    if (this.paused) throw Error("Resume this session before cancelling side work.");
+    await this.activeCall("side_cancel", { requestId }, 3000);
   }
   sideProgress(progress: SideProgress) {
     this.push({ kind: "sideProgress", progress });
@@ -1244,7 +1300,7 @@ export class SessionController {
   // ------------------------------------------------------------------ RPC events
 
   private showSavedModel(catalog = this.host.offlineModels()) {
-    const selection = branchSelection(this.entries, this.meta);
+    const selection = branchSelection(this.history.entries, this.meta);
     this.pushLive(catalog.display(selection));
   }
 
@@ -1265,7 +1321,7 @@ export class SessionController {
     }
     if (this.disposed || this.starting || this.restarting || this.meta.archived || this.status === "unknown") throw Error("Session is not ready.");
     const catalog = this.host.offlineModels();
-    const initialSelection = nextSelection(catalog, branchSelection(this.entries, this.meta), change);
+    const initialSelection = nextSelection(catalog, branchSelection(this.history.entries, this.meta), change);
     const next = { ...this.meta, initialSelection };
     this.host.saveMeta(next);
     this.meta = next;
@@ -1274,12 +1330,18 @@ export class SessionController {
   }
 
   selectionForCopy() {
-    const display = this.live.model ? this.live : this.host.offlineModels().display(branchSelection(this.entries, this.meta));
+    const file = this.activeTranscriptFile();
+    const display =
+      this.driver !== "none" && this.live.model
+        ? this.live
+        : this.host
+            .offlineModels()
+            .display(branchSelection(file && !this.meta.initialSelection ? readTranscript(file).entries : this.history.entries, this.meta));
     return display.model ? { provider: display.model.provider, modelId: display.model.id, thinkingLevel: display.thinkingLevel } : undefined;
   }
   private rememberSelection() {
     const model = this.live.model;
-    if (!model || this.restoringLeaf || this.entries.some((e) => e.message?.role === "user" || e.message?.role === "assistant")) return;
+    if (!model || this.restoringLeaf || this.history.entries.some((e) => e.message?.role === "user" || e.message?.role === "assistant")) return;
     const saved = this.meta.initialSelection;
     if (saved?.provider === model.provider && saved.modelId === model.id && saved.thinkingLevel === this.live.thinkingLevel) return;
     this.meta = { ...this.meta, initialSelection: { provider: model.provider, modelId: model.id, thinkingLevel: this.live.thinkingLevel } };
@@ -1287,6 +1349,11 @@ export class SessionController {
   }
 
   private onRpcEvent(rec: RpcRecord): void {
+    if (rec.type === "terminal_draft") {
+      this.terminalDraft = rec.dirty === true;
+      this.changed();
+      return;
+    }
     if (rec.type === "terminal_data") {
       if (this.terminalView && rec.viewId === this.terminalView && typeof rec.data === "string")
         this.host.emitTerminal(this.meta.id, this.terminalView, rec.data);
@@ -1427,7 +1494,7 @@ export class SessionController {
           this.queuePending(m);
           this.pushStream();
         }
-        this.tail?.check();
+        this.history.tail?.check();
         break;
       }
       case "tool_execution_start": {
@@ -1471,7 +1538,7 @@ export class SessionController {
       }
       case "turn_end":
       case "agent_end":
-        this.tail?.check();
+        this.history.tail?.check();
         break;
       case "agent_settled":
         this.finishRun(!!rec.aborted);
@@ -1494,7 +1561,7 @@ export class SessionController {
         const err = rec.errorMessage as string | undefined;
         if (err) this.push({ kind: "notice", level: "error", message: `Compaction failed: ${err}` });
         else if (!rec.aborted) this.push({ kind: "notice", level: "info", message: "Context compacted." });
-        this.tail?.check();
+        this.history.tail?.check();
         void this.refreshStats();
         break;
       }
@@ -1531,7 +1598,7 @@ export class SessionController {
       case "shell_activity":
         this.driverShell = rec.active === true;
         if (!this.driverShell) {
-          this.tail?.check();
+          this.history.tail?.check();
           this.resetIdleTimer();
         }
         this.changed();
@@ -1566,7 +1633,7 @@ export class SessionController {
     this.pushStream();
     this.outcome = aborted ? "interrupted" : "finished";
     this.pushLive({ isStreaming: false });
-    this.tail?.check();
+    this.history.tail?.check();
     void this.refreshStats();
     if (!this.host.isViewed(this.meta.id) && !aborted) {
       this.meta = { ...this.meta, unread: true };
@@ -1667,11 +1734,13 @@ export class SessionController {
 
   async prompt(text: string, images: ImageContent[] | undefined, delivery: "steer" | "followUp" = "steer"): Promise<{ disposition: string }> {
     if (this.branchRecoveryAvailable) throw new Error("Reopen the session before sending a prompt.");
+    const stops = this.stopRequests;
     this.promptRequests++;
     this.changed();
     try {
       const rpc = await this.ensureRpc();
-      if (this.meta.titleIsAuto && !this.entries.some((e) => e.message?.role === "user") && !text.startsWith("/")) {
+      this.checkDriver(stops, rpc);
+      if (this.meta.titleIsAuto && !this.history.entries.some((e) => e.message?.role === "user") && !text.startsWith("/")) {
         this.meta = { ...this.meta, title: autoTitle(text), titleIsAuto: true, lastPreview: text.slice(0, 140) };
         this.host.saveMeta(this.meta);
         this.changed();
@@ -1773,17 +1842,22 @@ export class SessionController {
     return { restored };
   }
 
-  async pause(): Promise<void> {
-    if (this.paused) return;
-    if (this.plan?.runtime === "container") {
-      if (!(await this.host.pauseContainer(this.plan.containerName))) throw new Error("No matching session container found for this installation.");
-    } else if (this.child?.pid) {
-      process.kill(this.child.pid, "SIGSTOP");
-    } else {
-      throw new Error("Nothing is running");
-    }
-    this.paused = true;
-    this.changed();
+  pause(): Promise<void> {
+    const stops = this.stopRequests;
+    return this.serial(async () => {
+      if (this.paused || !this.canStart(stops)) return;
+      const gen = this.generation;
+      if (this.plan?.runtime === "container") {
+        if (!(await this.host.pauseContainer(this.plan.containerName))) throw new Error("No matching session container found for this installation.");
+      } else if (this.child?.pid) {
+        process.kill(this.child.pid, "SIGSTOP");
+      } else {
+        throw new Error("Nothing is running");
+      }
+      if (gen !== this.generation || !this.canStart(stops)) return;
+      this.paused = true;
+      this.changed();
+    });
   }
 
   async resume(): Promise<void> {
@@ -1796,15 +1870,22 @@ export class SessionController {
   }
 
   async rpcCall<T>(type: string, params: Record<string, unknown> = {}, timeoutMs = 60_000): Promise<T> {
-    if (type !== "bash") return (await this.ensureRpc()).call<T>(type, params, timeoutMs);
-    this.shellRequests++;
-    this.changed();
-    try {
-      return await (await this.ensureRpc()).call<T>(type, params, timeoutMs);
-    } finally {
-      this.shellRequests--;
-      this.resetIdleTimer();
+    const stops = this.stopRequests;
+    const shell = type === "bash";
+    if (shell) {
+      this.shellRequests++;
       this.changed();
+    }
+    try {
+      const rpc = await this.ensureRpc();
+      this.checkDriver(stops, rpc);
+      return await rpc.call<T>(type, params, timeoutMs);
+    } finally {
+      if (shell) {
+        this.shellRequests--;
+        this.resetIdleTimer();
+        this.changed();
+      }
     }
   }
 
@@ -1866,13 +1947,13 @@ export class SessionController {
       if (this.workInProgress()) throw new Error("Stop the agent before deleting messages.");
       const prev = this.driver;
       await this.stopDriver();
-      this.tail?.check();
+      this.history.tail?.check();
       const file = this.transcriptFile();
       if (!file || !this.validTranscript(file)) throw new Error("This session has no transcript yet.");
       const { leafId, records } = trimTranscript(file, this.live.leafId !== undefined ? this.live.leafId : this.meta.leafId, entryId);
       writeText(file, records.map((entry) => JSON.stringify(entry)).join("\n") + "\n", 0o600);
       this.branchRecoveryAvailable = false;
-      this.tail?.check();
+      this.history.tail?.check();
       this.updateLeaf(leafId);
       const entries = records.slice(1);
       const path = activePath(buildIndex(entries), leafId, entries);
@@ -1912,13 +1993,12 @@ export class SessionController {
     });
   }
 
-  currentLeaf(): string | null {
-    if (this.live.leafId !== undefined) return this.live.leafId;
-    return this.entries.at(-1)?.id ?? null;
+  currentLeaf(): string | null | undefined {
+    return this.live.leafId;
   }
 
   transcriptFile(): string | null {
-    return this.tailFile ?? this.activeTranscriptFile();
+    return this.history.file ?? this.activeTranscriptFile();
   }
 
   launchPlan(): LaunchPlan | null {
@@ -1999,7 +2079,8 @@ export class SessionController {
         this.paused ||
         this.pendingUi.size ||
         this.live.terminalDialog ||
-        this.terminalView
+        this.terminalView ||
+        this.terminalDraft
       )
         return this.resetIdleTimer();
       log.info(`idle stop ${this.meta.id}`);
@@ -2109,10 +2190,26 @@ export class SessionController {
     this.changed();
   }
 
+  releaseHistory() {
+    if (this.opened || this.driver !== "none" || this.starting || this.restarting || this.opsPending) return;
+    this.history.release();
+    this.metrics = [];
+    this.metricsOffset = 0;
+    this.metricsIno = 0;
+  }
+
+  private suspendWatchers() {
+    if (this.opened || this.driver !== "none" || this.starting) return;
+    this.history.tail?.suspend();
+    if (this.bridgeWatch) clearInterval(this.bridgeWatch);
+    this.bridgeWatch = null;
+  }
+
   close(): void {
     if (this.terminalView) this.showTerminal(this.terminalView, false);
     if (this.opened) this.recordActivity("lastViewedAt");
     this.opened = false;
+    this.suspendWatchers();
   }
 
   /** Stop everything; waits for any in-flight start to finish first. */
@@ -2125,7 +2222,7 @@ export class SessionController {
       this.disposed = false;
       throw error;
     }
-    this.tail?.dispose();
+    this.history.release();
     if (this.bridgeWatch) clearInterval(this.bridgeWatch);
     if (this.idleTimer) clearTimeout(this.idleTimer);
     if (this.flushTimer) clearTimeout(this.flushTimer);

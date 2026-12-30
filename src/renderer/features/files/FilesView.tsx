@@ -125,6 +125,7 @@ export function FilesView({ session }: { session: SessionSummary }) {
   }, [session.status, load]);
 
   const current = roots.find((r) => r.id === root);
+  const buffer = useFileDrafts((m) => (current?.mode === "rw" && preview ? m.get(fileKey(scope, current, preview.rel)) : undefined));
   // Compare metadata from the listing instead of loading large images on
   // every poll. An unsaved buffer retains its own original text.
   const previous = useRef<FileNode | undefined>(undefined);
@@ -304,8 +305,16 @@ export function FilesView({ session }: { session: SessionSummary }) {
               <button className="btn xs" onClick={() => setPreview(undefined)}>
                 Close
               </button>
+              {buffer && (
+                <button
+                  className="btn xs"
+                  onClick={() => void call("files:saveAs", { sessionId: sid, rootId: root, rel: preview.rel, draft: buffer.text }, "Save failed")}
+                >
+                  Save draft as…
+                </button>
+              )}
               <button className="btn xs" onClick={() => void call("files:saveAs", { sessionId: sid, rootId: root, rel: preview.rel }, "Save failed")}>
-                <Download size={13} /> Save as…
+                <Download size={13} /> {buffer ? "Download disk copy…" : "Save as…"}
               </button>
             </div>
             <Reader

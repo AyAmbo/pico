@@ -32,4 +32,4 @@
 ## Troubleshooting and development
 
 - [Frequently asked questions](FAQ.md) · [Window recovery](FAQ.md#window-recovery) · [Session recovery](FAQ.md#session-recovery)
-- [Security and private reporting](../SECURITY.md) · [Architecture](DESIGN.md) · [Build and test](BUILD.md) · [Release checklist](RELEASE.md)
+- [Security and private reporting](../SECURITY.md) · [Architecture](DESIGN.md) · [Build and test](BUILD.md) · [Desktop tests](TESTING.md) · [Release checklist](RELEASE.md)

@@ -2,7 +2,7 @@
 import { app, BrowserWindow, dialog, Notification, powerMonitor, powerSaveBlocker, shell } from "electron";
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import { isInside } from "./core/safe-fs";
 import type { IPty } from "node-pty";
 import type { AppState, CommandResult, ContainerInfo, IpcEventChannel, IpcEvents } from "@shared/ipc";
@@ -31,7 +31,7 @@ import { PiRuntime } from "./pi/runtime";
 import { PiUpdater } from "./pi/updater";
 import { PolicyService } from "./policy/policy-service";
 import { ProfileService } from "./profiles/profile-service";
-import { containerName } from "./sessions/launch";
+import { containerName, networkName } from "./sessions/launch";
 import { Stashes } from "./sessions/stashes";
 import { sessionPaths } from "./sessions/layout";
 import { SessionStore } from "./sessions/session-store";
@@ -83,15 +83,36 @@ export class Services {
     this.ownerTag = createHash("sha256").update(root.dir).digest("hex").slice(0, 12);
     this.images = new ImageService(this.podman, join(resourcesDir, "container"));
     this.templates = new TemplateImages(this.podman, this.images, dirs.tmp, (p) => this.send("task:progress", p));
-    this.containers = new ContainerRuntime(this.podman, this.ownerTag, resourcesDir, (name, status) => {
-      const session = Array.from(this.sessions.runningControllers()).find((c) => c.launchPlan()?.containerName === name);
-      this.toast(
-        status.warning || status.source === "fallback" ? "warning" : "info",
-        status.warning ? "Check WireGuard DNS" : status.source === "fallback" ? "Switched to backup DNS" : "Primary DNS restored",
-        status.warning ?? status.active.join(", "),
-        session?.meta.id,
-      );
-    });
+    this.containers = new ContainerRuntime(
+      this.podman,
+      this.ownerTag,
+      resourcesDir,
+      (name, status) => {
+        const session = Array.from(this.sessions.runningControllers()).find((c) => c.launchPlan()?.containerName === name);
+        this.toast(
+          status.warning || status.source === "fallback" ? "warning" : "info",
+          status.warning ? "Check WireGuard DNS" : status.source === "fallback" ? "Switched to backup DNS" : "Primary DNS restored",
+          status.warning ?? status.active.join(", "),
+          session?.meta.id,
+        );
+      },
+      async (name, reason) => {
+        const session = this.sessions
+          .list()
+          .find((s) => this.sessions.activeProfile && containerName(this.ownerTag, this.sessions.activeProfile.id, s.id) === name);
+        const result = await dialog.showMessageBox({
+          type: "warning",
+          buttons: ["Keep container", "Replace container"],
+          defaultId: 0,
+          cancelId: 0,
+          message: "Replace the container for " + (session?.title ?? name) + "?",
+          detail:
+            reason +
+            " Replacement permanently removes manually installed programs and files outside persistent folders. The workspace and linked folders stay intact. Choose Keep to copy your work first.",
+        });
+        return result.response === 1;
+      },
+    );
     this.recovery = new ContainerRecovery(this.ownerTag, this.podman, this.containers);
     this.runtime = new PiRuntime({
       runtimeDir: dirs.runtime,
@@ -277,6 +298,7 @@ export class Services {
       },
       settings: this.settings.get(),
       profiles: this.profiles.list(),
+      unavailableProfiles: this.profiles.unavailable,
       activeProfile: this.activeProfile(),
       unverifiedContainers: this.recovery.warning,
       podman: this.podmanCache ?? { checking: true, available: false, imageReady: false },
@@ -345,7 +367,7 @@ export class Services {
       // The active profile folder was moved out of pico-data — fall back to another one
       // (through the same serialized path as a user-initiated switch).
       const next = profiles[0] ?? null;
-      this.toast("warning", "Active profile removed", "Its folder is no longer in pico-data/profiles.");
+      this.toast("warning", "Active profile unavailable", "Open Profiles to check missing or unreadable folders.");
       if (next) void this.activateProfile(next.id).catch((err) => log.warn("fallback profile failed", err));
       else {
         void this.queueProfileChange(async () => {
@@ -404,17 +426,22 @@ export class Services {
         if (other) await this.activateProfileNow(other.id);
       }
       const store = new SessionStore(this.profiles.dir(this.profiles.require(id)));
+      let targets: ReturnType<typeof managementTargets> = [];
       if (store.list().some((m) => m.runtime === "container") || (await this.podman.locate())) {
         const ctrs = await this.podman.listContainers(["pico.profile=" + id, "pico.root=" + this.ownerTag]);
-        for (const c of managementTargets(ctrs)) await this.containers.remove(c.name, c.id);
+        targets = managementTargets(ctrs);
+        for (const c of targets) await this.containers.stop(c.name, c.id);
       }
       await this.profiles.delete(id, this.trash, permanent);
+      this.sessions.forgetDrafts(id);
       const cleanupByProfile = { ...this.settings.get().cleanupByProfile };
       if (Object.hasOwn(cleanupByProfile, id)) {
         delete cleanupByProfile[id];
         this.settings.update({ cleanupByProfile });
         await this.broadcastState();
       }
+      const results = await Promise.allSettled(targets.map((c) => this.containers.remove(c.name, c.id)));
+      if (results.some((r) => r.status === "rejected")) throw new Error("Profile removed. Retry remaining deletions in Containers.");
     });
   }
 
@@ -454,7 +481,13 @@ export class Services {
   }
 
   async listContainers(): Promise<ManagedContainer[]> {
-    const rows = managementTargets((await this.podman.listContainers(`pico.root=${this.ownerTag}`)).filter((row) => row.labels["pico.root"] === this.ownerTag));
+    const all = (await this.podman.listContainers(`pico.root=${this.ownerTag}`)).filter((row) => row.labels["pico.root"] === this.ownerTag);
+    const rows = managementTargets(all);
+    const helpers = new Map(
+      all
+        .filter((c) => c.labels["pico.network-for"] && c.name === networkName(c.labels["pico.network-for"]))
+        .map((c) => [c.labels["pico.network-for"], c.state]),
+    );
     const [stats, networks] = await Promise.all([
       this.podman.statsFor(rows.filter((row) => row.state === "running").map((row) => row.id)),
       this.containerOverview.networks(rows),
@@ -476,6 +509,7 @@ export class Services {
         id,
         name,
         state,
+        helperState: helpers.get(name),
         image,
         startedAt,
         createdAt,
@@ -597,18 +631,19 @@ export class Services {
     return real;
   }
 
-  async saveFileAs(root: FileRoot, rel: string): Promise<string> {
+  async saveFileAs(root: FileRoot, rel: string, draft?: string): Promise<string> {
     // Take a verified descriptor first; the dialog can stay open for a long time.
-    const src = await this.files.openForCopy(root, rel);
+    // An unsaved draft can still be exported if the original was deleted.
+    const src = draft === undefined ? await this.files.openForCopy(root, rel) : undefined;
     try {
       const win = this.window;
-      const opts = { defaultPath: join(app.getPath("downloads"), src.name) };
+      const opts = { defaultPath: join(app.getPath("downloads"), src?.name ?? basename(rel)) };
       const r = await (win ? dialog.showSaveDialog(win, opts) : dialog.showSaveDialog(opts));
       if (r.canceled || !r.filePath) return "";
-      await copyDescriptorAtomic(src.fd, r.filePath);
+      await copyDescriptorAtomic(src?.fd ?? { text: draft! }, r.filePath, draft !== undefined);
       return r.filePath;
     } finally {
-      src.close();
+      src?.close();
     }
   }
 

@@ -83,6 +83,7 @@ export function nextSelection(catalog: ProfileModels, previous: Selection | unde
     const index = model ? models.indexOf(model) : -1;
     const next = change.type === "set_model" ? models.find((m) => m.id === change.modelId && m.provider === change.provider) : (models[index + 1] ?? models[0]);
     if (!next) throw Error("No matching model. Check Providers & models or start pi to refresh the list.");
+    if (previous?.provider === next.provider && previous.modelId === next.id) return previous;
     return { provider: next.provider, modelId: next.id };
   }
   if (!model) throw Error("Select an available model first.");

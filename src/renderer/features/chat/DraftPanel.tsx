@@ -16,7 +16,7 @@ export function DraftPanel({
   sessionId: string;
   text: string;
   images: ImageContent[];
-  update: (text: string) => void;
+  update: (text: string | ((current: string) => string)) => void;
   remove: (index: number) => void;
   close: () => void;
 }) {
@@ -34,7 +34,7 @@ export function DraftPanel({
     wait(true);
     try {
       set(await invoke("session:stashes", { sessionId, profileId, items: next }));
-      if (draft !== undefined) update(draft);
+      if (draft !== undefined) update((current) => (draft ? [current, draft].filter(Boolean).join("\n\n") : current === text ? "" : current));
       fail("");
     } catch (e) {
       fail((e as Error).message);
@@ -90,7 +90,7 @@ export function DraftPanel({
               onClick={() =>
                 void save(
                   items.filter((_, j) => i !== j),
-                  [text, t].filter(Boolean).join("\n\n"),
+                  t,
                 )
               }
             >

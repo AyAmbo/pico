@@ -21,6 +21,7 @@ export class ContainerRuntime {
     private readonly ownerTag: string,
     private readonly resources = resolve("resources"),
     private readonly onDnsChange?: (name: string, status: DnsStatus) => void,
+    private readonly confirmReplacement?: (name: string, reason: string) => Promise<boolean>,
   ) {}
 
   dnsStatus(name: string) {
@@ -186,20 +187,50 @@ export class ContainerRuntime {
   }
 
   /** A restricted session never starts on a fallback network, even when setup fails. */
-  async ensure(plan: LaunchPlan, onLog?: (s: string) => void): Promise<void> {
+  async ensure(plan: LaunchPlan, onLog?: (s: string) => void, current = () => true): Promise<void> {
+    const check = () => {
+      if (!current()) throw Error("Session start cancelled.");
+    };
     const { containerName: name, network, configHash } = plan;
     let session = await this.owned(name, { forLaunch: true });
     if (session?.networkFor) throw new Error("A network helper cannot be used as a session.");
     const changes = session && session.hash === configHash && plan.limits ? await this.resourceChanges(session.id, plan.limits) : [];
-    if (session && changes?.length) {
+    let incompleteRules = false;
+    // Older builds could create a helper even when an allowlisted address was missing.
+    // Compare names only, so regular DNS rotation keeps the existing worker.
+    if (session && network && session.hash === configHash && network.runArgs.some((arg) => arg.startsWith("PICO_ALLOW_HOSTS="))) {
+      const hosts = network.runArgs.flatMap((arg, i) => (network.runArgs[i - 1] === "--add-host" ? [arg.split(":")[0]] : []));
+      if (hosts.length) {
+        const helper = await this.owned(network.name, { networkFor: name, forLaunch: true });
+        if (helper) {
+          const result = await this.podman.exec(["inspect", "--type", "container", "--format", "{{json .HostConfig.ExtraHosts}}", helper.id]);
+          if (result.code !== 0) throw Error("Cannot verify the network helper's hostname mappings.");
+          const existing: string[] = JSON.parse(result.stdout) ?? [];
+          incompleteRules = hosts.some((h) => !existing.some((entry) => entry.startsWith(h + ":")));
+        }
+      }
+    }
+    check();
+    if (session && changes?.length && !incompleteRules) {
       const updated = await this.podman.exec(["update", ...changes, session.id]);
       if (updated.code !== 0) throw new Error("Could not apply resource limits. The existing container was kept. " + updated.stderr.trim().slice(-300));
     }
-    if (session && (session.hash !== configHash || changes === null)) {
+    if (session && (session.hash !== configHash || changes === null || incompleteRules)) {
+      const reason = incompleteRules
+        ? "The previous network helper is missing DNS mappings."
+        : changes === null
+          ? "Podman needs a new container to clear this limit."
+          : session.image && session.image !== plan.runArgs.at(-1) && plan.legacyModels
+            ? "This session uses an older system image."
+            : undefined;
+      if (reason && !(await this.confirmReplacement?.(name, reason)))
+        throw Error("Container kept. Copy any files you need before retrying with the new configuration.");
+      check();
       log.info(`recreating ${name} (${changes === null ? "limit removed" : "config changed"})`);
-      await this.remove(name, session.id);
+      await this.finish(name, session.id, true, check);
       session = null;
     }
+    check();
     // A stopped container's inspect data reflects old limits until it starts again.
     const verifyLimits = async (id: string) => {
       if (changes?.length && plan.limits && (await this.resourceChanges(id, plan.limits))?.length !== 0) {
@@ -210,12 +241,21 @@ export class ContainerRuntime {
     if (!network) {
       this.closeDns(name);
       const id = await this.start(session, plan.runArgs, onLog);
-      await verifyLimits(id);
-      await this.ready(id);
+      try {
+        check();
+        await verifyLimits(id);
+        await this.ready(id);
+        check();
+      } catch (error) {
+        if (!session || session.state === "exited" || session.state === "created")
+          await this.stop(name, id).catch((err) => log.warn("Could not stop incomplete launch", err));
+        throw error;
+      }
       return;
     }
 
     let helper = await this.owned(network.name, { networkFor: name, forLaunch: true });
+    check();
     if (session && (!helper || helper.hash !== configHash || session.networkMode !== `container:${helper.id}`)) {
       await this.stop(name, session.id);
       throw new Error("The session is no longer linked to its network helper. Delete the container in Containers to recreate it.");
@@ -232,7 +272,9 @@ export class ContainerRuntime {
         await this.stopOne(session);
         session.state = "exited";
       }
+      check();
       const id = await this.prepareNetwork(network, helper, session, onLog);
+      check();
       if (network.resolverPath && network.wireGuard) {
         const { dns, fallback } = network.wireGuard;
         const current = this.monitors.get(name);
@@ -256,12 +298,14 @@ export class ContainerRuntime {
         args[mode + 1] = `container:${id}`;
         args.splice(args.length - 1, 0, ...(await this.podman.networkFiles(id, network.dnsDisabled, network.resolverPath)));
       }
+      check();
       const workerId = await this.start(session, args, onLog);
       await verifyLimits(workerId);
       const worker = await this.owned(name, { expectedId: workerId });
       if (worker?.state !== "running" || worker.networkMode !== `container:${id}` || !(await this.podman.waitReady(id, 1000))) {
         throw new Error("Could not verify the session's protected network.");
       }
+      check();
     } catch (err) {
       this.closeDns(name);
       // Preserve the writable layer of existing sessions. Clean up incomplete first launches.
@@ -291,8 +335,9 @@ export class ContainerRuntime {
   }
 
   /** Podman requires removal of the dependent session before its network helper. */
-  private async finish(name: string, expectedId: string | undefined, remove: boolean): Promise<void> {
+  private async finish(name: string, expectedId: string | undefined, remove: boolean, beforeChange?: () => void): Promise<void> {
     const session = await this.owned(name, { expectedId });
+    beforeChange?.();
     this.closePorts(name);
     this.closeDns(name);
     const finishOne = (st: Owned) => (remove ? this.removeOne(st) : this.stopOne(st));

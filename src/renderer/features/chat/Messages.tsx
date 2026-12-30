@@ -1,3 +1,4 @@
+import { invoke } from "../../lib/api";
 import { FileLink } from "../files/FileLink";
 import { useCollaboration } from "../../stores/collaboration";
 import { ToolDuration } from "./Timing";
@@ -376,6 +377,7 @@ function ReferenceText({ text }: { text: string }) {
     </>
   );
 }
+const edits = new Map<string, string>();
 export const UserMessage = memo(function UserMessage({
   entry,
   text,
@@ -383,6 +385,8 @@ export const UserMessage = memo(function UserMessage({
   siblings,
   busy,
   pending,
+  sessionId,
+  transcript,
   onEdit,
   onFork,
   onTrim,
@@ -394,13 +398,38 @@ export const UserMessage = memo(function UserMessage({
   siblings?: Siblings | null;
   busy: boolean;
   pending?: boolean;
-  onEdit?: (entry: SessionEntry, text: string) => Promise<void>;
+  sessionId?: string;
+  transcript?: string | null;
+  onEdit?: (entry: SessionEntry, text: string) => Promise<boolean>;
   onFork?: (entry: SessionEntry) => void;
   onTrim?: (entry: SessionEntry) => void;
   onSwitchBranch?: (id: string) => void;
 }) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(text);
+  const profileId = useApp((s) => s.state?.activeProfile?.id);
+  const scope = JSON.stringify([profileId, sessionId]) + ":";
+  const key = scope + JSON.stringify([transcript, entry?.id]);
+  const [editing, setEditing] = useState(() => edits.has(key));
+  const [draft, setDraft] = useState(() => edits.get(key) ?? text);
+  const [saving, setSaving] = useState(false);
+  const track = (value?: string) => {
+    if (value === undefined) edits.delete(key);
+    else edits.set(key, value);
+    if (sessionId && profileId)
+      void invoke("session:draft", { profileId, sessionId, area: "edits", dirty: [...edits.keys()].some((k) => k.startsWith(scope)) }).catch(() => undefined);
+  };
+  const cancel = () => {
+    track();
+    setEditing(false);
+  };
+  const save = async () => {
+    if (!entry || saving || !draft.trim()) return;
+    setSaving(true);
+    try {
+      if (await onEdit?.(entry, draft)) cancel();
+    } finally {
+      setSaving(false);
+    }
+  };
   const [raw, setRaw] = useState(false);
   return (
     <div className={`msg user${pending ? " pending" : ""}`}>
@@ -411,12 +440,16 @@ export const UserMessage = memo(function UserMessage({
             value={draft}
             autoFocus
             rows={Math.min(14, Math.max(3, draft.split("\n").length + 1))}
-            onChange={(e) => setDraft(e.target.value)}
+            disabled={saving}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              track(e.target.value);
+            }}
             onKeyDown={(e) => {
-              if (e.key === "Escape") setEditing(false);
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === "Escape") cancel();
               if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && draft.trim()) {
-                setEditing(false);
-                void onEdit?.(entry, draft);
+                void save();
               }
             }}
           />
@@ -424,15 +457,14 @@ export const UserMessage = memo(function UserMessage({
             <span className="muted grow" style={{ fontSize: 12 }}>
               Creates a conversation branch. Files keep their current contents.
             </span>
-            <button className="btn sm" onClick={() => setEditing(false)}>
+            <button className="btn sm" disabled={saving} onClick={cancel}>
               Cancel
             </button>
             <button
               className="btn sm primary"
-              disabled={!draft.trim()}
+              disabled={saving || !draft.trim()}
               onClick={() => {
-                setEditing(false);
-                void onEdit?.(entry, draft);
+                void save();
               }}
             >
               Save & send
@@ -465,7 +497,11 @@ export const UserMessage = memo(function UserMessage({
             title="Edit conversation on a new branch · files stay as they are"
             aria-label="Edit message"
             disabled={busy}
-            onClick={() => (setDraft(text), setEditing(true))}
+            onClick={() => {
+              setDraft(text);
+              track(text);
+              setEditing(true);
+            }}
           >
             <Pencil size={14} />
           </button>

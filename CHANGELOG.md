@@ -2,6 +2,16 @@
 
 [pico home](README.md) · [Guides](docs/README.md) · [Screenshots](docs/GALLERY.md)
 
+## 0.1.32 · 30 December 2026
+
+**Protect work across session changes.** Apply complete CPU and memory limits and review container replacements before proceeding. Automatic cleanup checks unsent work across profiles and skips sessions with uncertain activity dates.
+
+- Stop cancels pending startup work. Automatic restarts wait for Terminal input. Queued and side messages have clearer delivery and cancellation behavior.
+- Keep drafts through navigation, recover unsent text after a renderer restart and save an edited file separately when the disk version changes. Chat waits for attachments before sending.
+- Improve keyboard navigation, contrast, notifications, file links, model selection and large-history search. Metrics include the complete log and distinguish missing cost data from zero.
+- Check pi’s session APIs before activating updates. Recheck imported extensions, restricted network startup and container helper status.
+- See [container guidance](docs/CONTAINERS.md), [the first model setup](docs/PROVIDERS.md) and [desktop testing](docs/TESTING.md).
+
 ## 0.1.31 · 30 December 2026
 
 **[Container pause and resume](docs/FAQ.md#why-couldnt-pico-pause-my-container).** Pico now explains missing container control groups and reports Podman errors when a pause or resume fails. It keeps the previous session state if the operation fails.

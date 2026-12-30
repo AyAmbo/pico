@@ -28,6 +28,7 @@ export interface ChatSession {
   loaded: boolean;
   draft?: string;
   entries: SessionEntry[];
+  historyToken?: string;
   transcripts: string[];
   activeTranscript: string | null;
   live: LiveState;
@@ -84,7 +85,7 @@ let noticeSeq = 0;
 function reduce(s: ChatSession, ev: SessionEventPayload): ChatSession {
   switch (ev.kind) {
     case "entries":
-      return { ...s, entries: ev.reset ? ev.entries : mergeEntries(s.entries, ev.entries) };
+      return { ...s, historyToken: undefined, entries: ev.reset ? ev.entries : mergeEntries(s.entries, ev.entries) };
     case "stream":
       return { ...s, stream: ev.stream, pending: ev.pending };
     case "live":
@@ -113,6 +114,7 @@ function reduce(s: ChatSession, ev: SessionEventPayload): ChatSession {
   }
 }
 
+let recent: string[] = [];
 const loading = new Map<string, Promise<void>>();
 const TRANSIENT = new Set<SessionEventPayload["kind"]>(["notice", "bash", "editorText", "sideOpen", "sideProgress"]);
 /** Events that arrive while a snapshot is being fetched are buffered and replayed after it. */
@@ -124,8 +126,10 @@ export const useChat = create<ChatStore>((set, get) => ({
     const existing = loading.get(id);
     if (existing) return existing;
     buffered.set(id, []);
-    const p = invoke("session:open", { sessionId: id })
+    const cached = get().sessions[id];
+    const p = invoke("session:open", { sessionId: id, historyToken: cached?.historyToken })
       .then((snap) => {
+        if (snap.reusedHistory && cached) snap.entries = cached.entries;
         get().applySnapshot(id, snap);
         // Replay what arrived during the load: everything newer than the snapshot, plus transient
         // payloads (notices, shell output, editor text) that the snapshot does not contain.
@@ -147,11 +151,19 @@ export const useChat = create<ChatStore>((set, get) => ({
   applySnapshot: (id, snap) =>
     set((st) => {
       const prev = st.sessions[id] ?? emptySession();
+      recent = [id, ...recent.filter((x) => x !== id)].slice(0, 3);
+      const sessions = { ...st.sessions };
+      for (const [key, s] of Object.entries(sessions)) {
+        if (!recent.includes(key) && !s.live.isStreaming && !s.live.isCompacting && !s.pendingUi.length && !s.bash.some((b) => !b.done)) {
+          sessions[key] = { ...s, loaded: false, entries: [], metrics: [], historyToken: undefined };
+        }
+      }
       return {
         sessions: {
-          ...st.sessions,
+          ...sessions,
           [id]: {
             ...prev,
+            historyToken: snap.historyToken,
             loaded: true,
             draft: snap.draft,
             entries: snap.entries,

@@ -4,6 +4,16 @@
 
 Each new session runs in its own Podman container by default. Keep project files in `/workspace` or a [linked folder](PERMISSIONS.md#share-a-folder). Replacing a container can discard files elsewhere in its writable system layer.
 
+Edit CPU and memory limits under **Settings → Containers** or in a session’s **Container** tab. Select **Apply** to commit each value. Changing a limit can reuse the container. Removing one or upgrading an older container can require replacement. When prompted, choose **Keep container** to back up files before you proceed.
+
+To save a file from a stopped container after choosing **Keep container**, open a terminal under the account that runs pico. Use `podman ps -a` to identify the right container. For example, replace `CONTAINER_ID` and the paths below to copy a report to a new local file.
+
+```bash
+podman cp CONTAINER_ID:/var/tmp/report.txt ./saved-report.txt
+```
+
+Verify the copy before retrying the change.
+
 ## Manage containers across profiles
 
 Open **Containers** in the sidebar to see the containers owned by this pico data folder. The overview
@@ -11,7 +21,7 @@ shows running, paused and stopped containers with their sessions, CPU, memory, p
 listening TCP ports, host forwards and receive/send rates. Network rates are measured between refreshes and
 include local preview traffic. Choose **Stop** to end a container or **Delete** to remove its writable
 filesystem. Pico keeps the associated session, workspace and settings. For restricted sessions, the session
-and its network helper share one entry and are stopped or deleted together.
+and its network helper share one entry. If their states differ, inspect the helper status and choose **Stop** to stop both. A failed move to Trash can leave a stopped container ready to use again.
 
 ## Automatic cleanup
 
@@ -22,7 +32,7 @@ Open **Settings → Sessions → Automatic cleanup**. Both switches start off. C
 
 Pico checks when you save, shortly after activating a profile and every 15 minutes while it stays active. Browsing a session leaves its inactivity timers unchanged. Finishing work, renaming, unpinning or unarchiving it counts as activity. Timestamps from earlier versions are preserved.
 
-**Pin to top** protects a session from both rules. Pico skips open sessions, drafts, ongoing work and containers whose status it cannot verify. After you leave an old session, it may qualify again at the next check. The separate [idle stop timer](#background-jobs) controls when a running container stops.
+**Pin to top** protects a session from both rules. Pico skips open sessions, drafts, ongoing work and containers whose status it cannot verify. Unsent text and attachments, pending side questions and unsaved session file edits count as drafts while pico holds them. Save important work before quitting. After you leave an old session, it may qualify again at the next check. The separate [idle stop timer](#background-jobs) controls when a running container stops.
 
 **Already eligible containers can be removed as soon as you confirm.** Save important files in `/workspace` or linked folders first. The next launch recreates the container with its saved configuration. History, settings and persistent tools stay. Files and programs stored only in the container are lost. [Keep tools across container changes](#keep-tools-across-container-changes) explains what to save.
 
@@ -44,7 +54,7 @@ Podman caches each distinct build on the current computer. Built-ins build on fi
 
 ## Keep tools across container changes
 
-**Existing sessions keep their original container setup until you opt in.** To migrate one, first open **Container → Installed software** and check any extra APT packages you want to restore. Copy other important files to `/workspace` and finish background jobs before you apply a template. A replacement discards the old container’s writable system layer.
+**Switching to a new template is optional.** An upgraded system image can still require migrating a legacy container. Review the replacement prompt before you proceed. To migrate one, first open **Container → Installed software** and check any extra APT packages you want to restore. Copy other important files to `/workspace` and finish background jobs before you apply a template. A replacement discards the old container’s writable system layer.
 
 A template session keeps its home in `/pico/tools`. Use `python3 -m pip install …` in Standard’s active virtual environment, `pnpm add -g …` for command-line packages, and `~/.local/bin` for standalone executables. These files stay with the session even if Podman replaces the container. A fork starts with its own tools directory. Keep project dependencies in the workspace.
 

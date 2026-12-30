@@ -211,3 +211,32 @@ describe("optional session cleanup", () => {
     expect(exec).not.toHaveBeenCalled();
   });
 });
+
+it.each([{ text: "a draft" }, { images: true }, { files: true }, { edits: true }, { side: true }])(
+  "protects drafts after profile changes %j",
+  async (draft) => {
+    const { sessions, store, exec, dir } = await setup();
+    sessions.setDraft(profile.id, "old", draft);
+    await sessions.setProfile(null, "");
+    await sessions.setProfile(profile, dir);
+    await vi.advanceTimersByTimeAsync(30_001);
+    expect(store.get("old")?.archived).toBe(false);
+    expect(exec).not.toHaveBeenCalled();
+    expect(sessions.controller("old").draft).toBe("text" in draft ? draft.text : "");
+    sessions.setDraft(profile.id, "old", { text: "", images: false, files: false, edits: false, side: false });
+    sessions.scheduleCleanup(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(store.get("old")?.archived).toBe(true);
+    expect(exec).toHaveBeenCalled();
+  },
+);
+
+it("keeps a damaged activity date ineligible after a passive visit", async () => {
+  const { sessions, store, dir, exec, meta } = await setup();
+  writeFileSync(join(dir, "sessions/old/session.json"), JSON.stringify({ ...meta, lastUsedAt: "bad" }));
+  sessions.controller("old").open();
+  sessions.controller("old").close();
+  await vi.advanceTimersByTimeAsync(30_001);
+  expect(store.get("old")?.archived).toBe(false);
+  expect(exec).not.toHaveBeenCalled();
+});

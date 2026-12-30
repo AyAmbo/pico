@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { GitBranch, Keyboard, ListTree, ScrollText } from "lucide-react";
 import type { PiModel, SessionEntry, SessionSummary } from "@shared/types";
 import { activePath, buildIndex, textOf } from "@shared/chat-model";
+import { aggregate } from "@shared/metrics";
 import { formatCost, formatTokens } from "@shared/format";
 import { call, invoke } from "../../lib/api";
 import { useChatSession } from "../../stores/chat";
@@ -193,6 +194,8 @@ export function SessionInfoModal({ session, onClose }: { session: SessionSummary
   const stats = chat ? { ...chat.live, ...fresh } : undefined;
   const entries = chat?.entries ?? [];
   const count = (role: string) => entries.filter((e) => e.message?.role === role).length;
+  const totals = aggregate(chat?.metrics ?? []);
+  const recorded = totals.turns > totals.unpriced;
   const rows: [string, string][] = [
     ["Session id", session.id],
     ["Runtime", session.runtime],
@@ -206,10 +209,13 @@ export function SessionInfoModal({ session, onClose }: { session: SessionSummary
         ? `${formatTokens(stats.tokens.input)} in · ${formatTokens(stats.tokens.output)} out · ${formatTokens(stats.tokens.cacheRead)} cache read`
         : "–",
     ],
-    ["Cost", formatCost(stats?.cost ?? 0)],
+    [
+      recorded ? "Recorded cost" : "Cost",
+      recorded ? formatCost(totals.cost) + (totals.unpriced ? " (partial)" : "") : stats?.cost != null ? formatCost(stats.cost) : "–",
+    ],
     [
       "Context",
-      stats?.contextUsage
+      stats?.contextUsage?.tokens != null && stats.contextUsage.percent != null
         ? `${formatTokens(stats.contextUsage.tokens ?? 0)} / ${formatTokens(stats.contextUsage.contextWindow)} (${Math.round(stats.contextUsage.percent ?? 0)}%)`
         : "–",
     ],
@@ -244,6 +250,7 @@ export const HOTKEYS: [string, string][] = [
   ["↑ / ↓", "Prompt history (empty composer)"],
   ["Ctrl+P", "Cycle model"],
   ["Shift+Tab", "Cycle thinking level"],
+  ["F6", "Move from the composer to the session tabs"],
   ["/", "Commands, prompt templates and skills"],
   ["@", "Mention a file"],
   ["!cmd / !!cmd", "Run a shell command (!! keeps output out of the context)"],

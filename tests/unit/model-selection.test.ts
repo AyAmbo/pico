@@ -50,3 +50,8 @@ describe("model selection before startup", () => {
     expect(branchSelection(entries, { ...meta, initialSelection })).toEqual(initialSelection);
   });
 });
+
+it("keeps thinking when reselecting a model", () => {
+  const selection = { provider: "custom", modelId: "deep", thinkingLevel: "high" };
+  expect(nextSelection(catalog, selection, { type: "set_model", provider: "custom", modelId: "deep" })).toEqual(selection);
+});

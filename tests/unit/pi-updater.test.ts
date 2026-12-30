@@ -15,6 +15,8 @@ function writePackage(dir: string, version: string) {
   mkdirSync(pkg, { recursive: true });
   writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: PI_PACKAGE, version, bin: { pi: "cli.js" } }));
   writeFileSync(join(pkg, "cli.js"), "console.log('test')");
+  mkdirSync(join(pkg, "dist/extensions"), { recursive: true });
+  for (const file of ["dist/index.js", "dist/extensions/index.js"]) writeFileSync(join(pkg, file), "export {}");
   return pkg;
 }
 
@@ -38,6 +40,7 @@ function fixture() {
   const exec = vi.spyOn(podman, "exec").mockImplementation(async (args) => {
     if (args[0] === "rm") return success;
     if (args[0] !== "run") throw new Error("Unexpected Podman command");
+    if (args.includes("--eval")) return { ...success, stdout: "session-ok" };
     if (args.includes("--version")) return { ...success, stdout: "2.0.0\n" };
     writePackage(stage(args), "2.0.0");
     return success;
@@ -98,11 +101,13 @@ it("stages only the exact requested package and checks it offline before switchi
     return invoke(args);
   });
   await updater.install("2.0.0", quiet);
-  expect(exec).toHaveBeenCalledTimes(2);
+  expect(exec).toHaveBeenCalledTimes(3);
   const install = exec.mock.calls[0]![0];
   expect(stage(install).startsWith(runtime.versionsDir + "/")).toBe(false);
   const verify = exec.mock.calls[1]![0];
-  for (const command of [install, verify]) {
+  const sdk = exec.mock.calls[2]![0];
+  expect(sdk).toEqual(expect.arrayContaining(["none", "--eval", expect.stringContaining("createAgentSessionRuntime")]));
+  for (const command of [install, verify, sdk]) {
     expect(command).toEqual(
       expect.arrayContaining([
         "--rm",
@@ -260,4 +265,14 @@ it("cleans only interrupted update work folders on startup", async () => {
   expect(existsSync(newer)).toBe(false);
   expect(existsSync(other)).toBe(true);
   expect(runtime.activeVersion()).toBe("1.0.0");
+});
+
+it("repairs a manifest-only version without losing the previous runtime", async () => {
+  const { runtime, updater } = fixture();
+  writePackage(runtime.versionRoot("2.0.0"), "2.0.0");
+  rmSync(join(runtime.packageDirFor("2.0.0"), "dist"), { recursive: true });
+  expect(runtime.installedVersions()).toEqual(["1.0.0"]);
+  await updater.install("2.0.0", quiet);
+  expect(runtime.activeVersion()).toBe("2.0.0");
+  expect(runtime.installedVersions()).toContain("1.0.0");
 });

@@ -1,3 +1,4 @@
+import { invoke } from "../../lib/api";
 import { create } from "zustand";
 import type { FileRoot } from "@shared/types";
 import { useApp } from "../../stores/app";
@@ -32,3 +33,14 @@ export function discardDrafts(drafts: FileDraft[]) {
   }
   useFileDrafts.setState(next, true);
 }
+
+useFileDrafts.subscribe((next, previous) => {
+  if (next.size === previous.size) return;
+  const before = new Set([...previous.values()].map((d) => d.session));
+  const after = new Set([...next.values()].map((d) => d.session));
+  for (const key of new Set([...before, ...after])) {
+    if (before.has(key) === after.has(key)) continue;
+    const [profileId, sessionId] = JSON.parse(key);
+    void invoke("session:draft", { profileId, sessionId, area: "files", dirty: after.has(key) }).catch(() => undefined);
+  }
+});

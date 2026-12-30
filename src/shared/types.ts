@@ -206,6 +206,7 @@ export interface PublishedPort {
 }
 
 export interface ManagedContainer {
+  helperState?: ContainerState;
   id: string;
   name: string;
   state: ContainerState;
@@ -242,6 +243,7 @@ export interface SessionMeta {
   updatedAt: string;
   /** Work outside the transcript and deliberate session changes count toward cleanup. */
   lastUsedAt?: string;
+  cleanupUncertain?: boolean;
   /** Passive visits have their own clock and never extend the cleanup interval. */
   lastViewedAt?: string;
   archived: boolean;
@@ -498,6 +500,7 @@ export interface Inventory {
 // ---------------------------------------------------------------- packages
 
 export interface PackageInfo {
+  pinned?: boolean;
   source: string;
   name: string;
   kind: "npm" | "git" | "local";

@@ -55,6 +55,7 @@ export interface AppState {
   info: AppInfo;
   settings: AppSettings;
   profiles: Profile[];
+  unavailableProfiles?: string[];
   activeProfile: Profile | null;
   /** Empty list means the entire startup inventory is unknown. */
   unverifiedContainers?: string[];
@@ -63,6 +64,8 @@ export interface AppState {
 }
 
 export interface SessionSnapshot {
+  historyToken?: string;
+  reusedHistory?: boolean;
   summary: SessionSummary;
   draft?: string;
   entries: SessionEntry[];
@@ -177,8 +180,11 @@ export interface IpcRequests {
   "sessions:search": [{ query: string }, { id: string; snippet: string }[]];
   "sessions:import": [{ path: string }, SessionSummary];
 
-  "session:open": [{ sessionId: string }, SessionSnapshot];
-  "session:draft": [{ sessionId: string; profileId: string; text: string }, void];
+  "session:open": [{ sessionId: string; historyToken?: string }, SessionSnapshot];
+  "session:draft": [
+    { sessionId: string; profileId: string } & ({ text: string; images?: boolean } | { area: "files" | "side" | "edits"; dirty: boolean }),
+    void,
+  ];
   "session:image": [{ sessionId: string; ref: string }, ImageContent];
   "session:close": [{ sessionId: string }, void];
   "session:update": [{ sessionId: string; patch: { title?: string; pinned?: boolean; archived?: boolean } }, SessionSummary];
@@ -204,8 +210,8 @@ export interface IpcRequests {
   "session:setAutoCompaction": [{ sessionId: string; enabled: boolean }, void];
   "session:branch": [{ sessionId: string; entryId: string }, { editorText: string | null }];
   "session:trim": [{ sessionId: string; entryId: string }, void];
-  "session:fork": [{ sessionId: string; entryId: string; position: "before" | "at" }, SessionSummary];
-  "session:clone": [{ sessionId: string }, SessionSummary];
+  "session:fork": [{ sessionId: string; entryId: string; position: "before" | "at" }, SessionSummary | null];
+  "session:clone": [{ sessionId: string }, SessionSummary | null];
   "session:exportHtml": [{ sessionId: string }, string];
   "session:exportJsonl": [{ sessionId: string }, string];
   "session:reload": [{ sessionId: string }, CommandResult];
@@ -244,7 +250,7 @@ export interface IpcRequests {
   "files:delete": [{ sessionId: string; rootId: string; rel: string }, CommandResult];
   "files:mkdir": [{ sessionId: string; rootId: string; rel: string }, CommandResult];
   "files:reveal": [{ sessionId: string; rootId: string; rel: string }, void];
-  "files:saveAs": [{ sessionId: string; rootId: string; rel: string }, string];
+  "files:saveAs": [{ sessionId: string; rootId: string; rel: string; draft?: string }, string];
   "files:complete": [{ sessionId: string; prefix: string }, string[]];
 
   "grants:add": [{ sessionId: string | null; hostPath: string; mode: "ro" | "rw" }, PermissionTree];

@@ -147,6 +147,21 @@ export class SessionService {
   private visible: string | null = null;
   private changeTimer: NodeJS.Timeout | null = null;
   private cleanupTimer?: NodeJS.Timeout;
+  // Backups stay in memory across profile switches. Only the composer text
+  // is recoverable. Other editors register presence, never file/image data.
+  private drafts = new Map<string, { text: string; images?: boolean; files?: boolean; side?: boolean; edits?: boolean }>();
+  setDraft(profileId: string, id: string, patch: { text?: string; images?: boolean; files?: boolean; side?: boolean; edits?: boolean }) {
+    const key = profileId + ":" + id;
+    const value = { text: "", ...this.drafts.get(key), ...patch };
+    if (value.text || value.images || value.files || value.side || value.edits) this.drafts.set(key, value);
+    else this.drafts.delete(key);
+    const c = this.profile?.id === profileId ? this.controllers.get(id) : undefined;
+    if (c) c.draft = value.text;
+  }
+  forgetDrafts(profileId: string) {
+    for (const key of this.drafts.keys()) if (key.startsWith(profileId + ":")) this.drafts.delete(key);
+  }
+
   private switching = false;
   private deleting = new Set<string>();
 
@@ -167,6 +182,7 @@ export class SessionService {
       this.store = profile ? new SessionStore(profileDir) : null;
       this.access = profile ? new AgentAccess(this, this.d, profileDir, profile.id, () => this.notifyChanged()) : undefined;
       this.visible = null;
+      this.recent = [];
       if (profile) {
         mkdirSync(join(profileDir, "sessions"), { recursive: true });
         // Resolve resources in the background so permission trees are populated.
@@ -251,6 +267,7 @@ export class SessionService {
       this.host(ctx),
       () => this.d.policy.containerEffective(ctx.profileDir, c?.meta ?? meta).idleStopMinutes,
     );
+    c.draft = this.drafts.get(ctx.profileId + ":" + id)?.text ?? "";
     this.controllers.set(id, c);
     return c;
   }
@@ -275,7 +292,14 @@ export class SessionService {
 
   setVisible(id: string | null): void {
     this.visible = id;
+    if (id) {
+      this.recent = this.recent.filter((x) => x !== id);
+      this.recent.push(id);
+      if (this.recent.length > 3) this.recent.shift();
+      for (const [key, c] of this.controllers) if (!this.recent.includes(key)) c.releaseHistory();
+    }
   }
+  private recent: string[] = [];
 
   /** One check at a time, only in the active profile. Replacing the timer also
    * invalidates a check awaiting Podman when a setting or profile changes. */
@@ -302,7 +326,7 @@ export class SessionService {
   private async cleanUp(options: CleanupSettings, current: () => boolean): Promise<void> {
     const { store, profileId } = this.ctx();
     const now = Date.now();
-    const eligible = (id: string) => current() && id !== this.visible && !this.deleting.has(id);
+    const eligible = (id: string) => current() && id !== this.visible && !this.deleting.has(id) && !this.drafts.has(profileId + ":" + id);
     const candidates = store.list().filter((m) => eligible(m.id) && !this.unverified(m, profileId) && cleanupDue(m, options, now));
     const { ownerTag, podman, containers } = this.d;
     let rows: Map<string, PodmanContainer> | undefined;
@@ -371,7 +395,7 @@ export class SessionService {
       settled: (c, aborted) => this.access?.settled(c, aborted),
       stopped: (c) => this.access?.stopped(c),
       prepareSoftware: (plan, user, packages, retry) => this.d.software.prepare(plan, user, packages, retry),
-      ensureContainer: (plan, onLog) => this.d.containers.ensure(plan, onLog),
+      ensureContainer: (plan, onLog, current) => this.d.containers.ensure(plan, onLog, current),
       syncPorts: (name, ports, strictPort) => this.d.containers.syncPorts(name, ports, strictPort),
       checkContainer: (name, id) => this.d.containers.checkOwned(name, id),
       stopContainer: (name, expectedId) => this.d.containers.stop(name, expectedId),
@@ -437,8 +461,7 @@ export class SessionService {
     ])
       assertContainedDir(dir, profileDir);
     const container = this.d.policy.containerEffective(profileDir, meta);
-    let resources = this.d.resources.get(profileDir);
-    if (!resources.scannedAt) resources = await this.d.resources.refresh(profileDir);
+    const resources = await this.d.resources.forLaunch(profileDir);
     const mount = this.d.runtime.mountSpec(meta.runtime === "container" && !!meta.template);
     if (!mount) throw new Error("The pi runtime is not installed. Open Settings → pi runtime to install it.");
     let image = "";
@@ -477,6 +500,14 @@ export class SessionService {
       meta.runtime === "container" && (container.network === "lan" || container.network === "lan-allowlist")
         ? await resolveHosts([...(container.network === "lan-allowlist" ? allowHosts : []), ...this.modelEndpointHosts(profileDir)])
         : [];
+    if (meta.runtime === "container" && container.network === "lan-allowlist") {
+      const missing = allowHosts.filter(
+        (host) =>
+          !["localhost", "host.containers.internal", "host.docker.internal"].includes(host.toLowerCase()) &&
+          !hostEntries.some((e) => e.host === host.toLowerCase()),
+      );
+      if (missing.length) throw Error("Cannot resolve allowed hosts to IPv4. Check DNS or the allowlist and retry. " + missing.join(", "));
+    }
     const inventory = this.d.resources.inventory(profileDir);
     const knownExtensionTools = inventory.tools.filter((t) => t.extensionId !== CORE_EXTENSION_ID).map((t) => t.name);
     const input = {
@@ -636,11 +667,25 @@ export class SessionService {
         await c.dispose();
         if (this.controllers.get(id) === c) this.controllers.delete(id);
       }
-      if (meta.runtime === "container") await this.d.containers.remove(containerName(this.d.ownerTag, ctx.profileId, id));
+      const name = containerName(this.d.ownerTag, ctx.profileId, id);
+      let stoppedId: string | undefined;
+      if (meta.runtime === "container") {
+        if (permanent) await this.d.containers.remove(name);
+        else {
+          const worker = await this.d.podman.state(name);
+          if (worker.owner === this.d.ownerTag) stoppedId = worker.id;
+          await this.d.containers.stop(name, stoppedId);
+        }
+      }
       const dir = sessionPaths(ctx.profileDir, id).dir;
       if (permanent) await rm(dir, { recursive: true, force: true });
       else await trashOrExplain(this.d.trash, dir);
+      this.drafts.delete(ctx.profileId + ":" + id);
       if (this.store === ctx.store) this.access?.store.forget(id);
+      if (!permanent && meta.runtime === "container")
+        await this.d.containers.remove(name, stoppedId).catch((error) => {
+          throw new Error("Session removed. Retry container deletion in Containers.", { cause: error });
+        });
     } finally {
       this.deleting.delete(id);
       this.notifyChanged();
@@ -649,14 +694,26 @@ export class SessionService {
 
   // ------------------------------------------------------------------ fork / clone / import
 
-  async fork(id: string, entryId: string, position: "before" | "at"): Promise<SessionSummary> {
+  inheritedAccess(id: string): string[] {
+    const { profileDir, profileId } = this.ctx();
+    const meta = this.controller(id).meta;
+    const active = this.d.policy.activeGrants(this.d.policy.effective(profileDir, meta), scopesFor(profileId, id));
+    const details = active.map((g) => (g.mode === "rw" ? "Read and write" : "Read only") + " · " + g.hostPath);
+    if (meta.runtime === "host" && isHostSessionApproved(meta.hostApproval, sessionScope(profileId, id)))
+      details.unshift("Approved to run directly on this computer");
+    return details;
+  }
+
+  async fork(id: string, entryId: string | undefined, position: "before" | "at"): Promise<SessionSummary> {
     const ctx = this.ctx();
     const src = this.controller(id);
     const file = src.transcriptFile();
     // Read the (container-writable) transcript once, without following symlinks.
     if (!file) throw new Error("This session has no transcript yet.");
     const { data, entries } = completeTranscript(file);
-    const entry = entries.find((e) => e.id === entryId);
+    // An unopened imported session can have no saved leaf. Derive it from
+    // the same complete snapshot used to create the clone.
+    const entry = entryId === undefined ? entries.at(-1) : entries.find((e) => e.id === entryId);
     if (!entry) throw new Error("Entry not found in the active transcript.");
     const leaf = position === "at" ? entry.id : entry.parentId;
     const meta = newSessionMeta(newId(), src.meta.runtime, `${src.meta.title} (fork)`);
@@ -716,7 +773,7 @@ export class SessionService {
     const ctx = this.ctx();
     const src = this.controller(id);
     const leaf = src.currentLeaf();
-    if (!leaf) throw new Error("Nothing to clone yet.");
+    if (leaf === null) throw new Error("Nothing to clone yet.");
     const s = await this.fork(id, leaf, "at");
     const meta = ctx.store.get(s.id);
     if (!meta) return s;
@@ -739,7 +796,11 @@ export class SessionService {
     });
   }
 
-  search(query: string): { id: string; snippet: string }[] {
+  private queryId = 0;
+  async search(query: string): Promise<{ id: string; snippet: string }[]> {
+    const store = this.store,
+      request = ++this.queryId;
+    const current = () => store === this.store && request === this.queryId;
     const q = query.trim().toLowerCase();
     if (!q || !this.store) return [];
     const out: { id: string; snippet: string }[] = [];
@@ -750,7 +811,8 @@ export class SessionService {
       }
       const p = sessionPaths(this.profileDir, m.id);
       for (const f of listTranscripts(p.pi)) {
-        const hit = searchTranscript(join(p.pi, f), q);
+        const hit = await searchTranscript(join(p.pi, f), q, current);
+        if (!current()) return [];
         if (hit) {
           out.push({ id: m.id, snippet: hit });
           break;

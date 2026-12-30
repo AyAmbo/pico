@@ -116,10 +116,11 @@ export class SideChats {
     }
     if (action.kind === "cancel") {
       if (this.pending.get(c) === action.requestId) {
-        this.approvals.get(c)?.resolve(false);
-        this.pending.delete(c);
-        // During startup there may be no ready RPC yet. The pending check still cancels the request.
-        await c.activeCall("side_cancel", { requestId: action.requestId }, 3000).catch(() => {});
+        await c.cancelSide(action.requestId);
+        if (this.pending.get(c) === action.requestId) {
+          this.approvals.get(c)?.resolve(false);
+          this.pending.delete(c);
+        }
       }
       return { chats };
     }

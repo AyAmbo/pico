@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { activePath, buildIndex } from "@shared/chat-model";
-import { closeSync, fstatSync, lstatSync, readdirSync, readSync, watch, type FSWatcher } from "node:fs";
+import { activePath, buildIndex, mergeEntries } from "@shared/chat-model";
+import { read, closeSync, fstatSync, lstatSync, readdirSync, readSync, watch, type FSWatcher } from "node:fs";
 import { join } from "node:path";
 import type { ImageContent, SessionEntry, SessionMeta } from "@shared/types";
 import { JsonlDecoder, parseJsonl } from "../core/jsonl";
@@ -192,6 +192,7 @@ export class TranscriptTail {
 
   start(pollMs = 1000): void {
     this.check();
+    if (this.disposed || this.poll) return;
     try {
       this.watcher = watch(this.file, () => this.check());
     } catch {
@@ -347,27 +348,103 @@ export class TranscriptTail {
     this.continuation = undefined;
     this.images.clear();
     this.partial = [];
+    this.suspend();
+  }
+  suspend() {
     this.watcher?.close();
+    this.watcher = null;
     if (this.poll) clearInterval(this.poll);
+    this.poll = null;
+    clearImmediate(this.continuation);
+    this.continuation = undefined;
   }
 }
 
-/** Simple full-text search over transcripts (user + assistant text). */
-export function searchTranscript(file: string, query: string): string | null {
+/** Stream complete JSONL records without searching keys or encoded images.
+ * Bound each read and yield to newer queries between chunks. */
+export async function searchTranscript(file: string, query: string, current = () => true): Promise<string | null> {
+  const q = query.toLowerCase();
+  let hit: string | null = null;
+  function match(value: unknown) {
+    if (typeof value !== "string" || hit) return;
+    const i = value.toLowerCase().indexOf(q);
+    if (i >= 0)
+      hit = value
+        .slice(Math.max(0, i - 60), i + q.length + 60)
+        .replace(/\s+/g, " ")
+        .trim();
+  }
+  const decoder = new JsonlDecoder((entry) => {
+    if (hit || !isEntry(entry)) return;
+    match(entry.summary);
+    const content = entry.message?.content ?? entry.content;
+    if (Array.isArray(content)) {
+      for (const block of content) if (block.type === "text") match(block.text);
+    } else match(content);
+  });
+  const fd = openNoFollow(file);
+  if (fd === null) return null;
   try {
-    const text = readTextNoFollow(file, 64 * 1024 * 1024) ?? "";
-    const q = query.toLowerCase();
-    const idx = text.toLowerCase().indexOf(q);
-    if (idx < 0) return null;
-    // Find the text field around the hit for a readable snippet.
-    const start = Math.max(0, idx - 60);
-    return text
-      .slice(start, idx + q.length + 60)
-      .replace(/\\n/g, " ")
-      .replace(/["{}[\]]/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
+    const size = fstatSync(fd).size;
+    if (!size) return null;
+    const buf = Buffer.allocUnsafe(256 * 1024);
+    for (let offset = 0; offset < size && current();) {
+      const n = await new Promise<number>((resolve, reject) =>
+        read(fd, buf, 0, Math.min(buf.length, size - offset), offset, (err, n) => (err ? reject(err) : resolve(n))),
+      );
+      if (!n) break;
+      decoder.push(buf.subarray(0, n));
+      offset += n;
+      if (hit) return hit;
+    }
+    decoder.end();
+    return hit;
   } catch {
     return null;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** A session has at most one watched transcript. Each reset or batch invalidates
+ * the renderer's cached snapshot, even after eviction and reopening the same file. */
+export class TranscriptHistory {
+  private watcher: TranscriptTail | null = null;
+  private current: string | null = null;
+  private generation = 0;
+  private rows: SessionEntry[] = [];
+
+  constructor(private readonly onBatch: (entries: SessionEntry[], reset: boolean, replay: boolean) => void) {}
+
+  get file() {
+    return this.current;
+  }
+  get entries() {
+    return this.rows;
+  }
+  get version() {
+    return this.generation;
+  }
+  get tail() {
+    return this.watcher;
+  }
+
+  select(file: string | null): void {
+    this.release();
+    this.current = file;
+    if (file)
+      this.watcher = new TranscriptTail(file, (batch, reset, replay) => {
+        this.rows = reset ? batch : mergeEntries(this.rows, batch);
+        this.generation++;
+        this.onBatch(batch, reset, replay);
+      });
+  }
+
+  release(): void {
+    this.watcher?.dispose();
+    this.watcher = null;
+    this.current = null;
+    this.rows = [];
+    this.generation++;
   }
 }

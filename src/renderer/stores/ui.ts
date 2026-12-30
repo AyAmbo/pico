@@ -39,7 +39,7 @@ export const useUi = create<UiState>((set) => ({
   setSessionTab: (id, tab) => set((s) => ({ sessionTab: { ...s.sessionTab, [id]: tab } })),
   setViewMode: (id, mode) => set((s) => ({ viewMode: { ...s.viewMode, [id]: mode } })),
   pushToast: (t) => {
-    set((s) => ({ toasts: [...s.toasts.filter((x) => x.id !== t.id), t].slice(-5) }));
+    set((s) => ({ toasts: [...s.toasts.filter((x) => x.id !== t.id && !(x.kind === t.kind && x.title === t.title && x.message === t.message)), t].slice(-5) }));
     const ttl = t.kind === "error" ? 9000 : 4500;
     setTimeout(() => set((s) => ({ toasts: s.toasts.filter((x) => x.id !== t.id) })), ttl);
   },

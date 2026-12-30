@@ -1,6 +1,7 @@
 // Bundle a reproducible offline pi installation. Only the pinned version is shipped.
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { writeFileSync, copyFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -18,6 +19,12 @@ rmSync(seed, { recursive: true, force: true });
 mkdirSync(dest, { recursive: true });
 for (const file of ["package.json", "package-lock.json"]) copyFileSync(join(manifest, file), join(dest, file));
 execFileSync("npm", ["ci", "--prefix", dest, "--ignore-scripts", "--no-audit", "--no-fund", "--omit=dev"], { stdio: "inherit" });
+writeFileSync(
+  join(seed, version + ".sha256"),
+  createHash("sha256")
+    .update(readFileSync(join(dest, "package-lock.json")))
+    .digest("hex") + "\n",
+);
 // A single stream avoids a FUSE lookup for every file on first launch.
 // Leave the unpacked seed in build/ for the dependency notices.
 execFileSync("tar", ["-cf", join(seed, version + ".tar"), "-C", dest, "."], { env: { ...process.env, TAR_OPTIONS: "" } });

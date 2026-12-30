@@ -49,7 +49,7 @@ function readImage(file: File): Promise<ImageContent> {
 }
 
 export function Composer(p: ComposerProps) {
-  const { store, text, images, setText, restore, history: hist } = useComposerDraft(p.sessionId, p.initialDraft);
+  const { store, text, images, pendingFiles, setText, restore, history: hist } = useComposerDraft(p.sessionId, p.initialDraft);
   const removeImage = (index: number) => store.setState(({ images }) => ({ images: images.filter((_, i) => i !== index) }));
   const overLimit = images.length > IMAGE_LIMIT;
   const [review, showReview] = useState(false);
@@ -154,11 +154,12 @@ export function Composer(p: ComposerProps) {
     if (popup.kind === "slash") {
       const item = popup.items[i];
       if (!item) return;
-      const next = `/${item.name} `;
+      const command = `/${item.name} `;
+      const next = command + (text.startsWith("/") ? text.slice(popup.query.length + 1).replace(/^ /, "") : text);
       setText(next);
       setPopup(null);
       requestAnimationFrame(() => {
-        if (ta.current?.value === next) ta.current.setSelectionRange(next.length, next.length);
+        if (ta.current?.value === next) ta.current.setSelectionRange(command.length, command.length);
       });
     } else {
       const item = popup.items[i];
@@ -178,7 +179,8 @@ export function Composer(p: ComposerProps) {
 
   const submit = async (delivery: "steer" | "followUp") => {
     const t = text.trim();
-    if ((!t && !images.length) || p.disabled || overLimit) return;
+    const snapshot = store.getState();
+    if ((!t && !images.length) || p.disabled || overLimit || snapshot.pendingFiles || snapshot.text !== text || snapshot.images !== images) return;
     const risky = possibleSecret(t);
     if (
       risky &&
@@ -191,6 +193,7 @@ export function Composer(p: ComposerProps) {
       }))
     )
       return;
+    if (store.getState() !== snapshot) return;
     if (!risky && t && hist[hist.length - 1] !== t) {
       hist.push(t);
       if (hist.length > 100) hist.shift();
@@ -208,6 +211,14 @@ export function Composer(p: ComposerProps) {
   };
 
   const onKeyDown = async (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (e.key === "F6" && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      setPopup(null);
+      e.currentTarget.closest(".session")?.querySelector<HTMLButtonElement>('.s-tabs [aria-current="page"]')?.focus();
+      return;
+    }
+    if ((e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) && (e.key === "ArrowUp" || e.key === "ArrowDown")) return;
     if (popup?.items.length) {
       const n = popup.items.length;
       if (e.key === "ArrowDown") {
@@ -279,38 +290,43 @@ export function Composer(p: ComposerProps) {
   };
 
   const addFiles = async (files: File[]) => {
-    const imgs = files.filter((f) => f.type.startsWith("image/"));
-    const others = files.filter((f) => !f.type.startsWith("image/"));
-    if (imgs.length) {
-      const available = () => Math.max(0, IMAGE_LIMIT - store.getState().images.length);
-      const results = await Promise.allSettled(imgs.slice(0, available()).map(readImage));
-      const loaded = results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
-      const added = loaded.slice(0, available());
-      if (added.length) store.setState((cur) => ({ images: [...cur.images, ...added] }));
-      const failed = results.length - loaded.length;
-      const skipped = imgs.length - added.length - failed;
-      if (failed) toast("error", "Could not read " + failed + (failed === 1 ? " image" : " images"));
-      if (skipped) toast("warning", "Image limit reached", `Skipped ${skipped} of ${imgs.length}. Attach up to ${IMAGE_LIMIT} images per message.`);
-    }
-    if (others.length) {
-      const paths = others.map((f) => pathForFile(f)).filter(Boolean);
-      if (!paths.length) return;
-      try {
-        const r = await invoke("files:upload", { sessionId: p.sessionId, rootId: "workspace", rel: "", sources: paths });
-        // Reference the names actually used (an existing file of the same name is never reused).
-        const used = r.names ?? [];
-        if (!used.length) return;
-        const refs = used.map(fileMention).join(" ");
-        setText((t) => (t ? `${t} ${refs} ` : `${refs} `));
-        const renamed = used.filter((n, i) => n !== others[i]?.name);
-        toast(
-          "success",
-          `Copied ${used.length} file(s) into the workspace`,
-          renamed.length ? `Saved as ${renamed.join(", ")} (the name was taken)` : undefined,
-        );
-      } catch (err) {
-        toast("error", "Upload failed", (err as Error).message);
+    store.setState((s) => ({ pendingFiles: s.pendingFiles + 1 }));
+    try {
+      const imgs = files.filter((f) => f.type.startsWith("image/"));
+      const others = files.filter((f) => !f.type.startsWith("image/"));
+      if (imgs.length) {
+        const available = () => Math.max(0, IMAGE_LIMIT - store.getState().images.length);
+        const results = await Promise.allSettled(imgs.slice(0, available()).map(readImage));
+        const loaded = results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+        const added = loaded.slice(0, available());
+        if (added.length) store.setState((cur) => ({ images: [...cur.images, ...added] }));
+        const failed = results.length - loaded.length;
+        const skipped = imgs.length - added.length - failed;
+        if (failed) toast("error", "Could not read " + failed + (failed === 1 ? " image" : " images"));
+        if (skipped) toast("warning", "Image limit reached", `Skipped ${skipped} of ${imgs.length}. Attach up to ${IMAGE_LIMIT} images per message.`);
       }
+      if (others.length) {
+        const paths = others.map((f) => pathForFile(f)).filter(Boolean);
+        if (!paths.length) return;
+        try {
+          const r = await invoke("files:upload", { sessionId: p.sessionId, rootId: "workspace", rel: "", sources: paths });
+          // Reference the names actually used (an existing file of the same name is never reused).
+          const used = r.names ?? [];
+          if (!used.length) return;
+          const refs = used.map(fileMention).join(" ");
+          setText((t) => (t ? `${t} ${refs} ` : `${refs} `));
+          const renamed = used.filter((n, i) => n !== others[i]?.name);
+          toast(
+            "success",
+            `Copied ${used.length} file(s) into the workspace`,
+            renamed.length ? `Saved as ${renamed.join(", ")} (the name was taken)` : undefined,
+          );
+        } catch (err) {
+          toast("error", "Upload failed", (err as Error).message);
+        }
+      }
+    } finally {
+      store.setState((s) => ({ pendingFiles: s.pendingFiles - 1 }));
     }
   };
 
@@ -395,6 +411,11 @@ export function Composer(p: ComposerProps) {
           Restored {images.length} images. Remove extras before sending. The limit is {IMAGE_LIMIT} per message.
         </span>
       )}
+      {pendingFiles > 0 && (
+        <span className="hint" role="status">
+          Attaching files…
+        </span>
+      )}
       {images.length > 0 && (
         <div className="attachments">
           {images.map((img, i) => (
@@ -414,7 +435,9 @@ export function Composer(p: ComposerProps) {
         disabled={p.disabled}
         placeholder={placeholder}
         aria-label="Message"
+        aria-description="Shift+Tab cycles thinking. F6 focuses the session tabs."
         onChange={(e) => {
+          histIdx.current = -1;
           setText(e.target.value);
           updatePopup(e.target.value, e.target.selectionStart);
         }}
@@ -475,7 +498,6 @@ export function Composer(p: ComposerProps) {
           aria-label="Commands"
           disabled={p.disabled}
           onClick={() => {
-            setText("/");
             updatePopup("/", 1);
             ta.current?.focus();
           }}
@@ -505,7 +527,7 @@ export function Composer(p: ComposerProps) {
             className="icon-btn send-round"
             title={alternate === "steer" ? "Steer (Alt+Enter)" : "Queue as follow-up (Alt+Enter)"}
             aria-label={alternate === "steer" ? "Steer" : "Queue follow-up"}
-            disabled={overLimit}
+            disabled={overLimit || !!pendingFiles}
             onClick={() => void submit(alternate)}
           >
             <ListPlus size={16} />
@@ -515,7 +537,7 @@ export function Composer(p: ComposerProps) {
           className="icon-btn send-round primary"
           title={p.busy ? (delivery === "steer" ? "Steer (Enter)" : "Follow up (Enter)") : "Send (Enter)"}
           aria-label="Send"
-          disabled={p.disabled || overLimit || (!text.trim() && !images.length)}
+          disabled={p.disabled || !!pendingFiles || overLimit || (!text.trim() && !images.length)}
           onClick={() => void submit(delivery)}
         >
           <ArrowUp size={17} />

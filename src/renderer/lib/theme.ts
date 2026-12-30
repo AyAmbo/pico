@@ -34,7 +34,8 @@ export function palette(theme: ResolvedTheme, shade: number): Record<string, str
       "--border-strong": grey(b + 27),
       "--text": "#f3f3f3",
       "--text-2": "#c9c9c9",
-      "--muted": grey(Math.max(58, b + 44)),
+      "--muted": grey(Math.max(64, b + 59)),
+      "--accent-text": mix("#ff8e42", "#ffffff", s * 0.46),
       "--code-bg": grey(b + 5),
       "--shadow": "0 8px 30px rgba(0,0,0,.55)",
     };
@@ -84,11 +85,11 @@ export function colors(theme: Mode, { canvas, accent }: Swatch): Record<string, 
   }
   const on = luminance(accent) > 0.179 ? "#000000" : "#ffffff";
   const readable = (color: string) => {
-    const bg = luminance(p["--bg-hover"]!) + 0.05;
+    const bases = [p["--bg-hover"]!, mix(p["--bg-sidebar"]!, accent, 0.22), mix(p["--bg-elev"]!, accent, 0.14)].map((bg) => luminance(bg) + 0.05);
     for (let i = 0; i < 10; i++) {
       const adjusted = mix(color, fg, i / 10),
         l = luminance(adjusted) + 0.05;
-      if (Math.max(l / bg, bg / l) >= 4.5) return adjusted;
+      if (bases.every((bg) => Math.max(l / bg, bg / l) >= 4.5)) return adjusted;
     }
     return fg;
   };

@@ -20,11 +20,11 @@ In a Markdown preview, relative links start in the document’s own folder. For 
 
 You can switch files, close a preview or visit another session while editing. Return to the session and choose **Files → Unsaved** or reopen the same file. Unsaved file edits live in this window’s memory. **Save file** before quitting or reloading the window.
 
-**Refresh** rereads the file and keeps any unsaved text. If someone changed the file on disk, pico blocks the save. Copy your edits before choosing **Discard and reload**, then reconcile them with the current version. Saving preserves read, write and execute permissions and keeps existing line endings.
+**Refresh** rereads the file and keeps any unsaved text. If someone changed the file on disk, pico blocks the save. Use **Save draft as…** to keep your version in a separate file. **Download disk copy…** saves the version currently on disk. **Discard and reload** asks for confirmation before replacing your draft. Saving preserves read, write and execute permissions and keeps existing line endings.
 
 ## Understand what changed
 
-**Reported edits** under an answer lists successful `edit` and `write` calls. Open a path to inspect the file as it exists now. Commands, other agents and external editors can also change files. Changing your conversation branch leaves those files in place. A fork copies the current workspace and attachments.
+**Reported edits** under an answer lists successful `edit` and `write` calls. Open a path to inspect the file as it exists now. Commands, other agents and external editors can also change files. Changing your conversation branch leaves those files in place. Fork and Clone copy the current workspace and attachments. On the same computer, approved folders still point to the originals and host approval can carry over. A write to a linked project affects the original. Check **Access** in the copy before starting it.
 
 **Files** can show the current Git branch and differences between tracked files and the index. This local check reads ordinary Git checkouts with a compatible index. It skips untracked files and changes already staged for commit. Large or unsupported checkouts can give partial results. Use your Git client for the full picture.
 

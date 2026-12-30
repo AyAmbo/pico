@@ -234,7 +234,9 @@ try {
   await page.locator(".xterm-helper-textarea").focus();
   await page.keyboard.type("/btw Are we done?");
   await page.keyboard.press("Enter");
-  await wait(async () => (await input.isVisible()) && (await input.inputValue()) === "Are we done?", "terminal side draft", 6000);
+  await wait(async () => (await input.isVisible()) && (await input.inputValue()).endsWith("Are we done?"), "terminal side draft", 6000);
+  assert.equal(await input.inputValue(), "slow question\n\nAre we done?", "An incoming draft must keep the cancelled side question");
+  await input.fill("");
   await input.press("Escape");
   assert.ok(!history(a).includes("Are we done?"));
   await page.getByRole("radio", { name: "Chat", exact: true }).click();

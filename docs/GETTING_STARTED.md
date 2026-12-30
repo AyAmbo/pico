@@ -6,12 +6,12 @@ pico runs on **Linux x86_64**. The AppImage includes Electron and pi. You need [
 
 ## Run the AppImage
 
-Download `pico-0.1.31-x86_64.AppImage` and its `.sha256` file from **Releases**. Put both in a writable folder and open a terminal there. You can also [build them from source](BUILD.md).
+**[Build the AppImage from source](BUILD.md)** or, when a binary is available, download `pico-0.1.32-x86_64.AppImage` and its `.sha256` file from the repository’s **Releases** section. Put both in a writable folder and open a terminal there.
 
 ```bash
-sha256sum -c pico-0.1.31-x86_64.AppImage.sha256 &&
-  chmod +x pico-0.1.31-x86_64.AppImage &&
-  ./pico-0.1.31-x86_64.AppImage
+sha256sum -c pico-0.1.32-x86_64.AppImage.sha256 &&
+  chmod +x pico-0.1.32-x86_64.AppImage &&
+  ./pico-0.1.32-x86_64.AppImage
 ```
 
 These commands launch pico only if the SHA-256 check prints **OK**. If it fails, download both files again from the same trusted release. If startup reports a FUSE error, see [AppImage troubleshooting](FAQ.md#the-appimage-reports-a-fuse-error).
@@ -28,9 +28,11 @@ If the model server runs on the same computer, a container can use a URL such as
 
 ## Try a project
 
+Create a disposable folder with a small sample project, such as a script and a test. Keep credentials and personal files out of it. **Read-only** protects files from changes through the mount. The agent can still include their contents in requests to your model provider.
+
 1. Choose **New session**. Set the model and thinking level in the header. By default, [pi starts](SESSIONS.md#starting-a-session) with your first message. Press **Start** to prepare the container earlier.
-2. Open **Access → Give access to a folder…** and select a project. Leave it read-only for a first look. You can also work in the session’s own `/workspace`.
-3. In **Chat**, ask *“Find the test suite. How would I run just the import tests?”* Watch the tools the agent uses. Press **Ctrl+J** to see the same conversation in **Terminal**.
+2. Open **Access → Give access to a folder…** and select the sample folder. Leave it read-only for a first look. You can also work in the session’s own `/workspace`.
+3. In **Chat**, ask *“Where are the tests and how would I run them?”* Watch the tools the agent uses. Press **Ctrl+J** to see the same conversation in **Terminal**.
 4. To let the agent edit the project, review [folder access and tool permissions](PERMISSIONS.md) first.
 
 ## Updates
@@ -43,10 +45,10 @@ Running sessions keep their version until you restart them. If installation fail
 
 ## Check the downloads
 
-The AppImage has its own `.sha256` file. To check the attached source archive or both downloads, save `pico-0.1.31-SHA256SUMS` in the same folder and run the following command there.
+The AppImage has its own `.sha256` file. To check the attached source archive or both downloads, save `pico-0.1.32-SHA256SUMS` in the same folder and run the following command there.
 
 ```bash
-sha256sum --check --ignore-missing pico-0.1.31-SHA256SUMS
+sha256sum --check --ignore-missing pico-0.1.32-SHA256SUMS
 ```
 
 Look for **OK** beside each file you plan to use. The command skips missing files. A checksum detects damaged downloads but cannot confirm who published them.

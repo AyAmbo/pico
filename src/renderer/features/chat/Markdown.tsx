@@ -58,15 +58,21 @@ function locations(node: ReactNode): ReactNode {
   if (typeof node !== "string" || (!node.includes("/") && !node.includes("."))) return node;
   // Match a whole token before stripping sentence punctuation. A glob or
   // expression must never turn a valid-looking substring into a link.
-  const pattern = /(?<![^\s(])[^\s()]+/g;
+  const pattern = /\S+/g;
   const out: ReactNode[] = [];
   let last = 0;
   for (const match of node.matchAll(pattern)) {
     if (match[0].length > 4000) continue;
-    const path = match[0].replace(/[,.!;:\]]+$/, "");
+    let path = match[0].replace(/[,.!;:\]]+$/, "");
+    let start = match.index;
+    if (path.startsWith("(") && path.endsWith(")")) {
+      path = path.slice(1, -1);
+      start++;
+    }
+    if (path.split("(").length !== path.split(")").length) continue;
     if (!looksLikePath(path)) continue;
-    out.push(node.slice(last, match.index), <FileLink key={match.index} path={path} />);
-    last = match.index + path.length;
+    out.push(node.slice(last, start), <FileLink key={match.index} path={path} />);
+    last = start + path.length;
   }
   return last ? [...out, node.slice(last)] : node;
 }

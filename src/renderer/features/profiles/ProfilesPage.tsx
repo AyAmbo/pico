@@ -45,6 +45,15 @@ export function ProfilesPage() {
               Approve folder access again on a new computer.
             </span>
           </div>
+          {!!state.unavailableProfiles?.length && (
+            <div className="banner warning" role="alert">
+              <div className="grow">
+                <b>Some profile folders could not be opened</b>
+                <p style={{ overflowWrap: "anywhere" }}>{state.unavailableProfiles.join(", ")}</p>
+                Close pico, back up these folders and check their permissions. Restore each damaged profile.json from its own backup, then reopen pico.
+              </div>
+            </div>
+          )}
           <div className="profiles">
             {state.profiles.map((p) => (
               <div key={p.id} className={`profile-card${p.id === active ? " active" : ""}`}>

@@ -8,7 +8,7 @@ const HOUR = 60 * 60 * 1000;
 /** Both clocks run from activity. Archiving must never restart the deletion clock. */
 export function cleanupDue(meta: SessionMeta, options: CleanupSettings, now: number) {
   const last = Math.max(Date.parse(meta.createdAt), Date.parse(meta.updatedAt), Date.parse(meta.lastUsedAt ?? meta.updatedAt));
-  if (meta.pinned || !(last > 0) || !/^[a-z0-9][a-z0-9_-]{0,127}$/i.test(meta.id)) return;
+  if (meta.cleanupUncertain || meta.pinned || !(last > 0) || !/^[a-z0-9][a-z0-9_-]{0,127}$/i.test(meta.id)) return;
   const archive = options.autoArchive && !meta.archived && last <= now - options.archiveHours * HOUR;
   const cutoff = now - options.deleteDays * 24 * HOUR;
   const remove = options.autoDelete && meta.runtime === "container" && !meta.templateInvalid && last <= cutoff;

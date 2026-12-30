@@ -56,6 +56,11 @@ export const PROVIDER_HOSTS: Record<string, string[]> = {
   groq: ["api.groq.com"],
   xai: ["api.x.ai"],
   deepseek: ["api.deepseek.com"],
+  cerebras: ["api.cerebras.ai"],
+  zai: ["api.z.ai"],
+  fireworks: ["api.fireworks.ai"],
+  together: ["api.together.xyz", "api.together.ai"],
+  huggingface: ["router.huggingface.co"],
   "github-copilot": ["api.githubcopilot.com", "api.github.com"],
 };
 

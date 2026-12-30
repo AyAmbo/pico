@@ -5,21 +5,17 @@ import { useApp } from "../../stores/app";
 import { invoke } from "../../lib/api";
 
 export const IMAGE_LIMIT = 10;
-type Draft = { text: string; images: ImageContent[] };
+type Draft = { text: string; images: ImageContent[]; pendingFiles: number };
 const drafts = new Map<string, ReturnType<typeof createDraft>>();
 
 // Async operations must update the original session even if its composer has
 // unmounted or a new one has been mounted in its place.
 function createDraft(profileId: string, sessionId: string, initial: string) {
-  const store = createStore<Draft>(() => ({ text: initial, images: [] }));
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  store.subscribe(({ text }, prev) => {
-    if (text === prev.text) return;
-    clearTimeout(timer);
-    // Only text is mirrored in main memory for renderer recovery.
-    const save = () => void invoke("session:draft", { sessionId, profileId, text }).catch(() => undefined);
-    if (text.length <= 4096) save();
-    else timer = setTimeout(save, 120);
+  const store = createStore<Draft>(() => ({ text: initial, images: [], pendingFiles: 0 }));
+  store.subscribe(({ text, images, pendingFiles }, prev) => {
+    const attached = images.length + pendingFiles > 0;
+    if (text === prev.text && attached === prev.images.length + prev.pendingFiles > 0) return;
+    void invoke("session:draft", { sessionId, profileId, text, images: attached }).catch(() => undefined);
   });
   return {
     store,
@@ -27,7 +23,7 @@ function createDraft(profileId: string, sessionId: string, initial: string) {
     setText(value: string | ((current: string) => string)) {
       store.setState(({ text }) => ({ text: typeof value === "function" ? value(text) : value }));
     },
-    restore(failed: Draft) {
+    restore(failed: Pick<Draft, "text" | "images">) {
       store.setState((current) => ({
         text: [failed.text, current.text].filter(Boolean).join("\n"),
         images: [...failed.images, ...current.images],

@@ -60,6 +60,16 @@ function sanitize(raw: unknown, id: string): SessionMeta | null {
     createdAt: created,
     updatedAt: date(m.updatedAt) ?? created,
     lastUsedAt: date(m.lastUsedAt),
+    cleanupUncertain:
+      m.cleanupUncertain === true ||
+      !date(m.createdAt) ||
+      !date(m.updatedAt) ||
+      (m.lastUsedAt !== undefined && !date(m.lastUsedAt)) ||
+      m.id !== id ||
+      !["host", "container"].includes(String(m.runtime)) ||
+      typeof m.pinned !== "boolean" ||
+      typeof m.archived !== "boolean" ||
+      undefined,
     lastViewedAt: date(m.lastViewedAt),
     archived: m.archived === true,
     pinned: m.pinned === true,

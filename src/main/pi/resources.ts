@@ -67,6 +67,7 @@ export function extensionId(r: { path: string; source: string; baseDir: string |
 }
 
 export class ResourceService {
+  private scans = new Map<string, Promise<ProfileResources>>();
   private cache = new Map<string, ProfileResources>();
   private imported = new Map<string, ResourceEntry[]>();
 
@@ -95,6 +96,18 @@ export class ResourceService {
         installFailures: [],
         scannedAt: null,
       });
+      const lists = [r.extensions, r.skills, r.prompts];
+      if (
+        lists.some(
+          (list) =>
+            !Array.isArray(list) ||
+            list.some(
+              (item) => typeof item?.path !== "string" || (!item.path.startsWith("builtin:") && !item.path.startsWith(join(profileDir, "agent") + "/")),
+            ),
+        )
+      ) {
+        r = { extensions: [], skills: [], prompts: [], installFailures: [], scannedAt: null };
+      }
       this.cache.set(profileDir, r);
     }
     if (!this.imported.has(profileDir)) this.reloadSkills(profileDir);
@@ -103,7 +116,17 @@ export class ResourceService {
   }
 
   /** Resolve extensions/skills/prompts with pi's own package manager (out of process). */
-  async refresh(profileDir: string): Promise<ProfileResources> {
+  forLaunch(profileDir: string) {
+    return this.scans.get(profileDir) ?? (this.get(profileDir).scannedAt ? Promise.resolve(this.get(profileDir)) : this.refresh(profileDir));
+  }
+  refresh(profileDir: string) {
+    const scan = this.scan(profileDir).finally(() => {
+      if (this.scans.get(profileDir) === scan) this.scans.delete(profileDir);
+    });
+    this.scans.set(profileDir, scan);
+    return scan;
+  }
+  private async scan(profileDir: string): Promise<ProfileResources> {
     this.reloadSkills(profileDir);
     const agentDir = join(profileDir, "agent");
     mkdirSync(agentDir, { recursive: true });

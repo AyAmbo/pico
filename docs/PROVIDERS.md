@@ -9,8 +9,8 @@ Open **Settings → Providers & models**. Search by name, model ID, host or port
 1. Choose **Add provider**. For a built-in service, search pi’s catalog. For your own server, start with **LM Studio**, **vLLM**, **Ollama** or **Custom endpoint**.
 2. In **Connection**, check the provider ID, display name, API format and endpoint URL. The local presets use OpenAI Chat Completions and a placeholder key. For a server on the same computer, try `http://host.containers.internal:1234/v1` with your server’s port. In a container, `localhost` reaches the container itself.
 3. Choose authentication. **API key** saves a key to the active profile. **Sign in** opens pi’s login terminal for providers that support it. For an inline key or environment reference such as `$MODEL_API_KEY`, expand **JSON key and request headers**. Environment variables must be available to pi inside the session.
-4. Choose **Add model** and enter the exact ID the server accepts. You can also [import IDs from a running server](#test-a-connection). Use the star beside a chat model to set the default for new sessions.
-5. Choose **Review changes**, check the values and affected sessions, then **Save changes**. To verify inference, send a short prompt in a session.
+4. Choose **Add model** and enter the exact ID the server accepts. On a fresh profile, copy the first ID manually from your model server. Use the star beside a chat model to set the default for new sessions.
+5. Choose **Review changes**, check the values and affected sessions, then **Save changes**. Create a session with that model, click **Start** to run its container, then return here to [discover additional models](#test-a-connection). Send a short prompt to verify inference.
 
 **Authentication is separate from the model draft.** Saving a profile key, removing a credential or signing in takes effect independently of **Save changes**. Pi normally prefers a stored credential over an inline key, then falls back to the provider’s environment variables. A value beginning with `!` can run a command when pi uses it. Only use commands you trust.
 

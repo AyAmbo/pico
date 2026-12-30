@@ -1,6 +1,6 @@
 import { useId, useMemo, useState } from "react";
 import { AlertTriangle, Info, ListPlus, ShieldQuestion, X, XCircle } from "lucide-react";
-import type { ExtensionUiRequest, ExtensionUiResponse, MetricRecord, SessionSummary } from "@shared/types";
+import type { ExtensionUiRequest, ExtensionUiResponse, SessionSummary } from "@shared/types";
 import { estimateTtft, fitReadTps, ttftModel } from "@shared/metrics";
 import { formatCost, formatDuration, formatRate, formatTokens } from "@shared/format";
 import { Modal } from "../../components/primitives";
@@ -248,12 +248,11 @@ export function Widgets({ chat, placement }: { chat: ChatSession; placement: "ab
   );
 }
 
-export function StatusBar({ chat, session, metrics }: { chat: ChatSession; session: SessionSummary; metrics: MetricRecord[] }) {
+export function StatusBar({ chat, session, fit }: { chat: ChatSession; session: SessionSummary; fit: ReturnType<typeof ttftModel> }) {
   // metrics = all answers of the profile, so the estimate also works in a fresh session.
   const live = chat.live;
   const ctx = live.contextUsage;
   const pct = ctx?.percent ?? null;
-  const fit = live.model ? ttftModel(metrics, live.model.provider, live.model.id) : null;
   const est = ctx?.tokens != null ? estimateTtft(fit, ctx.tokens) : null;
   const status = Object.entries(live.statusEntries);
   return (

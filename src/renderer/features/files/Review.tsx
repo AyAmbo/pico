@@ -7,6 +7,7 @@ import type { IpcResult } from "@shared/ipc";
 import { invoke } from "../../lib/api";
 import { useChat } from "../../stores/chat";
 import { toast, useUi } from "../../stores/ui";
+import { confirmDialog } from "../../components/dialogs";
 import { Modal } from "../../components/primitives";
 import { DocumentSource } from "./FileLink";
 import { Markdown } from "../chat/Markdown";
@@ -176,6 +177,19 @@ export function Reader({
     first = Math.floor((current - 1) / 400) * 400;
   const hits = query ? lines.flatMap((l, i) => (l.toLowerCase().includes(query.toLowerCase()) ? [i + 1] : [])) : [];
   const inEditor = edit != null;
+  const editor = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const input = editor.current;
+    if (!inEditor || !input) return;
+    const pos = input.value
+      .split("\n")
+      .slice(0, Math.max(0, current - 1))
+      .reduce((n, s) => n + s.length + 1, 0);
+    input.focus();
+    input.setSelectionRange(pos, pos);
+    input.scrollTop = Math.max(0, (current - 1) * parseFloat(getComputedStyle(input).lineHeight) - input.clientHeight / 3);
+  }, [inEditor, current]);
+  const canSave = !!draft && !saving && data?.text === draft.original && !data.truncated;
   useEffect(() => {
     select(undefined);
     const el = box.current;
@@ -250,7 +264,14 @@ export function Reader({
         <>
           <textarea
             aria-label="File content"
-            className="input mono grow"
+            ref={editor}
+            className="textarea mono grow"
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+                e.preventDefault();
+                if (canSave) void commit();
+              }
+            }}
             spellCheck={false}
             value={edit.replace(/\r\n?/g, "\n")}
             readOnly={saving}
@@ -259,20 +280,30 @@ export function Reader({
               updateDraft({ session, root, rel, original: draft?.original ?? data!.text!, text: editedText(edit, e.target.value) });
             }}
           />
-          <div className="row">
+          <div className="row wrap">
+            <button className="btn sm primary" disabled={!canSave} onClick={() => void commit()}>
+              Save file
+            </button>
             <button
               className="btn sm"
               disabled={saving}
-              onClick={() => {
+              onClick={async () => {
+                if (
+                  draft &&
+                  !(await confirmDialog({
+                    title: "Discard unsaved edits?",
+                    message: "Reload the current file from disk and lose your changes.",
+                    confirmLabel: "Discard edits",
+                    danger: true,
+                  }))
+                )
+                  return;
                 if (draft) discardDrafts([draft]);
                 setEditing(false);
                 reload((n) => n + 1);
               }}
             >
               Discard and reload
-            </button>
-            <button className="btn sm primary" disabled={saving || !draft || data?.text !== draft.original || data.truncated} onClick={() => void commit()}>
-              Save file
             </button>
           </div>
         </>
@@ -351,6 +382,20 @@ export function Reader({
                 <div
                   className="source-lines"
                   ref={box}
+                  tabIndex={0}
+                  aria-label="File source"
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+                      e.preventDefault();
+                      go(Math.max(1, Math.min(lines.length, current + (e.key === "ArrowDown" ? 1 : -1))));
+                    }
+                    if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && lines[current - 1]) {
+                      e.preventDefault();
+                      quote(id, name + ":" + current, lines[current - 1]!);
+                      close();
+                    }
+                  }}
+                  title="Up or Down selects a line. Ctrl+Enter quotes it."
                   onMouseUp={() => {
                     const s = window.getSelection();
                     if (!s?.rangeCount || s.isCollapsed) return select(undefined);

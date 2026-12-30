@@ -397,16 +397,21 @@ async function disposableSession() {
   const meta = newSessionMeta("source", "container");
   store.save(meta);
   const remove = vi.fn(async () => {});
+  const stop = vi.fn();
   const service = new SessionService({
+    trash: async () => {
+      throw Error("Trash unavailable");
+    },
     settings: () => ({ cleanupByProfile: {} }),
     resources: { refresh: async () => {} },
-    containers: { remove },
+    podman: { state: async () => ({ owner: "test", id: "worker" }) },
+    containers: { remove, stop },
     ownerTag: "test",
     sessionsChanged: vi.fn(),
     policy: { containerEffective: () => ({ idleStopMinutes: 0 }) },
   } as unknown as SessionServiceDeps);
   await service.setProfile({ id: "profile", folder: "profile", createdAt: "", name: "Profile", color: "" }, dir);
-  return { store, service, remove, dir, paths: sessionPaths(dir, meta.id) };
+  return { store, service, remove, stop, dir, paths: sessionPaths(dir, meta.id) };
 }
 
 it.each(["switch", "shutdown"])("invalidates old controller references on %s", async (action) => {
@@ -436,4 +441,77 @@ it("rolls back a fork if the workspace cannot be copied", async () => {
   symlinkSync(tmpdir(), paths.workspace);
   await expect(service.fork("source", "a", "before")).rejects.toThrow(/real folder/);
   expect(readdirSync(join(dir, "sessions"))).toEqual(["source"]);
+});
+
+describe("cancellation during the first pi response", () => {
+  for (const action of ["stop", "archive", "dispose"] as const) {
+    it.each(["prompt", "bash"])("rejects a pending %s on " + action, async (command) => {
+      const { controller, state, start } = activeSession();
+      state.busy = false;
+      state.driver = "none";
+      const gate = barrier(),
+        entered = barrier(),
+        call = vi.fn();
+      start.mockImplementationOnce(async () => {
+        state.driver = "shared";
+        state.rpc = { call };
+        entered.resolve();
+        await gate.promise;
+      });
+      const sending = command === "prompt" ? controller.prompt("pending", undefined) : controller.rpcCall("bash", { command: "pending" });
+      await entered.promise;
+      if (action === "archive") controller.meta.archived = true;
+      const shutdown = action === "dispose" ? controller.dispose() : controller.stopRuntime();
+      gate.resolve();
+      await expect(sending).rejects.toThrow("cancelled");
+      await shutdown;
+      expect(call).not.toHaveBeenCalled();
+      expect(controller.currentDriver).toBe("none");
+    });
+  }
+  it("leaves the previous worker intact when cancelled during planning", async () => {
+    const { controller, host, state, realStart } = activeSession();
+    state.startDriver = realStart;
+    state.driver = "none";
+    state.busy = false;
+    const entered = barrier(),
+      gate = barrier();
+    host.plan = vi.fn(async () => {
+      entered.resolve();
+      await gate.promise;
+      return {} as never;
+    });
+    host.ensureContainer = vi.fn();
+    vi.mocked(controller.abort).mockRestore();
+    const pending = controller.prompt("cancel", undefined);
+    await entered.promise;
+    await controller.abort();
+    gate.resolve();
+    await expect(pending).rejects.toThrow("cancelled");
+    expect(host.ensureContainer).not.toHaveBeenCalled();
+  });
+  it("does not restore Paused after Stop", async () => {
+    const { controller, host } = activeSession();
+    const gate = barrier(),
+      entered = barrier();
+    host.pauseContainer = vi.fn(async () => {
+      entered.resolve();
+      await gate.promise;
+      return true;
+    });
+    const pause = controller.pause();
+    await entered.promise;
+    const stop = controller.stopRuntime();
+    gate.resolve();
+    await Promise.all([pause, stop]);
+    expect(controller.status).toBe("stopped");
+  });
+});
+
+it("does not delete the worker if moving a session to Trash fails", async () => {
+  const { service, store, remove, stop } = await disposableSession();
+  await expect(service.delete("source", false)).rejects.toThrow();
+  expect(stop).toHaveBeenCalled();
+  expect(remove).not.toHaveBeenCalled();
+  expect(store.get("source")).not.toBeNull();
 });

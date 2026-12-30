@@ -1,7 +1,7 @@
 {
   "name": "pico",
   "productName": "pico",
-  "version": "0.1.31",
+  "version": "0.1.32",
   "description": "A portable desktop app for the pi coding agent: chat + terminal, container sessions, permissions, profiles and metrics.",
   "license": "MIT",
   "author": "pico contributors",
@@ -29,6 +29,7 @@
     "ipaddr.js": "2.5.0",
     "jsonc-parser": "3.3.1",
     "node-pty": "^1.1.0",
+    "semver": "7.8.6",
     "yaml": "2.9.1",
     "yauzl": "3.4.0"
   },
@@ -38,6 +39,7 @@
     "@types/node": "^22.20.5",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "@types/semver": "7.8.0",
     "@types/yauzl": "3.4.0",
     "@vitejs/plugin-react": "^6.3.0",
     "@xterm/addon-fit": "^0.11.0",

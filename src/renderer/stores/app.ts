@@ -29,7 +29,7 @@ export const useApp = create<AppStore>((set, get) => ({
   setSessions: (sessions) => set({ sessions }),
   updateSettings: async (patch) => {
     const cur = get().state;
-    if (cur) {
+    if (cur && patch.persistStashes === undefined) {
       const optimistic = { ...cur.settings, ...patch };
       applyTheme(optimistic);
       set({ state: { ...cur, settings: optimistic } });

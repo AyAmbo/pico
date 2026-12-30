@@ -81,6 +81,9 @@ export function Commands() {
   const items = commandIds.filter(
     (id) => (route === "session" || !section(id)) && (commands[id][0] + " " + binding(id, settings.bindings)).toLowerCase().includes(query.toLowerCase()),
   );
+  useEffect(() => {
+    if (modal === "commands" && items[index]) document.getElementById("action-" + items[index])?.scrollIntoView({ block: "nearest" });
+  }, [query, modal, index]);
   function execute(id: Command) {
     if (id === "palette") {
       search("");
@@ -136,6 +139,11 @@ export function Commands() {
             style={{ width: "100%", marginBottom: 8 }}
             data-initial-focus
             placeholder="Search commands"
+            role="combobox"
+            aria-label="Search commands"
+            aria-expanded="true"
+            aria-controls="command-list"
+            aria-activedescendant={items[index] ? "action-" + items[index] : undefined}
             value={query}
             onChange={(e) => {
               search(e.target.value);
@@ -154,10 +162,12 @@ export function Commands() {
               }
             }}
           />
-          <div style={{ maxHeight: "48vh", overflow: "auto" }}>
+          <div id="command-list" role="listbox" aria-label="Commands" style={{ maxHeight: "48vh", overflow: "auto" }}>
             {items.map((id, i) => (
               <button
                 id={"action-" + id}
+                role="option"
+                aria-selected={i === index}
                 className="menu-item"
                 key={id}
                 style={{ width: "100%", background: i === index ? "var(--accent-soft)" : undefined }}

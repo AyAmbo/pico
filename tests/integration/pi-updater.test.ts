@@ -33,7 +33,7 @@ assert.equal(process.argv[2], "--version");
 console.log("2.0.0");
 `;
 
-const installer = `#!/usr/local/bin/node
+const installer = (withSdk = true) => `#!/usr/local/bin/node
 ${checks}
 assert.ok(fs.readdirSync("/sys/class/net").some(name => name !== "lo"));
 assert.throws(() => fs.writeFileSync("/opt/pico-pnpm", "x"));
@@ -48,6 +48,13 @@ const path = "/install/node_modules/" + name;
 fs.mkdirSync(path, { recursive: true });
 fs.writeFileSync(path + "/package.json", JSON.stringify({name, version, bin: {pi:"cli.js"}}));
 fs.writeFileSync(path + "/cli.js", ${JSON.stringify(verify)});
+if(${withSdk}){
+  fs.mkdirSync(path+"/dist/extensions",{recursive:true});
+  fs.writeFileSync(path+"/dist/index.js", ["InteractiveMode","SessionManager","SettingsManager","createAgentSessionRuntime","createAgentSessionServices","createAgentSessionFromServices","createBashTool","getAgentDir","initTheme","resolveModelScopeWithDiagnostics"].map(name=>"exports."+name+"=()=>{};").join("")+"exports.parseArgs=()=>({session:'test.jsonl',sessionDir:'/tmp',noExtensions:true,noSkills:true,noPromptTemplates:true,projectTrustOverride:false});");
+  fs.writeFileSync(path+"/dist/extensions/index.js","exports.builtInExtensions=[];");
+  fs.mkdirSync(path+"/../pi-tui");
+  fs.writeFileSync(path+"/../pi-tui/index.js","exports.StdinBuffer=class {};");
+}
 `;
 
 it("installs from scratch in Podman, verifies offline and retains the working version on failure", async () => {
@@ -74,9 +81,12 @@ it("installs from scratch in Podman, verifies offline and retains the working ve
   const bin = join(root, "installer");
   try {
     mkdirSync(bin, { recursive: true });
-    writeFileSync(join(bin, "pnpm"), installer, { mode: 0o755 });
+    writeFileSync(join(bin, "pnpm"), installer(false), { mode: 0o755 });
     vi.stubEnv("HTTPS_PROXY", "http://example.invalid");
     vi.stubEnv("NPM_TOKEN", "test-token");
+    await expect(updater.install("2.0.0", () => {})).rejects.toThrow();
+    expect(runtime.installedVersions()).toEqual([]);
+    writeFileSync(join(bin, "pnpm"), installer());
     await updater.install("2.0.0", () => {});
     expect(runtime.activeVersion()).toBe("2.0.0");
     await expect(updater.install("2.0.1", () => {})).rejects.toThrow("did not report version");

@@ -16,7 +16,7 @@ function checkDestination(remote) {
   const pinned = git("config", "--local", "--default", "", "--get", "pico.forgejo" + remote);
   check(
     pinned && pinned === git("remote", "get-url", remote) && pinned === git("remote", "get-url", "--push", "--all", remote),
-    "Check the pinned Forgejo destination for " + remote + " in docs/RELEASE.md.",
+    "Check the pinned Forgejo destination for " + remote + " in docs/MAINTAINERS.md.",
   );
   return pinned;
 }

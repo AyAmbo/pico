@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { accessSync, constants, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { accessSync, constants, realpathSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -60,6 +60,12 @@ function isWritable(dir: string): boolean {
  * Falls back to ~/.local/share/pico when the portable location is read-only.
  */
 export function resolveDataRoot(opts: { isPackaged: boolean; appPath: string; execPath: string }): DataRoot {
+  const root = chooseDataRoot(opts);
+  if (root.writable) root.dir = realpathSync(root.dir);
+  return root;
+}
+
+function chooseDataRoot(opts: { isPackaged: boolean; appPath: string; execPath: string }): DataRoot {
   const env = process.env.PICO_DATA_DIR;
   if (env) {
     const dir = resolve(env);

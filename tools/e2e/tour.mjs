@@ -20,7 +20,7 @@ writeFileSync(join(grantDir, "README.md"), "# demo project\n");
 writeFileSync(join(grantDir, "src", "main.py"), "print('hello')\n");
 prepareDataDir(dataDir, { mockUrl: process.env.MOCK_URL, extraProfiles: ["Work"] });
 
-const { app, page } = await launch(installation);
+const { app, page } = await launch(installation, process.argv[4]);
 const results = [];
 const check = (name, ok, info = "") => {
   results.push({ name, ok, info });

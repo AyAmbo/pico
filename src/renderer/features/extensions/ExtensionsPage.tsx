@@ -139,6 +139,11 @@ export function ExtensionsPage() {
                       <div className="row wrap">
                         <b className="ellipsis">{p.name}</b>
                         {p.installedVersion && <span className="pill">v{p.installedVersion}</span>}
+                        {p.pinned && (
+                          <span className="pill" title="Install another version to change the pin">
+                            Pinned
+                          </span>
+                        )}
                         {hasUpdate && <span className="pill accent">update: v{p.latestVersion}</span>}
                         {!p.installedPath && <span className="pill warn">not installed</span>}
                         <span className="pill">{p.kind}</span>
@@ -163,7 +168,7 @@ export function ExtensionsPage() {
                       >
                         <Shield size={16} />
                       </button>
-                      {p.kind !== "local" && (
+                      {p.kind !== "local" && !p.pinned && (
                         <button
                           className="btn sm"
                           disabled={busy !== null}

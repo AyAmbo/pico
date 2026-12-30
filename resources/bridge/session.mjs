@@ -369,7 +369,9 @@ async function receive(line) {
     case "terminal_resize":
       return terminal.resize(command.cols, command.rows);
     case "terminal_input":
-      return terminal.input(command.data);
+      terminal.input(command.data);
+      scheduleDraftCheck();
+      return;
   }
   await ready;
   const response = { type: "response", id: command.id, command: command.type };
@@ -384,6 +386,13 @@ async function receive(line) {
     send({ ...response, success: false, error: error.message });
   }
 }
+// Do not copy private terminal text to the renderer or include it in state files.
+let draftTimer;
+function scheduleDraftCheck() {
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(() => send({ type: "terminal_draft", dirty: !!ui.editor?.getEditorText() }), 80);
+}
+
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
 input.on("line", (line) => void receive(line).catch((err) => console.error(err.message)));
 input.once("close", () => {

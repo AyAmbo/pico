@@ -38,10 +38,12 @@ operating-system terminal, such as a separate full-screen editor, can behave dif
 | `!cmd` / `!!cmd` | Same syntax, streamed output |
 | `@file` | `@` file completion over the workspace and granted folders |
 | Extension commands, prompt templates, `/skill:…` | Autocompleted from pi, run natively |
+| <kbd>F6</kbd> in the composer | Focus the session tabs to navigate with Tab and Shift+Tab |
 | `/model`, `/thinking`, <kbd>Ctrl+P</kbd>, <kbd>Shift+Tab</kbd> | Model & thinking picker, same shortcuts |
 | `/tree`, double <kbd>Esc</kbd>, `/fork`, `/clone` | Tree dialog, inline edit with branch switcher, fork & clone |
 | `/compact`, `/reload`, `/export`, `/import`, `/copy`, `/name`, `/session`, `/new`, `/resume`, `/hotkeys`, `/changelog`, `/quit` | Native |
-| `/login`, `/logout`, `/settings` | Settings → Providers & models (API keys natively, OAuth via pi's login flow) |
+| `/settings` | Open Settings |
+| `/login`, `/logout` | Settings → Providers & models (API keys natively, OAuth via pi's login flow) |
 | Extension dialogs, notifications, status, widgets | Native cards, toasts, status bar and widget strips |
 | `/mcp`, `/llama`, `/share`, `/bug`, `/trust`, `/scoped-models`, custom TUI components | Built-in terminal commands open Terminal. Custom extension screens offer **Show terminal**. |
 
@@ -68,7 +70,8 @@ Chat initially shows up to 24 recent prompts since the latest compaction. Select
 - If a preview is missing or cannot be decoded, click **Retry preview**. A damaged or unsupported file may need to be opened or converted separately.
 - Chat uploads are saved at their original resolution. Pi gets a file path alongside the inline attachment, so tools can inspect or crop the original.
 - **Delete from here** on a prompt or answer removes that message and its descendants in the current session, including tool calls and results. Independent branches, workspace files, original uploads and previously recorded usage are kept.
-- Export JSONL for the original transcript or HTML for reading. Exports replace the destination only after a complete copy. Forking and trimming require a valid transcript up to 512 MiB. A fork copies workspace files and attachments, so allow space for both.
+- Export JSONL for the original transcript or HTML for reading. Exports replace the destination only after a complete copy. Forking and trimming require a valid transcript up to 512 MiB. Fork and Clone copy workspace files and attachments, so allow space for both.
+- **Check inherited access.** On this computer a copy keeps approved folder links and can inherit host approval. A write through a linked folder changes the original project. Review **Access** before running the copy.
 
 ## Models and metrics
 

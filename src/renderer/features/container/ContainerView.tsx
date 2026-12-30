@@ -71,6 +71,83 @@ function ListEditor({
 const isCidr = (s: string) => /^(\d{1,3}\.){3}\d{1,3}\/\d{1,2}$/.test(s) || /^[0-9a-f:]+\/\d{1,3}$/i.test(s);
 const isHost = (s: string) => /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(s) || /^[a-z0-9-]+$/i.test(s);
 
+const limits = {
+  cpus: [0.1, 256],
+  memoryMb: [64, 1048576],
+  pidsLimit: [16, 1000000],
+  idleStopMinutes: [0, 10000],
+} as const;
+type Limit = keyof typeof limits;
+
+function LimitField({
+  field,
+  label,
+  hint,
+  value,
+  reset,
+  save,
+}: {
+  field: Limit;
+  label: string;
+  hint: string;
+  value: number | null;
+  reset: React.ReactNode;
+  save: (value: number | null) => Promise<boolean>;
+}) {
+  const saved = String(value ?? "");
+  const [draft, setDraft] = useState(saved);
+  const [pending, setPending] = useState(false);
+  const [min, max] = limits[field];
+  const empty = draft.trim() === "";
+  const n = Number(draft);
+  const valid = empty ? field !== "idleStopMinutes" : /^\d*\.?\d+$/.test(draft) && n >= min && n <= max && (field === "cpus" || Number.isInteger(n));
+  const revert = () => setDraft(saved);
+  return (
+    <form
+      className={`field${reset ? " over" : ""}`}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (!valid || pending || draft === saved) return;
+        setPending(true);
+        try {
+          if (await save(empty ? null : n)) setDraft(empty ? "" : String(n));
+        } finally {
+          setPending(false);
+        }
+      }}
+    >
+      <label htmlFor={field}>{label}</label>
+      <div className="row">
+        <input
+          className="input sm grow"
+          id={field}
+          inputMode={field === "cpus" ? "decimal" : "numeric"}
+          aria-invalid={!valid}
+          value={draft}
+          placeholder="unlimited"
+          disabled={pending}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") revert();
+          }}
+        />
+        {reset}
+      </div>
+      <span className="hint">{valid ? hint : `Enter ${min}–${max}${field === "idleStopMinutes" ? "" : " or clear for unlimited"}`}</span>
+      {draft !== saved && (
+        <div className="row wrap">
+          <button className="btn sm primary" disabled={!valid || pending}>
+            Apply
+          </button>
+          <button className="btn sm" type="button" disabled={pending} onClick={revert}>
+            Cancel
+          </button>
+        </div>
+      )}
+    </form>
+  );
+}
+
 /** Editor for container configuration. With `sessionId`, edits the session override. */
 export function ContainerSettings({ sessionId, info }: { sessionId: string | null; info?: ContainerInfo | null }) {
   const [defaults, setDefaults] = useState<ContainerConfig | null>(null);
@@ -109,15 +186,18 @@ export function ContainerSettings({ sessionId, info }: { sessionId: string | nul
   const isOver = (k: keyof ContainerConfig) => !!sessionId && k in override;
 
   const update = async (patch: Partial<ContainerConfig>) => {
-    if (!(await proceed(Object.keys(patch)))) return;
+    if (!(await proceed(Object.keys(patch)))) return false;
     if (sessionId) {
       const next = { ...override, ...patch };
       setOverride(next);
-      await call("container:setOverride", { sessionId, override: next }, "Could not save");
+      const result = await call("container:setOverride", { sessionId, override: next }, "Could not save");
+      if (!result) setOverride(sessionOverride ?? {});
+      return !!result;
     } else {
       const r = await call("container:setDefaults", { patch }, "Could not save");
       // A failed save may still have been stored (e.g. a stop was not confirmed): re-read.
       setDefaults(r ?? (await invoke("container:getDefaults", undefined)));
+      return !!r;
     }
   };
   const reset = async (k: keyof ContainerConfig) => {
@@ -129,27 +209,21 @@ export function ContainerSettings({ sessionId, info }: { sessionId: string | nul
   };
   const resetBtn = (k: keyof ContainerConfig) =>
     isOver(k) ? (
-      <button className="icon-btn sm" title="Use profile default" aria-label="Use profile default" onClick={() => void reset(k)}>
+      <button type="button" className="icon-btn sm" title="Use profile default" aria-label="Use profile default" onClick={() => void reset(k)}>
         <RotateCcw size={13} />
       </button>
     ) : null;
 
-  const numField = (k: "cpus" | "memoryMb" | "pidsLimit" | "idleStopMinutes", label: string, hint: string, step = 1) => (
-    <div className={`field${isOver(k) ? " over" : ""}`}>
-      <label>
-        {label} {resetBtn(k)}
-      </label>
-      <input
-        className="input sm"
-        type="number"
-        min={0}
-        step={step}
-        value={cfg[k] ?? ""}
-        placeholder="unlimited"
-        onChange={(e) => void update({ [k]: e.target.value === "" ? null : Number(e.target.value) } as Partial<ContainerConfig>)}
-      />
-      <span className="hint">{hint}</span>
-    </div>
+  const numField = (k: Limit, label: string, hint: string) => (
+    <LimitField
+      key={`${sessionId}:${k}:${cfg[k]}`}
+      field={k}
+      label={label}
+      hint={hint}
+      value={cfg[k]}
+      reset={resetBtn(k)}
+      save={(value) => update({ [k]: value })}
+    />
   );
 
   return (
@@ -274,7 +348,9 @@ export function ContainerSettings({ sessionId, info }: { sessionId: string | nul
             value={cfg.wireGuardRoutes}
             add={(list) => setVpnProfiles((prev) => [...prev, ...list].sort((a, b) => a.name.localeCompare(b.name)))}
             reset={resetBtn("wireGuardRoutes")}
-            save={(wireGuardRoutes) => update({ wireGuardRoutes })}
+            save={async (wireGuardRoutes) => {
+              await update({ wireGuardRoutes });
+            }}
           />
         )}
         {network === "wireguard" && vpn && (
@@ -285,7 +361,9 @@ export function ContainerSettings({ sessionId, info }: { sessionId: string | nul
             value={cfg.wireGuardDns}
             info={info}
             reset={resetBtn("wireGuardDns")}
-            save={(wireGuardDns) => update({ wireGuardDns })}
+            save={async (wireGuardDns) => {
+              await update({ wireGuardDns });
+            }}
           />
         )}
         {network === "wireguard" && (
@@ -366,7 +444,7 @@ export function ContainerSettings({ sessionId, info }: { sessionId: string | nul
           <h3>Resources & lifecycle</h3>
         </div>
         <div className="grid-4">
-          {numField("cpus", "CPUs", "e.g. 2 or 0.5", 0.5)}
+          {numField("cpus", "CPUs", "e.g. 2 or 0.5")}
           {numField("memoryMb", "Memory (MB)", "e.g. 4096")}
           {numField("pidsLimit", "Process limit", "max processes")}
           {numField("idleStopMinutes", "Idle stop (min)", "0 = keep running")}

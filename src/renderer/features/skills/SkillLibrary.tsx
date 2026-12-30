@@ -9,6 +9,7 @@ import { Markdown } from "../chat/Markdown";
 import "./skills.css";
 
 type Editor = { name: string; original: string; text: string; group: string; originalGroup: string };
+const unsaved = new Map<string, Editor>();
 function body(text: string) {
   return text.replace(/^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, "");
 }
@@ -21,8 +22,9 @@ export function SkillLibrary({ sessionId = null, onClose }: { sessionId?: string
   const [names, setNames] = useState<string[]>([]);
   const [group, setGroup] = useState("");
   const [enable, setEnable] = useState(!!sessionId);
-  const [editor, setEditor] = useState<Editor>();
-  const [mode, setMode] = useState<"Preview" | "Edit">("Preview");
+  const draftKey = JSON.stringify([profileId, sessionId]);
+  const [editor, setEditor] = useState<Editor | undefined>(() => unsaved.get(draftKey));
+  const [mode, setMode] = useState<"Preview" | "Edit">(() => (unsaved.has(draftKey) ? "Edit" : "Preview"));
   const [confirm, setConfirm] = useState<"remove" | "discard">();
   const [query, search] = useState("");
   const [busy, setBusy] = useState(false);
@@ -42,6 +44,10 @@ export function SkillLibrary({ sessionId = null, onClose }: { sessionId?: string
     setEditor(undefined);
   };
   const dirty = !!editor && (editor.text !== editor.original || editor.group !== editor.originalGroup);
+  useEffect(() => {
+    if (editor && dirty) unsaved.set(draftKey, editor);
+    else unsaved.delete(draftKey);
+  }, [draftKey, editor, dirty]);
   const close = () => {
     if (busy) return;
     if (dirty) setConfirm("discard");

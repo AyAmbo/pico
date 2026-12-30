@@ -1,3 +1,4 @@
+import { gt, valid, validRange, maxSatisfying } from "semver";
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { basename, isAbsolute, join, relative, sep } from "node:path";
 import type { PackageInfo } from "@shared/types";
@@ -24,6 +25,28 @@ function kindOf(source: string): PackageInfo["kind"] {
 export function isValidSource(source: string): boolean {
   const s = source.trim();
   return /^npm:(@[a-z0-9._-]+\/)?[a-z0-9._-]+(@[\w.\-^~<>=*]+)?$/i.test(s) || /^(git:|https?:\/\/|git@)[^\s]+$/.test(s) || (isAbsolute(s) && !s.includes("\n"));
+}
+
+export function npmTarget(source: string, name: string) {
+  const suffix = source.slice(("npm:" + name).length);
+  return suffix.startsWith("@") ? suffix.slice(1) : "";
+}
+
+async function newerVersion(pkg: PackageInfo) {
+  const current = pkg.installedVersion;
+  if (!current || !valid(current)) return;
+  const target = npmTarget(pkg.source, pkg.name);
+  if (valid(target)) return;
+  const range = target && validRange(target);
+  const suffix = range ? "" : "/" + encodeURIComponent(target || "latest");
+  const res = await fetch("https://registry.npmjs.org/" + encodeURIComponent(pkg.name) + suffix, {
+    signal: AbortSignal.timeout(8000),
+    headers: range ? { Accept: "application/vnd.npm.install-v1+json" } : undefined,
+  });
+  if (!res.ok) return;
+  const data = (await res.json()) as { version?: string; versions?: Record<string, unknown> };
+  const version = range ? maxSatisfying(Object.keys(data.versions ?? {}), range) : data.version;
+  return version && valid(version) && gt(version, current) ? version : undefined;
 }
 
 const LOCAL_DIR = "local-packages";
@@ -62,6 +85,7 @@ export class PackageService {
     const out: PackageInfo[] = pkgs.map((p) => ({
       source: p.source,
       name: p.name,
+      pinned: kindOf(p.source) === "npm" && !!valid(npmTarget(p.source, p.name)),
       kind: kindOf(p.source),
       installedVersion: p.installedVersion ?? undefined,
       installedPath: p.installedPath ? (hostAgentPath(profileDir, p.installedPath) ?? undefined) : undefined,
@@ -74,8 +98,7 @@ export class PackageService {
           .filter((p) => p.kind === "npm")
           .map(async (p) => {
             try {
-              const res = await fetch(`https://registry.npmjs.org/${p.name.replace("/", "%2f")}/latest`, { signal: AbortSignal.timeout(8000) });
-              if (res.ok) p.latestVersion = ((await res.json()) as { version?: string }).version;
+              p.latestVersion = await newerVersion(p);
             } catch {
               /* offline */
             }

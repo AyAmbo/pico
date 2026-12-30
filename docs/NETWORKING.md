@@ -4,14 +4,16 @@
 
 ## Choose a network
 
-Set a default in **Settings → Containers** or open the session’s **Container** tab and choose **Network mode**. Finish running jobs before changing modes. The container may need to be [replaced](CONTAINERS.md#keep-tools-across-container-changes).
+**Full internet** is the initial default. Set a default in **Settings → Containers** or open the session’s **Container** tab and choose **Network mode**. Finish running jobs before changing modes. The container may need to be [replaced](CONTAINERS.md#keep-tools-across-container-changes).
 
 | Mode | What the session can reach |
 | --- | --- |
 | **Full internet** | The internet and your local network |
 | **LAN only** | Local services, with DNS off by default |
-| **LAN + allowlist** | The LAN plus HTTP and HTTPS connections to allowed hosts. Enable provider access if you use a cloud model. |
+| **LAN + allowlist** | The LAN plus connections to allowed external addresses over TCP ports 80 and 443. |
 | **WireGuard** | The VPN, plus any direct host ports or LAN exceptions you choose |
+
+In **LAN + allowlist**, provider access starts enabled. It can allow hosts for other configured providers as well as the current model. Review the list or disable the provider exception and specify just the hosts you need. If a required name cannot be resolved, check DNS and retry the start.
 
 In LAN and WireGuard modes a helper sets up the network before the session starts. If setup fails, pico keeps the session stopped. [APT downloads](CONTAINERS.md#install-software-inside-a-session) follow the session rules. [Template builds](CONTAINERS.md#choose-a-container-template) and [pi updates](GETTING_STARTED.md#updates) use separate connections.
 

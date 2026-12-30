@@ -27,7 +27,7 @@ function rate(value: number | null): string {
 
 function ContainerCard({ container, busy, manage }: { container: ManagedContainer; busy: boolean; manage: (action: "stop" | "delete") => void }) {
   const { usage, traffic, state, session, profile, name } = container;
-  const live = state === "running" || state === "paused";
+  const live = state === "running" || state === "paused" || ["running", "paused", "unknown"].includes(container.helperState ?? "");
   const openSession = async () => {
     if (!session || !profile) return;
     if (useApp.getState().state?.activeProfile?.id !== profile.id && !(await switchProfile(profile.id))) return;
@@ -42,6 +42,7 @@ function ContainerCard({ container, busy, manage }: { container: ManagedContaine
           <div className="row wrap">
             <h3>{session?.title ?? name}</h3>
             <span className={`pill ${state === "running" ? "ok" : state === "paused" ? "warn" : ""}`}>{STATES[state]}</span>
+            {container.helperState && container.helperState !== state && <span className="pill warn">Network helper · {STATES[container.helperState]}</span>}
           </div>
           <div className="muted container-meta">
             <span>

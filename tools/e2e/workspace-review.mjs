@@ -58,12 +58,39 @@ try {
   await page.getByRole("heading", { name: "Release plan" }).waitFor();
   await button("Source").click();
   await button("Edit file").click();
-  await page.getByLabel("File content").fill("My edit");
+  const editor = page.getByLabel("File content");
+  await editor.waitFor();
+  assert.ok(
+    await editor.evaluate((el) => el.clientHeight > 80 && el.value.slice(el.selectionStart).startsWith("Check this line")),
+    "Editor opens at the linked line with room to type",
+  );
+  await editor.fill("My edit");
   writeFileSync(source, "Agent edit");
   await button("Save file").click();
   await page.locator(".reader [role=alert]").filter({ hasText: "File changed" }).waitFor();
   assert.equal(readFileSync(source, "utf8"), "Agent edit");
+  const exportPath = join(test.dir, "review-copy.md");
+  await app.evaluate(({ dialog }, filePath) => {
+    const original = dialog.showSaveDialog;
+    let count = 0;
+    dialog.showSaveDialog = async () => {
+      if (++count === 2) dialog.showSaveDialog = original;
+      return { canceled: false, filePath };
+    };
+  }, exportPath);
+  for (const [action, expected] of [
+    ["Save draft as…", "My edit"],
+    ["Download disk copy…", "Agent edit"],
+  ]) {
+    await button(action).click();
+    for (let i = 0; i < 80; i++) {
+      if (existsSync(exportPath) && readFileSync(exportPath, "utf8") === expected) break;
+      await sleep(50);
+    }
+    assert.equal(readFileSync(exportPath, "utf8"), expected);
+  }
   await button("Discard and reload").click();
+  await page.locator("dialog").getByRole("button", { name: "Discard edits", exact: true }).click();
   await page.getByText("Agent edit", { exact: true }).first().waitFor();
   await button("Edit file").click();
   await page.getByLabel("File content").fill("Saved");

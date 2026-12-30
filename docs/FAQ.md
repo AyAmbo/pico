@@ -13,7 +13,7 @@ If startup mentions `libfuse.so.2`, install the FUSE 2 compatibility library. On
 If you cannot install packages or use FUSE, [verify the download](GETTING_STARTED.md#run-the-appimage), then run the following in the AppImage folder.
 
 ```bash
-./pico-0.1.31-x86_64.AppImage --appimage-extract-and-run
+./pico-0.1.32-x86_64.AppImage --appimage-extract-and-run
 ```
 
 This extracts the app into temporary storage on every launch. Allow extra startup time and free space. Run pico as your regular user.
@@ -24,7 +24,7 @@ Two identical AppImages using this fallback can share the same extracted files. 
 (
   export TMPDIR
   TMPDIR="$(mktemp -d)" || exit 1
-  ./pico-0.1.31-x86_64.AppImage --appimage-extract-and-run
+  ./pico-0.1.32-x86_64.AppImage --appimage-extract-and-run
   rmdir "$TMPDIR" 2>/dev/null || true
 )
 ```
@@ -75,7 +75,7 @@ Open **Side chat → Live activity**. Check the last output, elapsed time, retri
 
 ### Why did a background job stop?
 
-Pico waits for agent turns, side questions, active shell commands and temporary idle holds before applying an idle restart. Removing access still takes effect immediately. For detached processes, the [idle timer](CONTAINERS.md#background-jobs) can stop a container even when a background process is still running. Set it to `0` to disable it for that session and keep pico open.
+Pico waits for agent turns, side questions, active shell commands and temporary idle holds before applying an idle restart. When you remove access, pico immediately asks pi to interrupt work. Treat previous grants as active until the stop succeeds. If the operation fails, retry **Stop pi & container**, check **Containers** for any running worker or network helper and verify the new permissions in **Access** before restarting. For detached processes, the [idle timer](CONTAINERS.md#background-jobs) can stop a container even when a background process is still running. Set it to `0` to disable it for that session and keep pico open.
 
 ### Why did an installed package disappear?
 
@@ -83,7 +83,7 @@ Changing mounts, networking or the base image can replace a container. [Keep too
 
 ### Can I remove a bad turn without forking?
 
-Use **Delete from here** on the first message you want to remove. It also removes later messages and tool results on that branch. It cannot undo edits to your files. [Read about images and history](SESSIONS.md#images-and-history).
+Use **Delete from here** on the first message you want to remove. This removes all descendants, including tool calls, results and alternate answers. For example, deleting a prompt with two answers removes both answers and everything below them. Deleting just one answer leaves the other branch intact. It cannot undo edits to your files. [Read about images and history](SESSIONS.md#images-and-history).
 
 ## Laptop sleep
 
@@ -122,7 +122,7 @@ pico automatically reopens a crashed window and reconnects to the active session
 If the window stays black, press **Ctrl+Shift+R** in pico. If the shortcut doesn't respond, run the same AppImage again from its folder while pico is still running.
 
 ```bash
-./pico-0.1.31-x86_64.AppImage --recover-window
+./pico-0.1.32-x86_64.AppImage --recover-window
 ```
 
 Both actions replace the window while agents and containers continue running. Pico restores saved chat history and keeps a copy of draft text in memory. You may need to reattach unsent images or reenter unsaved settings. Closing pico normally ends the app and can interrupt running work.
@@ -130,6 +130,13 @@ Both actions replace the window while agents and containers continue running. Pi
 For recurring display failures, check the `[window]` lines in `pico-data/logs/pico.log` around the time of the failure. Once your agents finish, you can quit and launch the AppImage with `--disable-gpu` to test software rendering.
 
 ## Session recovery
+
+### What if a profile is missing?
+
+Open **Profiles** and check for unreadable folders. Close pico and back up the entire affected folder before making changes. Check that the folder and its files are readable and writable. If `profile.json` is incomplete, restore that file from a backup of this same profile and reopen pico. The ID in the file connects the profile to its containers and local approvals. Deleting the file or copying it from another profile can change that association.
+
+If you normally open the data folder through a symbolic link, pico now uses its real path for container ownership. Before switching versions, check for old containers created through the alias. Save any files you need from them before removing those containers in Podman.
+
 
 ### What if pico cannot confirm the saved branch?
 

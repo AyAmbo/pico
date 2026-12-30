@@ -155,25 +155,34 @@ export function SideHost() {
     </div>
   );
 }
+const preferences = new Map<string, { text: string; model?: string; thinking: string; active?: string }>();
 function SideOwner({ session, panel }: { session: SessionSummary; panel?: Panel }) {
   const opening = panel?.opening,
     close = () => panel?.close();
   const sessionId = session.id;
   const prefs = useCollaboration((x) => x.data);
   const profileId = prefs?.profileId;
+  const scope = JSON.stringify([useApp((s) => s.state?.activeProfile?.id), sessionId]);
+  const saved = preferences.get(scope);
   const [info, setInfo] = useState<Activity>();
   const [chats, setChats] = useState<Thread[]>([]);
-  const [active, setActive] = useState<string>();
-  const [model, choose] = useState<string>();
+  const [active, setActive] = useState<string | undefined>(saved?.active);
+  const [model, choose] = useState<string | undefined>(saved?.model);
   const [mode, setMode] = useState<"ask" | "work" | "diagnostics">();
   const [copy, setCopy] = useState(false);
   const [trustSession, setTrust] = useState(false);
-  const [thinking, setThinking] = useState("");
+  const [thinking, setThinking] = useState(saved?.thinking ?? "");
   const [activity, setActivity] = useState("");
   const [partial, setPartial] = useState("");
   const [approval, setApproval] = useState<SideProgress["approval"]>();
   const [models, setModels] = useState<PiModel[]>([]);
-  const [text, setText] = useState("");
+  const [text, setText] = useState(saved?.text ?? "");
+  useEffect(() => {
+    preferences.set(scope, { text, model, thinking, active });
+  }, [scope, text, model, thinking, active]);
+  useEffect(() => {
+    if (profileId) void invoke("session:draft", { profileId, sessionId, area: "side", dirty: !!text }).catch(() => undefined);
+  }, [profileId, sessionId, !!text]);
   const [pending, setPending] = useState("");
   const [error, setError] = useState("");
   const request = useRef<string | null>(null);
@@ -240,7 +249,7 @@ function SideOwner({ session, panel }: { session: SessionSummary; panel?: Panel 
     } catch (e) {
       if (request.current === requestId) {
         setError((e as Error).message + (purpose === "work" ? " Check the files before retrying. Completed actions are kept." : ""));
-        setText(question);
+        setText((draft) => [question, draft].filter(Boolean).join("\n\n"));
         if (privateCopy)
           void act({ kind: "list" })
             .then((r) => setChats(r.chats))
@@ -290,6 +299,11 @@ function SideOwner({ session, panel }: { session: SessionSummary; panel?: Panel 
   useEffect(() => {
     if (!opening || opened.current === opening || !profileId) return;
     opened.current = opening;
+    if (opening.text && (request.current || text.trim())) {
+      setText((t) => [t, opening.text].filter(Boolean).join("\n\n"));
+      setError("Question added to your side draft. Review it before sending.");
+      return;
+    }
     if (opening.text && !request.current) {
       setMode(intent === "diagnostics" ? intent : "ask");
       setCopy(false);
@@ -335,18 +349,23 @@ function SideOwner({ session, panel }: { session: SessionSummary; panel?: Panel 
     setTrust(false);
     if (intent === "work") setMode("ask");
     setError("");
-    setText("");
     input.current?.focus();
   };
   const stop = async () => {
     const id = request.current;
     if (!id) return;
+    try {
+      await act({ kind: "cancel", requestId: id });
+    } catch (e) {
+      setError((e as Error).message);
+      return;
+    }
+    if (request.current !== id) return;
     request.current = null;
-    setText(pending);
+    setText((draft) => [pending, draft].filter(Boolean).join("\n\n"));
     setApproval(undefined);
     setPending("");
     if (!visible) mark(sessionId);
-    await act({ kind: "cancel", requestId: id }).catch(() => undefined);
   };
   const remove = async () => {
     if (

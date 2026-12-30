@@ -76,6 +76,7 @@ try {
   assert.equal(await editor.inputValue(), "Keep me");
   assert.ok(await button("Save file").isDisabled());
   await button("Discard and reload").click();
+  await page.locator("dialog").getByRole("button", { name: "Discard edits", exact: true }).click();
   await lines.getByText("Edited elsewhere", { exact: true }).waitFor();
   await button("Delete draft.md").click();
   await page.locator("dialog").getByRole("button", { name: "Delete", exact: true }).click();
