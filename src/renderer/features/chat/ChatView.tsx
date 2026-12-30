@@ -1,3 +1,4 @@
+import { SelectionQuote } from "../files/Review";
 import { Timeline, useHistoryWindow } from "./Timeline";
 import { Timing, WorkingTime } from "./Timing";
 import { inheritGroup } from "../../stores/collaboration";
@@ -383,6 +384,7 @@ function ChatConversation({ session }: { session: SessionSummary }) {
 
   return (
     <div className="chat">
+      <SelectionQuote id={id} />
       <OpenDetails.Provider value={history.view.details}>
         <Timing.Provider value={timing}>
           <Timeline
@@ -568,6 +570,7 @@ function ChatConversation({ session }: { session: SessionSummary }) {
             <Notices sessionId={id} chat={chat} />
           </div>
           <QueueChips
+            sessionId={id}
             chat={chat}
             onEdit={async () => {
               const r = await call("session:clearQueue", { sessionId: id }, "Could not edit the queue");

@@ -32,7 +32,9 @@ import { PermissionTreeEditor } from "../permissions/PermissionsView";
 import { GrantsEditor } from "../access/AccessView";
 import { TemplateSettings } from "../container/TemplateSettings";
 import { ContainerSettings } from "../container/ContainerView";
-import { HOTKEYS, ChangelogModal } from "../chat/ChatModals";
+import { Gallery, Typography } from "./Themes";
+import { Shortcuts } from "./Commands";
+import { ChangelogModal } from "../chat/ChatModals";
 import { palette } from "../../lib/theme";
 import "./settings.css";
 
@@ -108,7 +110,7 @@ function Appearance() {
   const percent = Math.round(zoom * 100);
   return (
     <div className="card">
-      <Row title="Theme" desc="Light = white & orange, dark = black & orange.">
+      <Row title="Theme" desc="Choose a light half and a dark half below. System follows the desktop.">
         <Segmented
           label="Theme"
           value={s.theme}
@@ -141,12 +143,18 @@ function Appearance() {
           ]}
         />
       </Row>
-      <Row title="Light background" desc="From pure white to light grey.">
-        <ShadeSlider theme="light" value={s.lightShade} onChange={(lightShade) => void update({ lightShade })} />
-      </Row>
-      <Row title="Dark background" desc="From pure black to dark grey.">
-        <ShadeSlider theme="dark" value={s.darkShade} onChange={(darkShade) => void update({ darkShade })} />
-      </Row>
+      <Gallery />
+      {s.appearance.light === "Pico" && (
+        <Row title="Light background" desc="From pure white to light grey.">
+          <ShadeSlider theme="light" value={s.lightShade} onChange={(lightShade) => void update({ lightShade })} />
+        </Row>
+      )}
+      {s.appearance.dark === "Pico" && (
+        <Row title="Dark background" desc="From pure black to dark grey.">
+          <ShadeSlider theme="dark" value={s.darkShade} onChange={(darkShade) => void update({ darkShade })} />
+        </Row>
+      )}
+      <Typography />
       <Row
         title="Interface size"
         desc={
@@ -480,6 +488,23 @@ function Sessions() {
             <option value="on-open">When opening a session</option>
           </select>
         </Row>
+        <Row title="While the agent works" desc="Enter uses this delivery mode. Alt+Enter uses the other one.">
+          <select
+            className="select sm"
+            aria-label="Default delivery"
+            value={s.delivery}
+            onChange={(e) => void update({ delivery: e.target.value === "steer" ? "steer" : "followUp" })}
+          >
+            <option value="steer">Steer after tools</option>
+            <option value="followUp">Follow up after turn</option>
+          </select>
+        </Row>
+        <Row
+          title="Keep text stashes after closing"
+          desc="Save stashed text in the portable session folder as plain text. Turning this off removes saved copies in available profiles. Images stay in memory."
+        >
+          <Toggle label="Keep text stashes after closing" on={s.persistStashes} onChange={(persistStashes) => void update({ persistStashes })} />
+        </Row>
         <Row
           title="Allow host sessions"
           desc="Host sessions run commands and extensions directly on this computer. Without Podman, extension installs can also run here. Pi updates always require Podman. Turning this off leaves existing sessions running until you stop them."
@@ -594,22 +619,7 @@ export function SettingsPage({ section }: { section?: SettingsSection }) {
               </>
             )}
             {cur === "sessions" && <Sessions />}
-            {cur === "shortcuts" && (
-              <div className="card">
-                <table className="table">
-                  <tbody>
-                    {HOTKEYS.map(([k, v]) => (
-                      <tr key={k}>
-                        <td style={{ width: 200 }}>
-                          <kbd>{k}</kbd>
-                        </td>
-                        <td>{v}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+            {cur === "shortcuts" && <Shortcuts />}
             {cur === "about" && <About />}
           </div>
         </div>

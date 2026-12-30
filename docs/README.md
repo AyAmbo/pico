@@ -6,6 +6,7 @@
 
 - [Set up pico](GETTING_STARTED.md) and [connect a cloud or local model](PROVIDERS.md).
 - [Open a project](PERMISSIONS.md#share-a-folder) and choose what the agent can read or change.
+- [Choose themes, fonts and shortcuts](WORKSPACE.md#appearance-and-commands).
 - [Move a profile](GETTING_STARTED.md#move-a-profile) or [update pico and pi](GETTING_STARTED.md#updates).
 
 ## Work with agents
@@ -13,6 +14,7 @@
 | I want to… | Where to go |
 | --- | --- |
 | Switch between chat and terminal during a task | [Chat and terminal](SESSIONS.md#chat-and-terminal) · [Keyboard shortcuts](SESSIONS.md#keyboard-shortcuts) |
+| Open a file from chat, review changes or stash a draft | [Workspace review and drafts](WORKSPACE.md) |
 | Inspect a screenshot, trim a conversation or compare models | [Sessions and metrics](SESSIONS.md) |
 | Check a long-running job without interrupting it | [Side chat and diagnostics](SESSIONS.md#side-chat) |
 | Import, edit or group skills for one session or a profile | [Skill library](PERMISSIONS.md#import-and-manage-skills) |

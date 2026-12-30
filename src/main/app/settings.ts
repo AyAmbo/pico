@@ -1,9 +1,14 @@
+import { appearance, bindings } from "@shared/appearance";
 import type { AppSettings } from "@shared/types";
 import { cleanupSettings } from "@shared/cleanup";
 import { readJson, writeJson } from "../core/json-store";
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: "dark",
+  appearance: appearance(),
+  bindings: {},
+  delivery: "steer",
+  persistStashes: false,
   hardwareAcceleration: true,
   lightShade: 0,
   darkShade: 0,
@@ -30,6 +35,10 @@ export function sanitizeSettings(s: AppSettings): AppSettings {
   const cleanup = Object.entries(s.cleanupByProfile ?? {}).filter(([id]) => /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(id));
   return {
     ...s,
+    appearance: appearance(s.appearance),
+    bindings: bindings(s.bindings),
+    delivery: s.delivery === "followUp" ? "followUp" : "steer",
+    persistStashes: s.persistStashes === true,
     sessionStartup: s.sessionStartup === "on-open" ? "on-open" : "on-demand",
     cleanupByProfile: Object.fromEntries(cleanup.map(([id, value]) => [id, cleanupSettings(value)])),
     hardwareAcceleration: s.hardwareAcceleration !== false,

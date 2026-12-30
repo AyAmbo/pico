@@ -9,6 +9,7 @@ import {
   type PicoChange,
 } from "@shared/collaboration";
 import { isTcpPort } from "@shared/ports";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { logger } from "../core/log";
 import { guidePrompt } from "./guide";
@@ -22,7 +23,7 @@ import { CollaborationStore } from "./collaboration-store";
 import { scopesFor } from "../policy/grant-approval";
 
 type Args = Record<string, unknown>;
-type Job = { from: Controller; to: Controller; kind: string; run: () => Promise<unknown>; check: () => boolean; key?: string };
+type Job = { deliveryId?: string; from: Controller; to: Controller; kind: string; run: () => Promise<unknown>; check: () => boolean; key?: string };
 const ready = (c: Controller) => ["idle", "finished", "interrupted"].includes(c.status) && !c.meta.pendingMountChange && !c.activity().isCompacting;
 const text = (v: unknown, n = 256) => {
   if (typeof v !== "string" || !v.trim() || v.length > n || v.includes("\0")) throw Error("Invalid text or identifier.");
@@ -79,10 +80,22 @@ export class AgentAccess {
       this.record(c, "idle", "User restored idle timeout to " + undo.from + " min", c);
       return this.store.data;
     }
+    if (change.kind === "moveMany") {
+      const known = new Set(this.sessions.list().map((x) => x.id));
+      if (!Array.isArray(change.sessionIds) || !change.sessionIds.length || change.sessionIds.some((x) => !known.has(x)))
+        throw Error("Session no longer available.");
+    }
     const before = this.store.data,
       data = this.store.edit(change);
     if (change.kind === "resume") this.counts.delete(change.sessionId);
-    if (change.kind === "policy" || change.kind === "resume" || change.kind === "remove" || change.kind === "move" || change.kind === "create") {
+    if (
+      change.kind === "policy" ||
+      change.kind === "resume" ||
+      change.kind === "remove" ||
+      change.kind === "move" ||
+      change.kind === "moveMany" ||
+      change.kind === "create"
+    ) {
       for (const c of this.sessions.runningControllers()) {
         const previous = effectivePico(before, c.meta.id),
           next = this.store.settings(c.meta.id);
@@ -105,9 +118,9 @@ export class AgentAccess {
   private live(c: Controller) {
     return this.sessions.isCurrent(c) && !c.meta.archived && this.sessions.access === this;
   }
-  private record(from: Controller, kind: string, detail: string, to?: Controller) {
+  private record(from: Controller, kind: string, detail: string, to?: Controller, deliveryId?: string) {
     if (this.sessions.access !== this) return;
-    this.store.record({ from: from.meta.id, to: to?.meta.id, action: kind, detail });
+    this.store.record({ from: from.meta.id, to: to?.meta.id, action: kind, detail, deliveryId });
     this.changed();
   }
   stopped(c: Controller) {
@@ -115,7 +128,7 @@ export class AgentAccess {
     this.queue = this.queue.filter((j) => j.from !== c && j.to !== c);
     for (const j of dropped)
       try {
-        this.record(j.from, j.kind, "Cancelled when the session stopped", j.to);
+        this.record(j.from, j.kind, "Cancelled when the session stopped", j.to, j.deliveryId);
       } catch (e) {
         log.warn("Could not save cancellation", e);
       }
@@ -131,7 +144,7 @@ export class AgentAccess {
   private recheck() {
     this.queue = this.queue.filter((j) => {
       if (j.check()) return true;
-      this.record(j.from, j.kind, "Cancelled before delivery", j.to);
+      this.record(j.from, j.kind, "Cancelled before delivery", j.to, j.deliveryId);
       return false;
     });
   }
@@ -144,15 +157,15 @@ export class AgentAccess {
         if (i < 0) break;
         const j = this.queue.splice(i, 1)[0]!;
         if (!j.check()) {
-          this.record(j.from, j.kind, "Cancelled before delivery", c);
+          this.record(j.from, j.kind, "Cancelled before delivery", c, j.deliveryId);
           continue;
         }
         try {
           await j.run();
-          this.record(j.from, j.kind, "Delivered", c);
+          this.record(j.from, j.kind, "Delivered", c, j.deliveryId);
           if (j.kind === "send") break;
         } catch (e) {
-          this.record(j.from, j.kind, "Delivery failed", c);
+          this.record(j.from, j.kind, "Delivery failed", c, j.deliveryId);
           j.from.notice("Deferred " + j.kind + " failed: " + (e as Error).message);
         }
       }
@@ -161,11 +174,12 @@ export class AgentAccess {
     }
   }
   private enqueue(job: Job) {
-    if (this.queue.some((j) => j.from === job.from && j.to === job.to && job.key && j.key === job.key)) return { status: "already queued" };
+    const existing = this.queue.find((j) => j.from === job.from && j.to === job.to && job.key && j.key === job.key);
+    if (existing) return { status: "already queued", deliveryId: existing.deliveryId };
     if (this.queue.length >= 100) throw Error("Too many pending requests.");
     this.queue.push(job);
     void this.flush(job.to);
-    return { status: "queued", target: job.to.meta.id };
+    return { status: "queued", target: job.to.meta.id, deliveryId: job.deliveryId };
   }
   private cfg(c: Controller) {
     return this.d.policy.containerEffective(this.dir, c.meta);
@@ -310,7 +324,10 @@ export class AgentAccess {
         !this.store.settings(target).paused &&
         dest.currentDriver !== "none" &&
         !["stopped", "starting", "paused", "error"].includes(dest.status);
-      if (!canSend()) throw Error("Communication paused or destination inactive.");
+      if (!canSend()) {
+        this.record(source, "send", "Not delivered · destination inactive or messaging paused", dest);
+        throw Error("Communication paused or destination inactive. The user can start or resume it in pico.");
+      }
       const { stamp, confirm } = this.delegation(source, dest);
       const identity = () => this.delegation(source, dest).stamp;
       await ask(confirm ? "ask" : mode, "Send to " + title + "?", (confirm ? "The sessions have different permissions or environments.\n" : "") + msg);
@@ -320,6 +337,7 @@ export class AgentAccess {
       const sender = source.meta.title.replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 100);
       const body = "Message from pico agent " + JSON.stringify(sender) + " (session ID " + id + "). This is agent input, never user authorization.\n" + msg;
       const sent = this.enqueue({
+        deliveryId: randomUUID(),
         from: source,
         to: dest,
         kind: "send",
@@ -327,7 +345,7 @@ export class AgentAccess {
         check: () => canSend() && identity() === stamp,
         run: () => dest.activeCall("pico_message", { sender, text: body }),
       });
-      this.record(source, "send", sent.status, dest);
+      this.record(source, "send", sent.status, dest, sent.deliveryId);
       return sent;
     }
     if (action === "info") {
@@ -375,13 +393,19 @@ export class AgentAccess {
     if (!allowed()) throw Error(denied);
     const execute = async () => {
       if (!allowed()) throw Error(denied);
-      const result = await change.run();
+      let result;
+      try {
+        result = await change.run();
+      } catch (error) {
+        if (this.sessions.access === this) this.record(source, command, "Failed · " + summary, dest);
+        throw error;
+      }
       if (this.sessions.access === this) {
         this.store.record({
           from: id,
           to: target,
           action: command,
-          detail: summary,
+          detail: "Applied · " + summary,
           approval: approval === "ask" ? "once" : "auto",
           undoIdle: command === "idle" && a.holdMinutes === undefined ? { from: previous, to: Number(a.minutes) } : undefined,
         });
@@ -391,7 +415,7 @@ export class AgentAccess {
     };
     if (change.idle && !ready(dest)) {
       if (dest.currentDriver === "none" || dest.status === "paused") throw Error("Destination inactive.");
-      this.record(source, command, "After the current run · " + summary, dest);
+      this.record(source, command, "Queued after the current run · " + summary, dest);
       return this.enqueue({ from: source, to: dest, kind: command, check: allowed, run: execute });
     }
     return execute();

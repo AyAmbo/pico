@@ -346,7 +346,7 @@ export function PicoPermissions({ sessionId, filter, only }: Props) {
             <div className="pico-log">
               {logs.map((l, i) => (
                 <div key={i}>
-                  {new Date(l.at).toLocaleString()} · {describe(l.from)}
+                  {new Date(l.at).toLocaleString()} · <b>{describe(l.from)}</b>
                   {l.to && l.to !== l.from ? " → " + describe(l.to) : ""} · {l.action}
                   {l.approval === "once" ? " · Approved once" : l.approval === "auto" ? " · Automatic" : ""}
                   <div className="muted">{l.detail}</div>

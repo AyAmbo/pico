@@ -1,7 +1,7 @@
 {
   "name": "pico",
   "productName": "pico",
-  "version": "0.1.27",
+  "version": "0.1.28",
   "description": "A portable desktop app for the pi coding agent: chat + terminal, container sessions, permissions, profiles and metrics.",
   "license": "MIT",
   "author": "pico contributors",
@@ -13,7 +13,7 @@
     "dev": "npm run installer && electron-vite dev",
     "build": "node scripts/build-bridge.mjs && electron-vite build",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit",
-    "test": "vitest run && node --test tools/e2e/harness.test.mjs scripts/release.test.mjs",
+    "test": "vitest run && node --test tools/e2e/*.test.mjs scripts/release.test.mjs",
     "test:integration": "npm run installer && vitest run --config vitest.integration.config.ts",
     "e2e": "node tools/e2e/run.mjs",
     "seed:pi": "node scripts/seed-pi.mjs",

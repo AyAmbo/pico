@@ -14,12 +14,13 @@ export function profileModels(known: PiModel[], doc: ModelConfig, settings: Reco
   const choices = new Map<string, PiModel>();
   const maps = new Map<PiModel, Record<string, unknown>>();
   const key = (provider: string, id: string) => JSON.stringify([provider, id]);
-  for (const m of known) choices.set(key(m.provider, m.id), m);
+  for (const m of known) choices.set(key(m.provider, m.id), { ...m, discovered: true });
   for (const [provider, config] of Object.entries(doc.providers)) {
     for (const entry of config.models ?? []) {
       if ((entry.type ?? "chat") !== "chat") continue;
       const model: PiModel = {
         provider,
+        discovered: choices.get(key(provider, entry.id))?.discovered,
         id: entry.id,
         name: typeof entry.name === "string" ? entry.name : undefined,
         reasoning: entry.reasoning === true,

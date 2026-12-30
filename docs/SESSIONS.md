@@ -4,6 +4,10 @@
 
 Use **Ctrl+N** for a new session and **Ctrl+K** to find an existing one. Pin conversations you revisit often. Archiving moves a session to the collapsed **Archived** section. [Groups](COLLABORATION.md) keep related sessions together.
 
+Filter the sidebar by **Needs input**, **Working** or **Unread**. Press **Ctrl+Shift+Y** to go to the next approval. Use **Select** to move or archive several sessions together. Check the access preview when a group controls who can reach those sessions.
+
+Choose **New session like this…** in a session’s sidebar menu to reuse a model, container template, network rules or tool decisions. The new session starts with an empty conversation and workspace. Select and confirm any linked folders separately. Session approvals, port forwards and environment variables stay with the original session.
+
 To archive inactive sessions or reclaim space from stopped containers, set up [automatic cleanup](CONTAINERS.md#automatic-cleanup) in **Settings → Sessions**.
 
 ## Starting a session
@@ -29,7 +33,7 @@ operating-system terminal, such as a separate full-screen editor, can behave dif
 | In the terminal | In pico's chat |
 |---|---|
 | Prompts, multi-line, images | Composer with paste / drag & drop of images and files |
-| Steering while running, follow-ups | <kbd>Enter</kbd> steers, <kbd>Alt+Enter</kbd> queues a follow-up |
+| Steering while running, follow-ups | By default, <kbd>Enter</kbd> steers and <kbd>Alt+Enter</kbd> queues a follow-up |
 | <kbd>Esc</kbd> to interrupt | <kbd>Esc</kbd> or the stop button (queued text returns to the composer) |
 | `!cmd` / `!!cmd` | Same syntax, streamed output |
 | `@file` | `@` file completion over the workspace and granted folders |
@@ -40,6 +44,10 @@ operating-system terminal, such as a separate full-screen editor, can behave dif
 | `/login`, `/logout`, `/settings` | Settings → Providers & models (API keys natively, OAuth via pi's login flow) |
 | Extension dialogs, notifications, status, widgets | Native cards, toasts, status bar and widget strips |
 | `/mcp`, `/llama`, `/share`, `/bug`, `/trust`, `/scoped-models`, custom TUI components | Built-in terminal commands open Terminal. Custom extension screens offer **Show terminal**. |
+
+Choose **Settings → Sessions → While the agent works** to reverse those delivery keys in Chat. Steering guides the current turn. A follow-up waits for the turn to finish. When pi supports individual queue changes, select a pending message to edit or remove it. If pi already took the message, pico leaves the other entries alone.
+
+See [workspace review and drafts](WORKSPACE.md) for file links, quotes, stashing and the paste preview.
 
 ## Reading long conversations
 
@@ -66,6 +74,7 @@ Chat initially shows up to 24 recent prompts since the latest compaction. Select
 - Model and thinking choices are saved in the session before the first prompt. If the selected model becomes unavailable, check the warning and choose another model.
 - Use `/model provider/model-id` to choose a specific provider. If several models match, pico opens the picker. Confirm the provider before sending.
 - The context meter follows completed messages and tool results during a run. Edits to `models.json` prompt active sessions to restart pi so the new model limits take effect.
+- Choose a card under **Provider totals** to filter usage. Partial costs include only answers with known prices. Older records with a zero amount and no pricing information may show as unavailable.
 - **Metrics → Models** compares answers, speed, token use, cache hits, cost and estimated time to first token (TTFT). Narrow panels group the same measurements below each model. Network and queue delays affect read speed estimates.
 
 ## Side chat
@@ -80,7 +89,7 @@ Open **Side chat** beside the Chat and Terminal switch. Choose a mode next to th
 
 **Live activity** shows the main task in any mode. Expand it to see process and resource information or to request an alert for new output or completion.
 
-In Chat, type `/side Where are the import tests?` or `/btw`. In Terminal, the same commands prepare an editable question. You can also select text in an answer and use **Ask in side chat**. Escape closes the panel. The square in the side composer cancels only the side request. Switching to another session cancels an outstanding request. Completed changes remain.
+In Chat, type `/side Where are the import tests?` or `/btw`. In Terminal, the same commands prepare an editable question. You can also select text in an answer and use **Ask in side chat**. Escape closes the panel. The square in the side composer cancels only the side request. You can visit another session in this profile while the request runs. Use its activity indicator to return, handle an approval or cancel. Cancelling leaves completed changes in place.
 
 ### Project access and Work
 
@@ -102,8 +111,14 @@ See [side chat in the gallery](GALLERY.md#sessions) or [review what goes to the 
 
 ## Keyboard shortcuts
 
+These are the defaults. Open **Settings → Shortcuts** to change app commands. Chat and terminal also have their own keys.
+
 | Shortcut | Action |
 |---|---|
+| <kbd>Ctrl+Shift+P</kbd> | Search commands |
+| <kbd>Ctrl+Alt+A</kbd> | Choose theme |
+| <kbd>Ctrl+Alt+Shift+A</kbd> | Cycle light, dark and system modes |
+| <kbd>Ctrl+Shift+Y</kbd> | Next approval |
 | <kbd>Ctrl+N</kbd> | New session |
 | <kbd>Ctrl+K</kbd> | Search sessions |
 | <kbd>Ctrl+Shift+F</kbd> | Search prompts on the active branch |

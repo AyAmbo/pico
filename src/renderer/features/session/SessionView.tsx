@@ -38,7 +38,9 @@ import { PermissionsView } from "../permissions/PermissionsView";
 import { ContainerView } from "../container/ContainerView";
 import { SessionMetrics } from "../metrics/MetricsPage";
 import { MessagesSquare } from "lucide-react";
-import { SideChat } from "./SideChat";
+import { FileDialog } from "../files/Review";
+import { binding } from "@shared/appearance";
+import { SideChat, useSideJobs } from "./SideChat";
 import { inheritGroup } from "../../stores/collaboration";
 import { openSide, type SideOpen } from "./side";
 import { ErrorBoundary } from "../../components/ErrorBoundary";
@@ -87,6 +89,14 @@ function ModelPicker({ s }: { s: SessionSummary }) {
     for (const m of models)
       items.push({
         label: `${m.provider}/${m.id}${model && m.id === model.id && m.provider === model.provider ? "  ✓" : ""}`,
+        detail: [
+          s.driver === "none" ? (m.discovered ? "Previously available" : "Configured · unverified") : "Available to pi",
+          m.reasoning ? "Reasoning" : "",
+          m.input?.includes("image") ? "Vision" : "",
+          m.contextWindow ? m.contextWindow.toLocaleString() + " context" : "",
+        ]
+          .filter(Boolean)
+          .join(" · "),
         onClick: () => void call("session:setModel", { sessionId: s.id, provider: m.provider, modelId: m.id }, "Could not switch model"),
       });
   const label = model ? `${model.name ?? model.id}` : (s.model ?? "Model");
@@ -118,6 +128,13 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
   const chat = useChatSession(sessionId);
   const menu = useMenu();
   const [side, setSide] = useState<SideOpen | null>(null);
+  const resume = useSideJobs((s) => s.resume);
+  useEffect(() => {
+    if (resume === sessionId) {
+      setSide({ text: "", submit: false });
+      useSideJobs.setState({ resume: undefined });
+    }
+  }, [resume, sessionId]);
   useEffect(() => {
     const show = (event: Event) => {
       setTab(sessionId, "chat");
@@ -328,7 +345,7 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
                     <SquareTerminal size={14} /> <span className="hide-narrow">Terminal</span>
                   </>
                 ),
-                title: "Terminal view (Ctrl+J)",
+                title: "Terminal view (" + binding("terminal", state?.settings.bindings) + ")",
               },
             ]}
           />
@@ -429,6 +446,7 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
           </button>
         </div>
       )}
+      <FileDialog id={sessionId} />
       <div className="session-panes">
         <div className="s-body">
           {tab === "chat" && (mode === "chat" ? <ChatView session={s} /> : <TerminalView session={s} />)}

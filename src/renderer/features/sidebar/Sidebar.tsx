@@ -31,6 +31,11 @@ import { deleteViaTrash } from "../../lib/delete";
 import { useApp } from "../../stores/app";
 import { useUi } from "../../stores/ui";
 import { containOverlayTab, Logo, Menu, useMenu, type MenuItem } from "../../components/primitives";
+import { SetupCopy, useCopy } from "./SetupCopy";
+import { useSideJobs } from "../session/SideChat";
+import { openCommands } from "../settings/Commands";
+import { Command } from "lucide-react";
+import { binding } from "@shared/appearance";
 import { StatusIcon, statusLabel } from "../../components/StatusIcon";
 import { confirmDialog, promptDialog } from "../../components/dialogs";
 import { TemplatePicker } from "../container/TemplateSettings";
@@ -80,6 +85,7 @@ export function sessionMenuItems(s: SessionSummary): MenuItem[] {
   const ui = useUi.getState();
   return [
     { label: "Copy session link", icon: <Copy size={15} />, onClick: () => void navigator.clipboard.writeText(sessionRef(s)) },
+    { label: "New session like this…", icon: <Copy size={15} />, onClick: () => useCopy.setState({ source: s }) },
     { label: "Move to group…", icon: <Layers3 size={15} />, onClick: () => organize(s.id), disabled: s.archived },
     { label: "Rename…", icon: <Pencil size={15} />, onClick: () => void renameSession(s) },
     {
@@ -226,6 +232,14 @@ export function Sidebar() {
     return () => mq.removeEventListener("change", closeOverlay);
   }, [route]);
   const allowHost = settings?.allowHostSessions ?? false;
+  const [filter, filterBy] = useState("all");
+  const jobs = useSideJobs((s) => s.jobs);
+  const [selection, select] = useState<string[]>();
+  const [working, wait] = useState(false);
+  useEffect(() => {
+    select(undefined);
+    useCopy.setState({ source: undefined });
+  }, [settings?.activeProfileId]);
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<Map<string, string> | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -260,20 +274,64 @@ export function Sidebar() {
   const { pinned, recent, archived } = useMemo(() => {
     const q = query.trim().toLowerCase();
     const match = (s: SessionSummary) => !q || s.title.toLowerCase().includes(q) || (hits?.has(s.id) ?? false);
-    const list = sessions.filter((s) => match(s) || (!!collaboration && !!groupFor(collaboration, s.id)?.name.toLowerCase().includes(q)));
+    const list = sessions
+      .filter(
+        (s) =>
+          filter === "all" ||
+          (filter === "waiting"
+            ? s.status === "waiting" || jobs[s.id] === "approval"
+            : filter === "unread"
+              ? s.unread
+              : !!s.workInProgress || s.status === "running" || s.status === "starting" || jobs[s.id] === "working"),
+      )
+      .filter((s) => match(s) || (!!collaboration && !!groupFor(collaboration, s.id)?.name.toLowerCase().includes(q)));
     return {
       pinned: list.filter((s) => s.pinned && !s.archived),
       recent: list.filter((s) => !s.pinned && !s.archived),
       archived: list.filter((s) => s.archived),
     };
-  }, [sessions, query, hits, collaboration]);
+  }, [sessions, query, hits, collaboration, filter, jobs]);
 
   if (!settings) return null;
   const collapsed = settings.sidebarCollapsed;
   const activeId = route.kind === "session" ? route.id : null;
-  const renderItem = (s: SessionSummary) => (
-    <SessionItem key={s.id} s={s} active={s.id === activeId} snippet={hits?.get(s.id) !== s.title ? hits?.get(s.id) : undefined} />
-  );
+  const chosen = sessions.filter((s) => selection?.includes(s.id) && !s.archived);
+  async function bulk(action: string) {
+    wait(true);
+    try {
+      if (action === "archive") {
+        if (
+          !(await confirmDialog({
+            title: "Archive " + chosen.length + " sessions?",
+            message: chosen.map((s) => s.title).join("\n"),
+            confirmLabel: "Archive sessions",
+          }))
+        )
+          return;
+        for (const s of chosen) {
+          if (useApp.getState().state?.settings.activeProfileId !== settings?.activeProfileId) return;
+          if (!(await call("session:update", { sessionId: s.id, patch: { archived: true } }))) return;
+        }
+      } else if (!(await changePico({ kind: "moveMany", sessionIds: chosen.map((s) => s.id), id: action || null }))) return;
+      select(undefined);
+    } finally {
+      wait(false);
+    }
+  }
+  const renderItem = (s: SessionSummary) =>
+    selection ? (
+      <label className="row" style={{ padding: 8 }} key={s.id}>
+        <input
+          disabled={working}
+          type="checkbox"
+          checked={selection.includes(s.id)}
+          onChange={(e) => select(e.target.checked ? [...selection, s.id] : selection.filter((x) => x !== s.id))}
+        />
+        <span className="ellipsis">{s.title}</span>
+      </label>
+    ) : (
+      <SessionItem key={s.id} s={s} active={s.id === activeId} snippet={hits?.get(s.id) !== s.title ? hits?.get(s.id) : undefined} />
+    );
   const recentMap = new Map(recent.map((s) => [s.id, s]));
   const grouped = new Set(groups.flatMap((g) => g.members));
   const loose = recent.filter((s) => !grouped.has(s.id));
@@ -282,14 +340,14 @@ export function Sidebar() {
       .filter((g) => g.pinned === pin)
       .map((g) => {
         const members = g.members.flatMap((id) => recentMap.get(id) ?? []);
-        if (query && !members.length) return null;
+        if ((query || filter !== "all") && !members.length) return null;
         return (
-          <GroupRow key={g.id} g={g} members={members} activeId={activeId} searching={!!query}>
+          <GroupRow key={g.id} g={g} members={members} activeId={activeId} searching={!!query || filter !== "all" || !!selection}>
             {renderItem}
           </GroupRow>
         );
       });
-  const archivedOpen = settings.archivedExpanded || (!!query.trim() && archived.length > 0);
+  const archivedOpen = settings.archivedExpanded || ((!!query.trim() || filter !== "all") && archived.length > 0);
 
   const startResize = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -328,15 +386,19 @@ export function Sidebar() {
       }}
     >
       <GroupDialog />
+      <SetupCopy />
       <div className="sb-inner">
         <div className="sb-head">
           <Logo size={28} />
           <span className="sb-brand">pico</span>
           <span className="grow" />
+          <button className="icon-btn" aria-label="Commands" title={"Commands (" + binding("palette", settings.bindings) + ")"} onClick={openCommands}>
+            <Command size={17} />
+          </button>
           <button
             className="icon-btn"
-            aria-label="Collapse sidebar (Ctrl+B)"
-            title="Collapse sidebar (Ctrl+B)"
+            aria-label={"Collapse sidebar (" + binding("sidebar", settings.bindings) + ")"}
+            title={"Collapse sidebar (" + binding("sidebar", settings.bindings) + ")"}
             onClick={() => void updateSettings({ sidebarCollapsed: true })}
           >
             <PanelLeftClose size={18} />
@@ -363,8 +425,60 @@ export function Sidebar() {
           )}
         </div>
 
+        <div className="row" style={{ margin: "0 12px 6px" }}>
+          <select
+            className="select grow"
+            style={{ minWidth: 0, fontSize: 12 }}
+            aria-label="Filter sessions"
+            value={filter}
+            onChange={(e) => filterBy(e.target.value)}
+          >
+            <option value="all">All sessions</option>
+            <option value="waiting">Needs input</option>
+            <option value="working">Working</option>
+            <option value="unread">Unread</option>
+          </select>
+          {filter !== "all" && (
+            <button className="icon-btn sm" aria-label="Clear session filter" onClick={() => filterBy("all")}>
+              <X size={14} />
+            </button>
+          )}
+          <button className="btn xs" disabled={working} onClick={() => select(selection ? undefined : [])}>
+            {selection ? "Done" : "Select"}
+          </button>
+        </div>
+        {selection && (
+          <div className="row wrap" style={{ margin: "0 12px 6px" }}>
+            <select
+              className="select grow"
+              aria-label="Move selected sessions"
+              style={{ width: 100 }}
+              disabled={!chosen.length || working}
+              value="pick"
+              onChange={(e) => void bulk(e.target.value)}
+            >
+              <option disabled value="pick">
+                Move {chosen.length}…
+              </option>
+              {groups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+              <option value="">Ungroup</option>
+            </select>
+            <button className="btn xs" disabled={!chosen.length || working} onClick={() => void bulk("archive")}>
+              Archive
+            </button>
+          </div>
+        )}
         <div className="sb-new">
-          <button className="btn primary grow" onClick={() => void newSession()} disabled={action.checking} title={`${action.label} (Ctrl+N)`}>
+          <button
+            className="btn primary grow"
+            onClick={() => void newSession()}
+            disabled={action.checking}
+            title={`${action.label} (${binding("new", settings.bindings)})`}
+          >
             {!action.checking && !action.section && <Plus size={16} />} {action.label}
           </button>
           <button className="btn primary sb-new-more" aria-label="More new-session options" onClick={(e) => newMenu.openAt(e.currentTarget)}>
@@ -422,7 +536,7 @@ export function Sidebar() {
           {groupRows(false)}
           {!!loose.length && (!!pinned.length || !!groups.length) && <div className="sb-group">Recent</div>}
           {loose.map(renderItem)}
-          {!pinned.length && !recent.length && <div className="sb-empty">{query ? "No matching sessions" : "No sessions yet"}</div>}
+          {!pinned.length && !recent.length && <div className="sb-empty">{query || filter !== "all" ? "No matching sessions" : "No sessions yet"}</div>}
         </nav>
 
         <div className="sb-archived">
@@ -475,7 +589,7 @@ export function Sidebar() {
           <button
             className={`icon-btn${route.kind === "page" && route.page === "settings" ? " active" : ""}`}
             aria-label="Settings"
-            title="Settings (Ctrl+,)"
+            title={"Settings (" + binding("settings", settings.bindings) + ")"}
             onClick={() => navigate({ kind: "page", page: "settings" })}
           >
             <Settings size={18} />
@@ -490,14 +604,15 @@ export function Sidebar() {
 
 /** Button shown in page headers when the sidebar is collapsed. */
 export function SidebarToggle() {
+  const shortcut = useApp((s) => binding("sidebar", s.state?.settings.bindings));
   const collapsed = useApp((s) => s.state?.settings.sidebarCollapsed);
   const updateSettings = useApp((s) => s.updateSettings);
   if (!collapsed) return null;
   return (
     <button
       className="icon-btn"
-      aria-label="Show sidebar (Ctrl+B)"
-      title="Show sidebar (Ctrl+B)"
+      aria-label={"Show sidebar (" + shortcut + ")"}
+      title={"Show sidebar (" + shortcut + ")"}
       onClick={() => void updateSettings({ sidebarCollapsed: false })}
     >
       <Logo size={24} />

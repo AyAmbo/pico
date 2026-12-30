@@ -1273,6 +1273,10 @@ export class SessionController {
     this.changed();
   }
 
+  selectionForCopy() {
+    const display = this.live.model ? this.live : this.host.offlineModels().display(branchSelection(this.entries, this.meta));
+    return display.model ? { provider: display.model.provider, modelId: display.model.id, thinkingLevel: display.thinkingLevel } : undefined;
+  }
   private rememberSelection() {
     const model = this.live.model;
     if (!model || this.restoringLeaf || this.entries.some((e) => e.message?.role === "user" || e.message?.role === "assistant")) return;
@@ -1473,7 +1477,11 @@ export class SessionController {
         this.finishRun(!!rec.aborted);
         break;
       case "queue_update":
-        this.pushLive({ steeringQueue: (rec.steering as string[]) ?? [], followUpQueue: (rec.followUp as string[]) ?? [] });
+        this.pushLive({
+          queueIds: rec.queueIds as LiveState["queueIds"],
+          steeringQueue: (rec.steering as string[]) ?? [],
+          followUpQueue: (rec.followUp as string[]) ?? [],
+        });
         break;
       case "compaction_start":
         this.pushLive({ isCompacting: true });

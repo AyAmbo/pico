@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, CheckCircle2, ChevronRight, Info, X, XCircle } from "lucide-react";
 import { on, invoke, call } from "./lib/api";
-import { chooseView, newSession, useSetupCheck } from "./lib/session-setup";
+import { Commands } from "./features/settings/Commands";
+import { useSetupCheck } from "./lib/session-setup";
 import { applyTheme } from "./lib/theme";
 import { refreshCollaboration } from "./stores/collaboration";
 import { useApp } from "./stores/app";
@@ -12,6 +13,7 @@ import { useUi } from "./stores/ui";
 import { DialogHost } from "./components/dialogs";
 import { Spinner } from "./components/primitives";
 import { Sidebar } from "./features/sidebar/Sidebar";
+import { SideHost } from "./features/session/SideChat";
 import { SessionView } from "./features/session/SessionView";
 import { ContainersPage } from "./features/container/ContainersPage";
 import { MetricsPage } from "./features/metrics/MetricsPage";
@@ -222,46 +224,6 @@ export function App() {
     };
   }, [setState, setSessions]);
 
-  // Global shortcuts
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const mod = e.ctrlKey || e.metaKey;
-      if (!mod || document.querySelector("dialog[open]")) return;
-      const ui = useUi.getState();
-      const app = useApp.getState();
-      const k = e.key.toLowerCase();
-      if (k === "n" && !e.shiftKey) {
-        e.preventDefault();
-        void newSession();
-      } else if (k === "k") {
-        e.preventDefault();
-        if (app.state?.settings.sidebarCollapsed) void app.updateSettings({ sidebarCollapsed: false });
-        ui.focusSearch();
-      } else if (k === "b") {
-        e.preventDefault();
-        void app.updateSettings({ sidebarCollapsed: !app.state?.settings.sidebarCollapsed });
-      } else if (k === ",") {
-        e.preventDefault();
-        ui.navigate({ kind: "page", page: "settings" });
-      } else if (k === "=" || k === "+") {
-        e.preventDefault();
-        void app.updateSettings({ uiScale: Math.min(2, Math.round(((app.state?.settings.uiScale ?? 1) + 0.1) * 10) / 10) });
-      } else if (k === "-") {
-        e.preventDefault();
-        void app.updateSettings({ uiScale: Math.max(0.75, Math.round(((app.state?.settings.uiScale ?? 1) - 0.1) * 10) / 10) });
-      } else if (k === "0") {
-        e.preventDefault();
-        void app.updateSettings({ uiScale: 1 });
-      } else if (k === "j" && ui.route.kind === "session") {
-        e.preventDefault();
-        const id = ui.route.id;
-        chooseView(id, (ui.viewMode[id] ?? "chat") === "chat" ? "terminal" : "chat");
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
   if (startupFailed)
     return (
       <div className="empty" role="alert" style={{ height: "100vh" }}>
@@ -283,10 +245,12 @@ export function App() {
       <Sidebar />
       <main className="main">
         {state.unverifiedContainers && <ContainerWarning names={state.unverifiedContainers} />}
+        <SideHost key={state.activeProfile?.id} />
         <Main />
         <Tasks />
       </main>
       <Toasts />
+      <Commands />
       <DialogHost />
     </div>
   );

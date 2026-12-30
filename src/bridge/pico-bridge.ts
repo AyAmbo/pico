@@ -126,7 +126,27 @@ function summarizeArgs(toolName: string, input: Record<string, unknown>): string
   return s.length > 400 ? `${s.slice(0, 400)}…` : s;
 }
 
+// pi supplies an all-zero cost object even for unpriced custom models.
+// Keep only the IDs with explicit prices. Never emit provider configuration.
+function declaredPrices() {
+  const prices = new Map<string, boolean>();
+  try {
+    const dir = process.env.PI_CODING_AGENT_DIR;
+    if (!dir) return prices;
+    const doc = JSON.parse(readFileSync(join(dir, "models.json"), "utf8"));
+    for (const [provider, entry] of Object.entries(doc.providers ?? {})) {
+      const models = (entry as { models?: { id: string; cost?: { input: number; output: number } }[] })?.models;
+      if (Array.isArray(models))
+        for (const model of models) prices.set(provider + "/" + model.id, typeof model.cost?.input === "number" && typeof model.cost.output === "number");
+    }
+  } catch {
+    /* No custom catalog. */
+  }
+  return prices;
+}
+
 export default function picoBridge(pi: Api): void {
+  const prices = declaredPrices();
   let mode = "unknown";
   let busy = false;
   let aborted = false;
@@ -291,6 +311,7 @@ export default function picoBridge(pi: Api): void {
         requestStart: requestStart ?? m.timestamp ?? endAt,
         firstTokenAt,
         endAt,
+        priceKnown: prices.get(m.provider + "/" + m.model) ?? true,
         usage: m.usage ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         stopReason: m.stopReason,
       });

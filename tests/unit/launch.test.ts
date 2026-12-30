@@ -126,12 +126,13 @@ describe("launch plan", () => {
         const resourcesDir = join(root, version);
         const bundled = join(resourcesDir, "bridge");
         mkdirSync(bundled, { recursive: true });
-        for (const file of ["pico-bridge.js", "session.mjs", "session-ui.mjs", "app-tools.mjs", "side-agent.mjs"]) writeFileSync(join(bundled, file), version);
+        for (const file of ["pico-bridge.js", "session.mjs", "session-ui.mjs", "queue.mjs", "app-tools.mjs", "side-agent.mjs"])
+          writeFileSync(join(bundled, file), version);
         const runtimeDir = join(root, "data", "runtime");
         const runtime = new PiRuntime({ runtimeDir, resourcesDir, binDir: join(runtimeDir, "bin"), execPath: "/app/pico", customPiPath: () => null });
         expect(runtime.bridgeDir(false)).toBe(bundled);
         const bridgeDirHost = runtime.bridgeDir(true);
-        for (const file of ["pico-bridge.js", "session.mjs", "session-ui.mjs", "app-tools.mjs", "side-agent.mjs"])
+        for (const file of ["pico-bridge.js", "session.mjs", "session-ui.mjs", "queue.mjs", "app-tools.mjs", "side-agent.mjs"])
           expect(readFileSync(join(bridgeDirHost, file), "utf8")).toBe(version);
         return buildLaunchPlan(input({ bridgeDirHost }), []).configHash;
       };

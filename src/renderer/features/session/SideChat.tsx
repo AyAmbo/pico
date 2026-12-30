@@ -1,4 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { create } from "zustand";
+import { createPortal } from "react-dom";
+import { useApp } from "../../stores/app";
+import { ErrorBoundary } from "../../components/ErrorBoundary";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Activity as Pulse, ArrowUp, Bell, CornerDownLeft, GitFork, MessagesSquare, Plus, Square, Trash2, X } from "lucide-react";
 import { effectivePico, type Activity, type SideChat as Thread, type SideAction, type SideProgress, type Watch } from "@shared/collaboration";
 import { formatBytes, formatCost, formatTokens } from "@shared/format";
@@ -101,7 +105,58 @@ function Diagnostics({ info, watch, open }: { open: boolean; info?: Activity; wa
   );
 }
 
-export function SideChat({ session, opening, close }: { session: SessionSummary; opening: SideOpen | null; close: () => void }) {
+type Dock = { session: SessionSummary; opening: SideOpen | null; close: () => void };
+type Panel = { id: string; target: HTMLElement; opening: SideOpen | null; close: () => void };
+type Job = "working" | "approval" | "done" | "failed";
+export const useSideJobs = create<{ panel?: Panel; jobs: Record<string, Job>; resume?: string }>(() => ({ jobs: {} }));
+function mark(id: string, state?: Job) {
+  useSideJobs.setState((s) => {
+    const jobs = { ...s.jobs };
+    if (state) jobs[id] = state;
+    else delete jobs[id];
+    return { jobs };
+  });
+}
+export function showJob(id: string) {
+  const ui = useUi.getState();
+  ui.navigate({ kind: "session", id });
+  ui.setSessionTab(id, "chat");
+  useSideJobs.setState({ resume: id });
+}
+// The request owner stays mounted when the session view is replaced.
+export function SideChat({ session, opening, close }: Dock) {
+  const slot = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const target = slot.current!.parentElement!;
+    useSideJobs.setState({ panel: { id: session.id, target, opening, close } });
+    return () => useSideJobs.setState({ panel: undefined });
+  }, [session.id, opening]);
+  return <span hidden ref={slot} />;
+}
+export function SideHost() {
+  const { panel, jobs } = useSideJobs();
+  const sessions = useApp((s) => s.sessions);
+  useEffect(
+    () => () => {
+      useSideJobs.setState({ jobs: {}, panel: undefined, resume: undefined });
+    },
+    [],
+  );
+  return (
+    <div className="side-jobs">
+      {sessions
+        .filter((s) => s.id === panel?.id || jobs[s.id])
+        .map((s) => (
+          <ErrorBoundary key={s.id} label="side chat">
+            <SideOwner session={s} panel={panel?.id === s.id ? panel : undefined} />
+          </ErrorBoundary>
+        ))}
+    </div>
+  );
+}
+function SideOwner({ session, panel }: { session: SessionSummary; panel?: Panel }) {
+  const opening = panel?.opening,
+    close = () => panel?.close();
   const sessionId = session.id;
   const prefs = useCollaboration((x) => x.data);
   const profileId = prefs?.profileId;
@@ -261,7 +316,11 @@ export function SideChat({ session, opening, close }: { session: SessionSummary;
     const el = scroll.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [current, pending, visible, partial, approval]);
-  if (!visible) return null;
+  useEffect(() => {
+    if (pending) mark(sessionId, approval ? "approval" : "working");
+    else if (visible) mark(sessionId);
+    else if (useSideJobs.getState().jobs[sessionId]) mark(sessionId, error ? "failed" : "done");
+  }, [visible, !!pending, !!approval, !!error, sessionId]);
   const navigate = useUi.getState();
   const add = (answer: string) => {
     useChat.getState().appendToEditor(sessionId, answer);
@@ -283,7 +342,9 @@ export function SideChat({ session, opening, close }: { session: SessionSummary;
     if (!id) return;
     request.current = null;
     setText(pending);
+    setApproval(undefined);
     setPending("");
+    if (!visible) mark(sessionId);
     await act({ kind: "cancel", requestId: id }).catch(() => undefined);
   };
   const remove = async () => {
@@ -308,7 +369,27 @@ export function SideChat({ session, opening, close }: { session: SessionSummary;
     const r = await call("side:chat", { sessionId, profileId: profileId!, action: { kind: "promote", id: active } });
     if (r?.promoted) navigate.navigate({ kind: "session", id: r.promoted });
   };
-  return (
+  if (!visible || !panel) {
+    if (!useSideJobs.getState().jobs[sessionId] && !pending) return null;
+    return (
+      <div className="row side-job">
+        <button className="btn sm grow" onClick={() => showJob(sessionId)}>
+          <span className="ellipsis">Side chat · {session.title}</span>
+          <b>{pending ? (approval ? "Needs input" : "Working") : error ? "Failed" : "Finished"}</b>
+        </button>
+        {pending ? (
+          <button className="btn sm" onClick={() => void stop()}>
+            Cancel side request
+          </button>
+        ) : (
+          <button className="icon-btn sm" aria-label="Dismiss side status" onClick={() => mark(sessionId)}>
+            <X size={14} />
+          </button>
+        )}
+      </div>
+    );
+  }
+  return createPortal(
     <aside
       aria-label="Side chat"
       className="side-chat"
@@ -556,6 +637,7 @@ export function SideChat({ session, opening, close }: { session: SessionSummary;
           )}
         </div>
       )}
-    </aside>
+    </aside>,
+    panel.target,
   );
 }

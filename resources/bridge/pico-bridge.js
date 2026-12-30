@@ -209,7 +209,21 @@ function summarizeArgs(toolName, input) {
 	const s = JSON.stringify(input);
 	return s.length > 400 ? `${s.slice(0, 400)}…` : s;
 }
+function declaredPrices() {
+	const prices = /* @__PURE__ */ new Map();
+	try {
+		const dir = process.env.PI_CODING_AGENT_DIR;
+		if (!dir) return prices;
+		const doc = JSON.parse(readFileSync(join(dir, "models.json"), "utf8"));
+		for (const [provider, entry] of Object.entries(doc.providers ?? {})) {
+			const models = entry?.models;
+			if (Array.isArray(models)) for (const model of models) prices.set(provider + "/" + model.id, typeof model.cost?.input === "number" && typeof model.cost.output === "number");
+		}
+	} catch {}
+	return prices;
+}
 function picoBridge(pi) {
+	const prices = declaredPrices();
 	let mode = "unknown";
 	let busy = false;
 	let aborted = false;
@@ -380,6 +394,7 @@ function picoBridge(pi) {
 			requestStart: requestStart ?? m.timestamp ?? endAt,
 			firstTokenAt,
 			endAt,
+			priceKnown: prices.get(m.provider + "/" + m.model) ?? true,
 			usage: m.usage ?? {
 				input: 0,
 				output: 0,

@@ -72,6 +72,7 @@ export interface SessionGroup {
   members: string[];
 }
 export type AuditItem = {
+  deliveryId?: string;
   at: number;
   approval?: "once" | "auto";
   undoIdle?: { from: number; to: number };
@@ -90,6 +91,7 @@ export type Collaboration = {
 };
 export type GroupChange =
   | { kind: "create"; name: string; sessionId?: string }
+  | { kind: "moveMany"; id: string | null; sessionIds: string[] }
   | { kind: "move"; id: string | null; sessionId: string; before?: string }
   | { kind: "group"; id: string; patch: Partial<Pick<SessionGroup, "name" | "color" | "icon" | "collapsed" | "pinned">> }
   | { kind: "remove"; id: string }
@@ -135,6 +137,12 @@ export function moveGroup(groups: SessionGroup[], change: GroupChange, newId: st
   }
   const g = list.find((x) => x.id === change.id);
   if (!g && change.id !== null) throw Error("Group no longer exists.");
+  if (change.kind === "moveMany") {
+    const ids = new Set(change.sessionIds);
+    for (const x of list) x.members = x.members.filter((m) => !ids.has(m));
+    g?.members.push(...ids);
+    return list;
+  }
   if (change.kind === "move") {
     if (change.sessionId === change.before) return list;
     for (const x of list) x.members = x.members.filter((m) => m !== change.sessionId);
@@ -165,11 +173,13 @@ export function moveImpacts(p: Collaboration, changes: GroupChange, sessions: Se
   const next = { ...p, groups: moveGroup(p.groups, changes, "_new") };
   const changed: string[] = [];
   const affected =
-    changes.kind === "remove"
-      ? (p.groups.find((g) => g.id === changes.id)?.members ?? [])
-      : "sessionId" in changes && changes.sessionId
-        ? [changes.sessionId]
-        : [];
+    changes.kind === "moveMany"
+      ? changes.sessionIds
+      : changes.kind === "remove"
+        ? (p.groups.find((g) => g.id === changes.id)?.members ?? [])
+        : "sessionId" in changes && changes.sessionId
+          ? [changes.sessionId]
+          : [];
   if (!affected.length) return changed;
   const ids = new Set(affected);
   const moved = sessions.filter((s) => ids.has(s.id));

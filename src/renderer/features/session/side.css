@@ -1,3 +1,19 @@
+.side-jobs {
+  max-height: 24vh;
+  overflow: auto;
+  flex: none;
+}
+.side-job {
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.side-job button {
+  min-width: 0;
+}
+.side-job b {
+  color: var(--accent-text);
+}
 .session-panes {
   position: relative;
   display: flex;

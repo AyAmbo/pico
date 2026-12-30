@@ -32,6 +32,7 @@ import { PiUpdater } from "./pi/updater";
 import { PolicyService } from "./policy/policy-service";
 import { ProfileService } from "./profiles/profile-service";
 import { containerName } from "./sessions/launch";
+import { Stashes } from "./sessions/stashes";
 import { sessionPaths } from "./sessions/layout";
 import { SessionStore } from "./sessions/session-store";
 import { SideChats } from "./sessions/side-chat";
@@ -287,9 +288,14 @@ export class Services {
     this.send("app:state", await this.appState());
   }
 
+  readonly stashes = new Stashes();
   updateSettings(patch: Partial<AppSettings>): AppSettings {
     const allowed: (keyof AppSettings)[] = [
       "theme",
+      "appearance",
+      "bindings",
+      "delivery",
+      "persistStashes",
       "hardwareAcceleration",
       "lightShade",
       "darkShade",
@@ -312,6 +318,16 @@ export class Services {
       const id = this.activeProfile()?.id;
       if (!id || !Object.hasOwn(patch.cleanupByProfile, id)) throw Error("Profile changed. Reopen Sessions settings.");
       clean.cleanupByProfile = { ...this.settings.get().cleanupByProfile, [id]: patch.cleanupByProfile[id]! };
+    }
+    if (typeof clean.persistStashes === "boolean" && clean.persistStashes !== this.settings.get().persistStashes) {
+      for (const profile of this.profiles.list()) {
+        const dir = this.profiles.dir(profile);
+        this.stashes.setPersistent(
+          dir,
+          new SessionStore(dir).list().map((s) => s.id),
+          clean.persistStashes,
+        );
+      }
     }
     const next = this.settings.update(clean);
     if (clean.cleanupByProfile) this.sessions.scheduleCleanup(0);
@@ -559,18 +575,12 @@ export class Services {
 
   // ------------------------------------------------------------------ files
 
-  fileRoots(sessionId: string): FileRoot[] {
-    const c = this.sessions.controller(sessionId);
-    const policy = this.policy.effective(this.sessions.activeProfileDir, c.meta);
+  fileRoots(sessionId: string, meta: SessionMeta = this.sessions.controller(sessionId).meta): FileRoot[] {
+    const policy = this.policy.effective(this.sessions.activeProfileDir, meta);
     const pid = this.activeProfile()?.id ?? "";
     const ws = sessionPaths(this.sessions.activeProfileDir, sessionId).workspace;
     if (existsSync(ws)) assertContainedDir(ws, this.sessions.activeProfileDir);
-    return this.files.roots(
-      policy,
-      sessionPaths(this.sessions.activeProfileDir, sessionId).workspace,
-      c.meta.runtime === "container",
-      scopesFor(pid, sessionId),
-    );
+    return this.files.roots(policy, sessionPaths(this.sessions.activeProfileDir, sessionId).workspace, meta.runtime === "container", scopesFor(pid, sessionId));
   }
 
   dataDirReal(): string {

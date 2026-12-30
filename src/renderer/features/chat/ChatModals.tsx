@@ -1,3 +1,5 @@
+import { binding, commands, commandIds } from "@shared/appearance";
+import { useSettings } from "../../stores/app";
 import { useEffect, useMemo, useState } from "react";
 import { GitBranch, Keyboard, ListTree, ScrollText } from "lucide-react";
 import type { PiModel, SessionEntry, SessionSummary } from "@shared/types";
@@ -46,6 +48,11 @@ export function ModelModal({ sessionId, onClose }: { sessionId: string; onClose:
             >
               <span className="grow ellipsis">
                 <b>{m.name ?? m.id}</b> <span className="muted">{m.provider}</span>
+                <small className="muted" style={{ display: "block", whiteSpace: "normal" }}>
+                  Configured {m.reasoning ? " · Reasoning" : ""}
+                  {m.input?.includes("image") ? " · Vision" : ""}
+                  {m.contextWindow ? " · " + formatTokens(m.contextWindow) + " context" : ""}
+                </small>
               </span>
               {m.contextWindow && <span className="muted">{formatTokens(m.contextWindow)} ctx</span>}
             </button>
@@ -229,8 +236,8 @@ export function SessionInfoModal({ session, onClose }: { session: SessionSummary
 }
 
 export const HOTKEYS: [string, string][] = [
-  ["Enter", "Send (steer while the agent is running)"],
-  ["Alt+Enter", "Queue as follow-up (delivered when the agent finishes)"],
+  ["Enter", "Send with preferred delivery"],
+  ["Alt+Enter", "Use alternate delivery while working"],
   ["Shift+Enter", "New line"],
   ["Esc", "Interrupt the agent (queued messages return to the composer)"],
   ["Esc Esc", "Open the session tree (empty composer)"],
@@ -240,23 +247,19 @@ export const HOTKEYS: [string, string][] = [
   ["/", "Commands, prompt templates and skills"],
   ["@", "Mention a file"],
   ["!cmd / !!cmd", "Run a shell command (!! keeps output out of the context)"],
-  ["Ctrl+N", "New session"],
-  ["Ctrl+K", "Search sessions"],
-  ["Ctrl+B", "Toggle sidebar"],
-  ["Ctrl+J", "Toggle chat / terminal view"],
   ["Ctrl+Shift+F", "Search prompts in this conversation"],
   ["Alt+↑ / ↓", "Jump to previous or next prompt"],
   ["Ctrl+Shift+R", "Reopen the window without stopping agents"],
-  ["Ctrl+, ", "Settings"],
-  ["Ctrl + / Ctrl − / Ctrl 0", "Zoom in / out / reset"],
 ];
 
 export function HotkeysModal({ onClose }: { onClose: () => void }) {
+  const settings = useSettings();
+  const keys = commandIds.map((id) => [binding(id, settings?.bindings), commands[id][0]]).filter(([k]) => k);
   return (
     <Modal title="Keyboard shortcuts" icon={<Keyboard size={18} />} onClose={onClose}>
       <table className="table">
         <tbody>
-          {HOTKEYS.map(([k, v]) => (
+          {[...keys, ...HOTKEYS].map(([k, v]) => (
             <tr key={k}>
               <td style={{ width: 170 }}>
                 <kbd>{k}</kbd>

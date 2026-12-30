@@ -175,6 +175,19 @@ export class FileService {
     }
   }
 
+  async bytes(root: FileRoot, rel: string, limit: number) {
+    const f = await this.openVerified(root, rel, false);
+    try {
+      const size = fstatSync(f.fd).size;
+      if (size > limit) throw Error("Too large for summary.");
+      const buf = Buffer.alloc(size);
+      const bytes = readSync(f.fd, buf, 0, size, 0);
+      return buf.subarray(0, bytes);
+    } finally {
+      closeSync(f.fd);
+    }
+  }
+
   /** For display / reveal only (not used for reads or writes). */
   async resolveInside(root: FileRoot, rel: string): Promise<string> {
     const o = await this.openVerified(root, rel, false).catch(() => this.openVerified(root, rel, true));
@@ -224,7 +237,7 @@ export class FileService {
         n += r;
       }
       const slice = buf.subarray(0, n);
-      const binary = slice.includes(0);
+      const binary = slice.includes(0) || (size <= MAX_READ && !Buffer.from(slice.toString("utf8")).equals(slice));
       return { text: binary ? null : slice.toString("utf8"), size, binary, truncated: size > MAX_READ };
     } finally {
       closeSync(f.fd);
@@ -250,7 +263,7 @@ export class FileService {
       if (st) {
         const src = openSync(dest, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
         try {
-          if (previous == null || !fstatSync(src).isFile() || fstatSync(src).size > MAX_READ || readFileSync(src, "utf8") !== previous)
+          if (previous == null || !fstatSync(src).isFile() || fstatSync(src).size > MAX_READ || !readFileSync(src).equals(Buffer.from(previous)))
             throw Error("File changed. Read it again first.");
         } finally {
           closeSync(src);

@@ -1,3 +1,5 @@
+import { FileLink } from "../files/Review";
+import { fileReference } from "@shared/review";
 import { ChatImage } from "./ChatImage";
 import { memo, useState, type ReactNode } from "react";
 import { useUi } from "../../stores/ui";
@@ -41,9 +43,27 @@ export function CopyButton({ text, label = "Copy" }: { text: string; label?: str
 const pageLink = /^pico:\/\/open\/(container|permissions|access|files|templates)$/;
 const sessionLink = /^pico:\/\/session\/([\w-]+)$/;
 function urlTransform(url: string) {
-  return pageLink.test(url) || sessionLink.test(url) ? url : defaultUrlTransform(url);
+  return fileReference(url) || pageLink.test(url) || sessionLink.test(url) ? url : defaultUrlTransform(url);
+}
+// Link bare file locations in prose only. Leave commands, URLs and fenced code untouched.
+function locations(node: ReactNode): ReactNode {
+  if (Array.isArray(node)) return node.map(locations);
+  if (typeof node !== "string" || (!node.includes("/") && !node.includes(":"))) return node;
+  const pattern =
+    /(?:^|(?<=\s|\())(?:(?:\/workspace\/|\/grants\/|\.\/|[\w.-]+\/)[\w./-]*[\w-](?::\d+(?::\d+)?|#L\d+)?|[\w.-]+\.[\w-]+(?::\d+(?::\d+)?|#L\d+))(?=$|[\s,.)\]])/g;
+  const out: ReactNode[] = [];
+  let last = 0;
+  for (const match of node.matchAll(pattern)) {
+    const path = match[0];
+    if (!fileReference(path) || (!path.includes(".") && !path.startsWith("/") && !path.includes(":"))) continue;
+    out.push(node.slice(last, match.index), <FileLink key={match.index} path={path} />);
+    last = match.index + path.length;
+  }
+  return last ? [...out, node.slice(last)] : node;
 }
 const components: Components = {
+  p: ({ children }) => <p>{locations(children)}</p>,
+  li: ({ children, ...props }) => <li className={props.className}>{locations(children)}</li>,
   pre({ children }) {
     const child = Array.isArray(children) ? children[0] : children;
     const className = (child as { props?: { className?: string } } | undefined)?.props?.className ?? "";
@@ -59,7 +79,18 @@ const components: Components = {
       </div>
     );
   },
+  code({ children, className }) {
+    const value = typeof children === "string" ? children : "";
+    if (!className && value && !/\s/.test(value) && /(?:\/|\.\w{1,12}(?::\d+|#L\d+)?$)/.test(value) && fileReference(value))
+      return (
+        <code>
+          <FileLink path={value} />
+        </code>
+      );
+    return <code className={className}>{children}</code>;
+  },
   a({ href, children }) {
+    if (href && !href.startsWith("#") && fileReference(href)) return <FileLink path={href}>{textOfNode(children) || href}</FileLink>;
     const target = pageLink.exec(href ?? "")?.[1],
       sessionId = sessionLink.exec(href ?? "")?.[1];
     if (target || sessionId)
@@ -109,9 +140,15 @@ const remark = [remarkGfm, remarkMath];
 const rehype = [rehypeKatex, [rehypeHighlight, { detect: false, ignoreMissing: true }]] as never;
 
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
+  const math = useApp((s) => s.state?.settings.appearance.math !== false);
   return (
     <div className="md">
-      <ReactMarkdown urlTransform={urlTransform} remarkPlugins={remark} rehypePlugins={rehype} components={components}>
+      <ReactMarkdown
+        urlTransform={urlTransform}
+        remarkPlugins={math ? remark : [remarkGfm]}
+        rehypePlugins={math ? rehype : ([[rehypeHighlight, { detect: false, ignoreMissing: true }]] as never)}
+        components={components}
+      >
         {text}
       </ReactMarkdown>
     </div>

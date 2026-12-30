@@ -1,3 +1,5 @@
+import { reportedEdits } from "@shared/review";
+import { FileLink } from "../files/Review";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, ChevronDown, ChevronRight, ChevronUp, List } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
@@ -242,6 +244,7 @@ export function Timeline({
     const top = nodeInView(el);
     if (top?.dataset.row) setTarget({ key: top.dataset.row, offset: top.getBoundingClientRect().top - el.getBoundingClientRect().top });
   };
+  const edits = useMemo(() => reportedEdits(items), [items]);
   const rowContent = (index: number, y?: number) => {
     const item = rows[index]!;
     return (
@@ -254,7 +257,20 @@ export function Timeline({
         style={y != null ? { position: "absolute", top: 0, width: "100%", transform: `translateY(${y}px)` } : undefined}
       >
         {item.kind !== "fold" ? (
-          render(item)
+          <>
+            {render(item)}
+            {edits.has(item.key) && (
+              <details className="reported">
+                <summary>Reported edits · {edits.get(item.key)!.size}</summary>
+                <p>Successful edit and write tools only. Open the current file below.</p>
+                {Array.from(edits.get(item.key)!, (path) => (
+                  <div key={path}>
+                    <FileLink path={path} />
+                  </div>
+                ))}
+              </details>
+            )}
+          </>
         ) : (
           <button
             className="turn-fold"

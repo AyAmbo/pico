@@ -95,6 +95,7 @@ function cacheSavings(m: AssistantMetric): number | null {
 }
 
 export interface Aggregate {
+  unpriced: number;
   turns: number;
   inputTokens: number;
   outputTokens: number;
@@ -123,6 +124,10 @@ export function median(xs: number[]): number | null {
   return s.length % 2 ? (s[mid] as number) : ((s[mid - 1] as number) + (s[mid] as number)) / 2;
 }
 
+function priced(m: AssistantMetric) {
+  const total = m.usage.cost?.total;
+  return m.priceKnown !== false && typeof total === "number" && Number.isFinite(total) && (m.priceKnown === true || total > 0);
+}
 export function aggregate(records: MetricRecord[]): Aggregate {
   const assistants = records.filter((r): r is AssistantMetric => r.type === "assistant");
   const a = assistants.map(deriveMetric);
@@ -130,11 +135,13 @@ export function aggregate(records: MetricRecord[]): Aggregate {
   const ttfts = a.map((d) => d.ttftMs).filter((x): x is number => x != null);
   const tps = a.map((d) => d.outputTps).filter((x): x is number => x != null);
   const reads = a.map((d) => d.readTps).filter((x): x is number => x != null);
-  const savings = assistants.map(cacheSavings).filter((value): value is number => value != null);
-  const cost = a.reduce((s, d) => s + d.cost, 0);
-  const costByType = costKinds.map((kind) => assistants.reduce((sum, r) => sum + (r.usage.cost?.[kind] ?? 0), 0));
+  const known = assistants.filter(priced);
+  const savings = known.map(cacheSavings).filter((value): value is number => value != null);
+  const cost = known.reduce((s, d) => s + d.usage.cost!.total, 0);
+  const costByType = costKinds.map((kind) => known.reduce((sum, r) => sum + (r.usage.cost?.[kind] ?? 0), 0));
   return {
     turns: a.length,
+    unpriced: assistants.length - known.length,
     inputTokens: a.reduce((s, d) => s + d.inputTokens, 0),
     outputTokens: a.reduce((s, d) => s + d.outputTokens, 0),
     cacheRead: a.reduce((s, d) => s + d.cacheRead, 0),

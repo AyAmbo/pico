@@ -1,3 +1,5 @@
+import { FileLink } from "../files/Review";
+import { useCollaboration } from "../../stores/collaboration";
 import { ToolDuration } from "./Timing";
 import { openSide } from "../session/side";
 import { MessagesSquare } from "lucide-react";
@@ -162,6 +164,33 @@ function useDisclosure(key?: string) {
 
 // ---------------------------------------------------------------- tool card
 
+function Delivery({ target, result }: { target: string; result?: PiMessage }) {
+  const route = useUi((s) => s.route);
+  const sessions = useApp((s) => s.sessions);
+  const source = sessions.find((x) => route.kind === "session" && x.id === route.id);
+  const recipient = sessions.find((x) => x.id === target);
+  const parent = sessions.find((x) => x.id === source?.parentId);
+  const receipt = safeParse(result ? textOf(result.content) : "");
+  const status = useCollaboration((s) =>
+    receipt?.deliveryId ? s.data?.audit.find((e) => e.deliveryId === receipt.deliveryId && e.from === source?.id && e.to === target) : undefined,
+  );
+  const label = result?.isError ? "Not delivered" : (status?.detail ?? (typeof receipt?.status === "string" ? receipt.status : "Sending"));
+  return (
+    <div className="row wrap" style={{ padding: "5px 12px", fontSize: 12, overflowWrap: "anywhere" }}>
+      {parent && <span className="muted">Parent · {parent.title}</span>}
+      <span>
+        {source?.title} → {recipient?.title ?? target}
+      </span>
+      <b>{label}</b>
+      {status && <time>{new Date(status.at).toLocaleString()}</time>}
+      {recipient && (
+        <button className="btn xs" onClick={() => useUi.getState().navigate({ kind: "session", id: target })}>
+          View session
+        </button>
+      )}
+    </div>
+  );
+}
 export function ToolCard({
   startedAt,
   toolId,
@@ -198,8 +227,10 @@ export function ToolCard({
         <ToolDuration startedAt={running ? startedAt : undefined} duration={result?.durationMs} toolId={toolId} />
         <ChevronDown size={14} className={`chev${open ? " open" : ""}`} />
       </button>
+      {name === "pico_send" && typeof a.target === "string" && <Delivery target={a.target} result={result} />}
       {showBody && (
         <div className="tool-body">
+          {typeof a.path === "string" && <FileLink path={a.path + (typeof a.offset === "number" ? ":" + a.offset : "")} />}
           {edits ? (
             <DiffView edits={edits} />
           ) : name === "write" && typeof a.content === "string" ? (
@@ -391,7 +422,7 @@ export const UserMessage = memo(function UserMessage({
           />
           <div className="row" style={{ justifyContent: "flex-end" }}>
             <span className="muted grow" style={{ fontSize: 12 }}>
-              Sends as a new branch — the original stays available.
+              Creates a conversation branch. Files keep their current contents.
             </span>
             <button className="btn sm" onClick={() => setEditing(false)}>
               Cancel
@@ -431,7 +462,7 @@ export const UserMessage = memo(function UserMessage({
           {siblings && onSwitchBranch && <BranchSwitcher siblings={siblings} onSwitch={onSwitchBranch} disabled={busy} />}
           <button
             className="icon-btn sm"
-            title="Edit & resend (new branch)"
+            title="Edit conversation on a new branch · files stay as they are"
             aria-label="Edit message"
             disabled={busy}
             onClick={() => (setDraft(text), setEditing(true))}
@@ -443,7 +474,12 @@ export const UserMessage = memo(function UserMessage({
               <Trash2 size={14} />
             </button>
           )}
-          <button className="icon-btn sm" title="Fork into a new session from here" aria-label="Fork from here" onClick={() => onFork?.(entry)}>
+          <button
+            className="icon-btn sm"
+            title="Fork here with a copy of the current workspace · linked folders stay shared"
+            aria-label="Fork from here"
+            onClick={() => onFork?.(entry)}
+          >
             <GitFork size={14} />
           </button>
           <button className={`icon-btn sm${raw ? " active" : ""}`} title="Show exact stored text" aria-label="Toggle raw text" onClick={() => setRaw(!raw)}>
@@ -588,7 +624,12 @@ export const AssistantMessage = memo(function AssistantMessage({
                 <Trash2 size={14} />
               </button>
             )}
-            <button className="icon-btn sm" title="Fork into a new session at this answer" aria-label="Fork at this answer" onClick={() => onFork?.(entry)}>
+            <button
+              className="icon-btn sm"
+              title="Fork here with a copy of the current workspace · linked folders stay shared"
+              aria-label="Fork at this answer"
+              onClick={() => onFork?.(entry)}
+            >
               <GitFork size={14} />
             </button>
           </div>
@@ -693,7 +734,7 @@ export function BranchSummaryItem({ summary }: { summary: string }) {
 export function CustomItem({ text, customType }: { text: string; customType: string }) {
   return (
     <div className="msg custom">
-      <div className="custom-tag">{customType}</div>
+      <div className="custom-tag">{customType.startsWith("pico · ") ? "Delivered · " + customType.slice(7) + " → this session" : customType}</div>
       <Markdown text={text} />
     </div>
   );

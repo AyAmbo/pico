@@ -102,7 +102,7 @@ try {
     await page.locator(".s-tabs").getByRole("button", { name, exact: true }).click();
     if (name === "Files") {
       await page.locator(".file-row").filter({ hasText: "sample-file.txt" }).click();
-      await page.locator(".files-preview pre").filter({ hasText: "Kept in the workspace." }).waitFor();
+      await page.locator(".files-preview .source-lines").filter({ hasText: "Kept in the workspace." }).waitFor();
     }
   }
   for (const [uiScale, theme] of [

@@ -32,6 +32,9 @@ const tokenSeries = [
   { label: "Output", color: SERIES[1] },
 ];
 const percent = (ratio: number | null) => (ratio == null ? "–" : `${(ratio * 100).toFixed(1)}%`);
+function costLabel(a: ReturnType<typeof aggregate>) {
+  return a.unpriced === a.turns ? "Unavailable" : formatCost(a.cost) + (a.unpriced ? " (partial)" : "");
+}
 const emptyMetrics: MetricRecord[] = [];
 
 function MetricsBody({ records: allRecords, showSessions }: { records: Rec[]; showSessions: boolean }) {
@@ -157,11 +160,13 @@ function MetricsBody({ records: allRecords, showSessions }: { records: Rec[]; sh
           <Stat label="Cache hit rate" value={percent(cacheHitRate(agg))} sub={`${formatTokens(agg.cacheRead)} input tokens read from cache`} />
           <Stat
             label="Estimated API cost"
-            value={formatCost(agg.cost)}
+            value={costLabel(agg)}
             sub={
-              agg.cacheSavings == null
-                ? "Cache savings unavailable"
-                : `${formatCost(Math.abs(agg.cacheSavings))} estimated cache ${agg.cacheSavings < 0 ? "premium" : "savings"}`
+              agg.unpriced
+                ? agg.unpriced + " answers without known prices"
+                : agg.cacheSavings == null
+                  ? "Cache savings unavailable"
+                  : `${formatCost(Math.abs(agg.cacheSavings))} estimated cache ${agg.cacheSavings < 0 ? "premium" : "savings"}`
             }
           />
         </div>
@@ -216,6 +221,33 @@ function MetricsBody({ records: allRecords, showSessions }: { records: Rec[]; sh
           )}
         </div>
       </div>
+      {!!providers.length && (
+        <section className="card" aria-label="Provider totals">
+          <h3>Provider totals</h3>
+          <p className="sub">All providers for this period. Select a provider to filter. Partial costs include only known prices.</p>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,210px),1fr))", gap: 10 }}>
+            {providers.map((name) => {
+              const a = aggregate(allRecords.filter((r) => r.type === "assistant" && r.provider === name));
+              return (
+                <button
+                  key={name}
+                  className="provider-total"
+                  aria-pressed={name === selectedProvider}
+                  onClick={() => setProvider(name === selectedProvider ? "" : name)}
+                >
+                  <strong>{name}</strong>
+                  <span>
+                    {a.turns} answers · {costLabel(a)}
+                  </span>
+                  <span>
+                    {formatTokens(a.inputTokens)} in · {formatTokens(a.outputTokens)} out · {formatTokens(a.cacheRead + a.cacheWrite)} cache
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
       <section className="card model-comparison" aria-label="Models">
         <h3>Models</h3>
         <p className="sub">
@@ -244,7 +276,7 @@ function MetricsBody({ records: allRecords, showSessions }: { records: Rec[]; sh
                   a.avgOutputTps ? Math.round(a.avgOutputTps) : "–",
                   formatTokens(a.inputTokens + a.cacheRead + a.cacheWrite + a.outputTokens),
                   percent(cacheHitRate(a)),
-                  formatCost(a.cost),
+                  costLabel(a),
                   formatDuration(estimateTtft(fit, 10_000)),
                 ];
                 return (
@@ -316,7 +348,7 @@ function MetricsBody({ records: allRecords, showSessions }: { records: Rec[]; sh
                       <td>{s.title}</td>
                       <td className="num">{s.agg.turns}</td>
                       <td className="num">{formatTokens(s.agg.inputTokens + s.agg.cacheRead + s.agg.cacheWrite + s.agg.outputTokens)}</td>
-                      <td className="num">{formatCost(s.agg.cost)}</td>
+                      <td className="num">{costLabel(s.agg)}</td>
                     </tr>
                   ))}
                 </tbody>

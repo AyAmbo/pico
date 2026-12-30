@@ -19,6 +19,8 @@ All agent-facing Pico features start off. Under **Pico**, choose what the agent 
 - **Other sessions** controls outgoing discovery, reading visible conversation text, communication and management of model, reasoning level and idle timeout. Set a rule for a session, a named group, the current group or the entire profile. The first matching scope in that order wins. Each rule covers all four actions. Session-specific lists replace the inherited list.
 - **Activity** records requests and settings changes. You can undo the latest recorded idle-timeout change if the value is still current. **Pause all Pico access** suspends the agent’s Pico capabilities while keeping your choices.
 
+To review requests, open **Permissions → Pico → Show activity**. Check the requesting session, destination and outcome. A message accepted for delivery may still be waiting for the recipient to finish working.
+
 ## Messaging
 
 For two-way cooperation, give each agent **Communicate** access to the other. A recipient must be running. Busy recipients receive queued messages after their current run. Pico asks before sending across different environments or to an agent with extra access. Stopping either session, aborting its run or revoking access cancels pending delivery.

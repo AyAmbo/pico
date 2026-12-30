@@ -553,6 +553,31 @@ export class SessionService {
     if (runtime === "host" && !this.d.settings().allowHostSessions) throw new Error("Host sessions are disabled in Settings.");
     const meta = newSessionMeta(newId(), runtime, input.title);
     if (runtime === "container") meta.template = new TemplateStore(this.profileDir).get(input.templateId);
+    if (input.like) {
+      if (runtime !== "container") throw Error("Choose an isolated session.");
+      const like = input.like,
+        source = this.controller(like.id),
+        ctx = this.ctx();
+      const policy = this.d.policy.effective(ctx.profileDir, source.meta);
+      if (like.model) meta.initialSelection = source.selectionForCopy();
+      if (like.template && source.meta.template) meta.template = structuredClone(source.meta.template);
+      if (like.network) {
+        const { cpus, memoryMb, pidsLimit, env, idleStopMinutes, ...network } = this.d.policy.containerEffective(ctx.profileDir, source.meta);
+        meta.containerOverride = structuredClone(network);
+      }
+      // Every folder is separately opted into, including inherited profile grants.
+      const active = this.d.policy.activeGrants(policy, scopesFor(ctx.profileId, like.id));
+      const grantsAdded = like.folders.map((f) => {
+        const g = active.find((g) => g.id === f.id && g.mode === f.mode && g.canonical === f.hostPath);
+        if (!g) throw Error("Folder access changed. Review the folders again.");
+        return approve(
+          { id: newId(), name: g.name, hostPath: f.hostPath, mode: f.mode, addedAt: new Date().toISOString() },
+          sessionScope(ctx.profileId, meta.id),
+        );
+      });
+      meta.policyOverride = { grantsRemoved: this.d.policy.defaults(ctx.profileDir).grants.map((g) => g.id), grantsAdded };
+      if (like.tools) meta.policyOverride.tools = structuredClone(policy.tools);
+    }
     if (runtime === "host") meta.hostApproval = signHostSession(sessionScope(this.ctx().profileId, meta.id));
     if (input.prompt) meta.title = autoTitle(input.prompt);
     if (prepare) {

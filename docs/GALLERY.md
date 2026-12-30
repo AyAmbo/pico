@@ -28,6 +28,12 @@ Open an image to see it at full size. The examples use disposable profiles, a mo
 | ![Files in a session workspace](screenshots/files.png) | ![Commands, results and answer timings in chat](screenshots/chat-tools.png) |
 | Inspect files in the workspace or a shared folder. | Open a call to check its arguments and output. |
 
+### [Review a file from chat](WORKSPACE.md)
+
+![A link in chat opens notes.md with line three highlighted](screenshots/review.png)
+
+Search the file, quote lines into your draft or open it in Files. The session can stay stopped.
+
 ## Providers and models
 
 ![Editing the context window and image input for one of two model variants](screenshots/providers.png)
@@ -81,10 +87,16 @@ Use separate tunnels for private servers while the primary VPN handles internet 
 
 ## Profiles and appearance
 
-| [Profiles](GETTING_STARTED.md#move-a-profile) | [Appearance](FAQ.md#can-i-save-gpu-memory-for-a-local-model) |
+| [Profiles](GETTING_STARTED.md#move-a-profile) | [Appearance](WORKSPACE.md#appearance-and-commands) |
 | --- | --- |
-| ![Profile management and import options](screenshots/profiles.png) | ![Theme, background shade and font settings](screenshots/settings-light.png) |
-| Keep projects, credentials and extensions separate. | Adjust the theme, text size and hardware acceleration. |
+| ![Profile management and import options](screenshots/profiles.png) | ![Six pairs of light and dark themes](screenshots/settings-light.png) |
+| Keep projects, credentials and extensions separate. | Choose light and dark palettes independently or create your own. |
+
+### [Create your own theme](WORKSPACE.md#appearance-and-commands)
+
+![The Studio theme pairs an orange light palette with a blue dark palette](screenshots/custom-theme.png)
+
+Switch palettes with **Ctrl+Alt+A**. **System** follows your desktop and keeps your choice for each mode.
 
 ### Session startup and cleanup
 

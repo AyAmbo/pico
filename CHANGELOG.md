@@ -2,6 +2,16 @@
 
 [pico home](README.md) · [Guides](docs/README.md) · [Screenshots](docs/GALLERY.md)
 
+## 0.1.28 · 30 December 2026
+
+**[Review work from chat](docs/WORKSPACE.md) and [customize pico](docs/WORKSPACE.md#appearance-and-commands).** Open a file at a cited line, quote an excerpt into a draft or inspect reported edits while pi stays stopped. Search commands with **Ctrl+Shift+P**.
+
+- Mix light and dark themes, follow the desktop, import or create palettes and choose fonts, motion and shortcuts.
+- Search files, preview Markdown, edit writable text with a check for newer changes and inspect tracked Git differences.
+- Filter sessions by activity, move or archive several at once and reuse a setup with separate confirmation for shared folders.
+- Review attachments, stash text, check large pastes and edit individual queued messages. Side requests keep running when switching sessions.
+- Check session access, active MCP tools, message delivery and change outcomes. Compare provider usage with unknown prices labeled separately.
+
 ## 0.1.27 · 30 December 2026
 
 **[Start pi on demand](docs/SESSIONS.md#starting-a-session).** Opening a chat now leaves a stopped or deleted container alone. Read history, browse files, adjust permissions, choose a model and thinking level or write a draft before starting pi.

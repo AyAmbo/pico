@@ -206,3 +206,25 @@
     width: auto;
   }
 }
+.provider-total {
+  display: grid;
+  gap: 4px;
+  text-align: left;
+  background: var(--bg);
+  color: var(--text-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  padding: 14px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.provider-total strong {
+  font-size: 15px;
+  color: var(--text);
+}
+.provider-total:hover,
+.provider-total[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}

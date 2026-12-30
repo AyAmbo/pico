@@ -193,6 +193,7 @@ export interface IpcRequests {
   "session:resume": [{ sessionId: string }, void];
   "session:bash": [{ sessionId: string; command: string; excludeFromContext: boolean; requestId: string }, { exitCode: number | null; output: string }];
   "session:uiResponse": [{ sessionId: string; requestId: string; response: ExtensionUiResponse }, void];
+  "session:mcp": [{ sessionId: string }, string[]];
   "session:models": [{ sessionId: string }, PiModel[]];
   "session:setModel": [{ sessionId: string; provider: string; modelId: string }, void];
   "session:cycleModel": [{ sessionId: string }, void];
@@ -210,6 +211,8 @@ export interface IpcRequests {
   "session:reload": [{ sessionId: string }, CommandResult];
   "session:stats": [{ sessionId: string }, Partial<LiveState>];
   "session:switchTranscript": [{ sessionId: string; transcript: string }, void];
+  "session:queueItem": [{ sessionId: string; key: string; previous: string; text: string | null }, void];
+  "session:stashes": [{ profileId: string; sessionId: string; items?: string[] }, string[]];
   "session:clearQueue": [{ sessionId: string }, { restored: string[] }];
   "session:terminalCommand": [{ sessionId: string; text: string }, CommandResult];
   "session:restartRuntime": [{ sessionId: string }, CommandResult];
@@ -227,6 +230,11 @@ export interface IpcRequests {
 
   "files:roots": [{ sessionId: string }, FileRoot[]];
   "files:list": [{ sessionId: string; rootId: string; rel: string }, FileNode[]];
+  "files:edit": [{ sessionId: string; rootId: string; rel: string; previous: string; text: string }, void];
+  "files:checkout": [
+    { sessionId: string; rootId: string },
+    { git: { branch: string; changed: string[]; checked: number; partial: boolean } | null; writers: string[] },
+  ];
   "files:read": [{ sessionId: string; rootId: string; rel: string }, { text: string | null; size: number; binary: boolean; truncated: boolean }];
   "files:upload": [{ sessionId: string; rootId: string; rel: string; sources: string[] }, CommandResult & { names?: string[] }];
   "files:delete": [{ sessionId: string; rootId: string; rel: string }, CommandResult];
@@ -253,6 +261,7 @@ export interface IpcRequests {
   "templates:default": [{ id: string }, void];
   "templates:delete": [{ id: string }, void];
   "templates:import": [{ path: string }, TemplateDraft];
+  "theme:export": [{ pair: import("./appearance").ThemePair }, boolean];
   "templates:export": [{ id: string }, boolean];
   "templates:build": [{ id: string; version: number } | { sessionId: string }, CommandResult];
   "session:template": [{ sessionId: string; id: string; version: number }, CommandResult];
@@ -384,6 +393,7 @@ export const IPC_REQUEST_CHANNELS = [
   "session:resume",
   "session:bash",
   "session:uiResponse",
+  "session:mcp",
   "session:models",
   "session:setModel",
   "session:cycleModel",
@@ -402,6 +412,8 @@ export const IPC_REQUEST_CHANNELS = [
   "session:stats",
   "session:switchTranscript",
   "session:clearQueue",
+  "session:queueItem",
+  "session:stashes",
   "session:terminalCommand",
   "session:restartRuntime",
   "session:approveHost",
@@ -417,6 +429,8 @@ export const IPC_REQUEST_CHANNELS = [
   "files:roots",
   "files:list",
   "files:read",
+  "files:edit",
+  "files:checkout",
   "files:upload",
   "files:delete",
   "files:mkdir",
@@ -439,6 +453,7 @@ export const IPC_REQUEST_CHANNELS = [
   "templates:default",
   "templates:delete",
   "templates:import",
+  "theme:export",
   "templates:export",
   "templates:build",
   "session:template",

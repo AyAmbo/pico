@@ -1,3 +1,4 @@
+import { Reader, Checkout, takeTarget, clearTarget } from "./Review";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronRight, Download, ExternalLink, File, FileText, Folder, FolderPlus, HardDrive, Lock, RefreshCw, Trash2, Upload } from "lucide-react";
 import type { FileNode, FileRoot, SessionSummary } from "@shared/types";
@@ -11,10 +12,24 @@ import "./files.css";
 export function FilesView({ session }: { session: SessionSummary }) {
   const sid = session.id;
   const [roots, setRoots] = useState<FileRoot[]>([]);
-  const [root, setRoot] = useState("workspace");
-  const [rel, setRel] = useState("");
+  const [target] = useState(() => takeTarget(sid));
+  const [root, setRoot] = useState(target?.root.id ?? "workspace");
+  const [rel, setRel] = useState(target?.rel.split("/").slice(0, -1).join("/") ?? "");
   const [nodes, setNodes] = useState<FileNode[] | null>(null);
-  const [preview, setPreview] = useState<{ node: FileNode; text: string | null; binary: boolean; truncated: boolean; size: number } | null>(null);
+  const [preview, setPreview] = useState<{ rel: string; name: string; line?: number }>();
+  const [revision, refreshGit] = useState(0);
+  const [linkTick, follow] = useState(0);
+  useEffect(() => {
+    function jump() {
+      const dest = takeTarget(sid);
+      if (!dest) return;
+      setRoot(dest.root.id);
+      setRel(dest.rel.split("/").slice(0, -1).join("/"));
+      follow((n) => n + 1);
+    }
+    window.addEventListener("pico-open-file", jump);
+    return () => window.removeEventListener("pico-open-file", jump);
+  }, [sid]);
   const [drag, setDrag] = useState(false);
 
   // Roots change with grants (session or inherited profile defaults): refresh on a short interval.
@@ -29,7 +44,7 @@ export function FilesView({ session }: { session: SessionSummary }) {
           if (!r.some((x) => x.id === rootRef.current)) {
             setRoot("workspace");
             setRel("");
-            setPreview(null);
+            setPreview(undefined);
           }
         })
         .catch(() => setRoots([]));
@@ -50,8 +65,10 @@ export function FilesView({ session }: { session: SessionSummary }) {
 
   useEffect(() => {
     void load();
-    setPreview(null);
-  }, [load]);
+    const next = takeTarget(sid);
+    setPreview(next ? { rel: next.rel, line: next.line, name: next.rel.split("/").pop() || next.root.label } : undefined);
+    clearTarget(sid);
+  }, [load, sid, linkTick]);
 
   // Refresh periodically while the agent works.
   useEffect(() => {
@@ -69,12 +86,7 @@ export function FilesView({ session }: { session: SessionSummary }) {
       setRel(n.rel);
       return;
     }
-    try {
-      const r = await invoke("files:read", { sessionId: sid, rootId: root, rel: n.rel });
-      setPreview({ node: n, ...r });
-    } catch (err) {
-      toast("error", "Cannot open file", (err as Error).message);
-    }
+    setPreview({ rel: n.rel, name: n.name });
   };
 
   const upload = async (sources: string[]) => {
@@ -118,7 +130,15 @@ export function FilesView({ session }: { session: SessionSummary }) {
           ))}
         </div>
         <span className="grow" />
-        <button className="icon-btn" title="Refresh" aria-label="Refresh" onClick={() => void load()}>
+        <button
+          className="icon-btn"
+          title="Refresh"
+          aria-label="Refresh"
+          onClick={() => {
+            void load();
+            refreshGit((n) => n + 1);
+          }}
+        >
           <RefreshCw size={16} />
         </button>
         <button
@@ -157,6 +177,7 @@ export function FilesView({ session }: { session: SessionSummary }) {
           </span>
         ))}
       </div>
+      {current && <Checkout key={root} id={sid} rootId={root} tick={revision} />}
       <div className="files-main">
         <div className="files-list">
           {!nodes ? (
@@ -171,7 +192,7 @@ export function FilesView({ session }: { session: SessionSummary }) {
             nodes.map((n) => (
               <div
                 key={n.rel}
-                className={`file-row${preview?.node.rel === n.rel ? " active" : ""}`}
+                className={`file-row${preview?.rel === n.rel ? " active" : ""}`}
                 onClick={() => void open(n)}
                 onKeyDown={(e) => e.key === "Enter" && void open(n)}
                 role="button"
@@ -208,17 +229,26 @@ export function FilesView({ session }: { session: SessionSummary }) {
             ))
           )}
         </div>
-        {preview && (
+        {preview && current && (
           <div className="files-preview">
             <div className="row">
-              <b className="ellipsis grow">{preview.node.name}</b>
-              <span className="muted">{formatBytes(preview.size)}</span>
-              <button className="btn xs" onClick={() => void call("files:saveAs", { sessionId: sid, rootId: root, rel: preview.node.rel }, "Save failed")}>
+              <b className="ellipsis grow">{preview.name}</b>
+              <button className="btn xs" onClick={() => setPreview(undefined)}>
+                Close
+              </button>
+              <button className="btn xs" onClick={() => void call("files:saveAs", { sessionId: sid, rootId: root, rel: preview.rel }, "Save failed")}>
                 <Download size={13} /> Save as…
               </button>
             </div>
-            {preview.binary ? <div className="muted">Binary file — open it with “Open folder”.</div> : <pre>{preview.text}</pre>}
-            {preview.truncated && <div className="muted">Preview truncated.</div>}
+            <Reader
+              key={root + ":" + preview.rel + ":" + linkTick}
+              id={sid}
+              root={current}
+              rel={preview.rel}
+              line={preview.line}
+              editable
+              close={() => setPreview(undefined)}
+            />
           </div>
         )}
       </div>

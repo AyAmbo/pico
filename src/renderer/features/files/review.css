@@ -1,0 +1,103 @@
+.review-modal {
+  height: min(56vh, 620px);
+  display: flex;
+}
+.reader {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  gap: 8px;
+  font-size: 13px;
+}
+.reader textarea {
+  width: 100%;
+  resize: none;
+}
+.reader [role="alert"],
+.checkout-warning {
+  color: var(--warn);
+  overflow-wrap: anywhere;
+}
+.source-lines {
+  position: relative;
+  flex: 1;
+  overflow: auto;
+  background: var(--code-bg);
+  border-radius: 8px;
+  font: var(--code-size)/1.6 var(--mono);
+  white-space: pre;
+  tab-size: 4;
+  padding: 8px 0;
+}
+.source-lines > div {
+  min-width: 100%;
+  width: max-content;
+}
+.source-lines > div:before {
+  content: attr(data-line);
+  display: inline-block;
+  text-align: right;
+  width: 5em;
+  padding-right: 1em;
+  color: var(--muted);
+  user-select: none;
+}
+.source-lines .current {
+  background: var(--accent-soft-2);
+}
+.source-lines .match {
+  background: var(--accent-soft);
+}
+.file-ref {
+  display: inline;
+  padding: 0;
+  border: none;
+  color: var(--accent-text);
+  background: none;
+  cursor: pointer;
+  font: inherit;
+  overflow-wrap: anywhere;
+  text-align: left;
+  user-select: text;
+}
+.file-ref:hover {
+  text-decoration: underline;
+}
+.reported,
+.checkout {
+  font-size: 13px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+  padding-block: 5px;
+}
+.reported summary,
+.checkout summary {
+  cursor: pointer;
+}
+.checkout {
+  max-height: 22vh;
+  overflow: auto;
+}
+.files .files-preview {
+  min-height: 0;
+  overflow: auto;
+}
+.files .files-list {
+  min-height: 0;
+}
+.files {
+  container-type: inline-size;
+}
+@container (max-width:680px) {
+  .files-main {
+    flex-direction: column;
+  }
+  .files-main:has(.files-preview) .files-list {
+    flex: 0 1 27%;
+  }
+  .files-preview {
+    flex: 1 1 70%;
+  }
+}

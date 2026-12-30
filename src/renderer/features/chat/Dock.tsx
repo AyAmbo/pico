@@ -3,6 +3,8 @@ import { AlertTriangle, Info, ListPlus, ShieldQuestion, X, XCircle } from "lucid
 import type { ExtensionUiRequest, ExtensionUiResponse, MetricRecord, SessionSummary } from "@shared/types";
 import { estimateTtft, fitReadTps, ttftModel } from "@shared/metrics";
 import { formatCost, formatDuration, formatRate, formatTokens } from "@shared/format";
+import { Modal } from "../../components/primitives";
+import { invoke } from "../../lib/api";
 import { call } from "../../lib/api";
 import type { ChatSession } from "../../stores/chat";
 import { useChat } from "../../stores/chat";
@@ -136,24 +138,79 @@ export function ExtensionDialog({ sessionId, req }: { sessionId: string; req: Ex
   );
 }
 
-export function QueueChips({ chat, onEdit }: { chat: ChatSession; onEdit: () => void }) {
-  const { steeringQueue, followUpQueue } = chat.live;
-  if (!steeringQueue.length && !followUpQueue.length) return null;
+export function QueueChips({ sessionId, chat, onEdit }: { sessionId: string; chat: ChatSession; onEdit: () => void }) {
+  const { steeringQueue, followUpQueue, queueIds } = chat.live;
+  const [item, select] = useState<{ key: string; previous: string; text: string }>();
+  const [error, setError] = useState(""),
+    [busy, wait] = useState(false);
+  const save = async (text: string | null) => {
+    if (!item || busy) return;
+    wait(true);
+    try {
+      await invoke("session:queueItem", { sessionId, key: item.key, previous: item.previous, text });
+      select(undefined);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      wait(false);
+    }
+  };
+  if (!item && !steeringQueue.length && !followUpQueue.length) return null;
   return (
     <div className="queue">
-      <button className="btn xs" onClick={onEdit} title="Take queued messages back into the composer">
-        Edit queue
-      </button>
-      {steeringQueue.map((q, i) => (
-        <span key={`s${i}`} className="queue-chip" title="Steering message — delivered after the current tool calls">
-          <ListPlus size={12} /> steer: <span className="ellipsis">{q}</span>
-        </span>
-      ))}
-      {followUpQueue.map((q, i) => (
-        <span key={`f${i}`} className="queue-chip follow" title="Follow-up — delivered when the agent finishes">
-          <ListPlus size={12} /> follow-up: <span className="ellipsis">{q}</span>
-        </span>
-      ))}
+      {steeringQueue.length + followUpQueue.length > 0 && (
+        <button className="btn xs" onClick={onEdit} title="Take queued messages back into the composer">
+          Edit queue
+        </button>
+      )}
+      {(["steering", "followUp"] as const).flatMap((name) =>
+        (name === "steering" ? steeringQueue : followUpQueue).map((text, i) => {
+          const key = queueIds?.[name]?.[i];
+          return (
+            <button
+              key={key ?? name + i}
+              disabled={!key}
+              className={"queue-chip" + (name === "followUp" ? " follow" : "")}
+              title={key ? "Edit or remove queued message" : "Individual edits unavailable in this pi queue"}
+              onClick={() => {
+                setError("");
+                select({ key: key!, previous: text, text });
+              }}
+            >
+              <ListPlus size={12} />
+              {name === "steering" ? "steer" : "follow-up"}: <span className="ellipsis">{text}</span>
+            </button>
+          );
+        }),
+      )}
+      {item && (
+        <Modal
+          title="Queued message"
+          onClose={() => select(undefined)}
+          footer={
+            <>
+              <button className="btn" disabled={busy} onClick={() => void save(null)}>
+                Remove message
+              </button>
+              <button className="btn primary" disabled={busy || !item.text.trim()} onClick={() => void save(item.text)}>
+                Save changes
+              </button>
+            </>
+          }
+        >
+          <p>The queue keeps running. Editing changes only this text and keeps any attached images.</p>
+          <textarea
+            data-initial-focus
+            aria-label="Queued text"
+            className="input"
+            rows={6}
+            style={{ width: "100%" }}
+            value={item.text}
+            onChange={(e) => select({ ...item, text: e.target.value })}
+          />
+          {error && <div role="alert">{error}</div>}
+        </Modal>
+      )}
     </div>
   );
 }

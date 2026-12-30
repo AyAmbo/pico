@@ -7,6 +7,9 @@ import { call, invoke } from "../../lib/api";
 import { useApp } from "../../stores/app";
 import { Segmented, Spinner, Toggle } from "../../components/primitives";
 import { SkillLibrary } from "../skills/SkillLibrary";
+import { effectivePico, localActions, type LocalAction } from "@shared/collaboration";
+import { useCollaboration } from "../../stores/collaboration";
+import type { FileRoot, Policy, SessionSummary } from "@shared/types";
 import { PicoPermissions } from "./PicoPermissions";
 import "./permissions.css";
 
@@ -143,6 +146,7 @@ export function PermissionTreeEditor({ sessionId }: { sessionId: string | null }
 
   return (
     <div className={"perm" + (only || filter ? " filtered" : "")}>
+      {session && <Scope session={session} policy={eff} />}
       <div className="perm-toolbar">
         <Segmented
           label="Permission category"
@@ -390,6 +394,81 @@ export function PermissionTreeEditor({ sessionId }: { sessionId: string | null }
   );
 }
 
+function Scope({ session, policy }: { session: SessionSummary; policy: Policy }) {
+  const sessionId = session.id;
+  const [roots, setRoots] = useState<FileRoot[]>(),
+    [network, setNetwork] = useState<string>(),
+    [mcp, setMcp] = useState<string[]>();
+  const collaboration = useCollaboration((x) => x.data),
+    prefs = collaboration && effectivePico(collaboration, sessionId);
+  const [revision, refresh] = useState(0);
+  useEffect(() => {
+    let current = true;
+    void invoke("files:roots", { sessionId })
+      .then((r) => {
+        if (current) setRoots(r);
+      })
+      .catch(() => {
+        if (current) setRoots(undefined);
+      });
+    if (session.runtime === "container")
+      void invoke("session:containerInfo", { sessionId })
+        .then((r) => {
+          if (current) setNetwork(r.effectiveConfig.network + (r.pending ? " (pending)" : ""));
+        })
+        .catch(() => {
+          if (current) setNetwork(undefined);
+        });
+    if (session.driver !== "none")
+      void invoke("session:mcp", { sessionId })
+        .then((r) => {
+          if (current) setMcp(r);
+        })
+        .catch(() => {
+          if (current) setMcp(undefined);
+        });
+    return () => {
+      current = false;
+    };
+  }, [sessionId, session.driver, session.runtime, policy, revision]);
+  const paths = roots?.filter((r) => r.mode === "rw").map((r) => r.agentPath);
+  const ask = Object.keys(policy.tools)
+    .filter((key) => policy.tools[key] === "ask")
+    .map((key) => (key === "*" ? "other tools" : key));
+  if (prefs && !prefs.disabled) {
+    for (const key of Object.keys(localActions) as LocalAction[]) if (prefs[key] === "ask") ask.push(localActions[key]);
+    if (prefs.rules.some((rule) => Object.values(rule).includes("ask"))) ask.push("session coordination");
+  }
+  const hosts = new Map<string, string[]>();
+  for (const name of mcp ?? []) {
+    const [, host, tool] = /^mcp__(.+?)__(.+)$/.exec(name) ?? [];
+    if (host && tool) hosts.set(host, [...(hosts.get(host) ?? []), tool]);
+  }
+  return (
+    <details className="card" style={{ padding: 12, marginBottom: 10, overflowWrap: "anywhere", fontSize: 13 }}>
+      <summary style={{ cursor: "pointer" }}>
+        {session.runtime === "host" ? "Host access" : (network ?? "Network unknown")} · {paths?.length ?? "…"} writable paths · {ask.length} ask rules
+      </summary>
+      <p>
+        <b>Writable paths</b> · {paths ? paths.join(", ") || "None" : "Unknown"}
+      </p>
+      <p>
+        <b>Ask first</b> · {ask.join(", ") || "No explicit ask rules"}. Additional checks may apply.
+      </p>
+      <b>Active MCP tools</b> · {session.driver === "none" ? "Available while pi runs" : !mcp ? "Unavailable" : hosts.size + " servers"}
+      {Array.from(hosts, ([name, tools]) => (
+        <p key={name}>
+          {name} · {tools.join(", ")}
+        </p>
+      ))}
+      <div>
+        <button className="btn xs" onClick={() => refresh((n) => n + 1)}>
+          Refresh summary
+        </button>
+      </div>
+    </details>
+  );
+}
 export function PermissionsView({ sessionId }: { sessionId: string }) {
   return (
     <div className="view-scroll">

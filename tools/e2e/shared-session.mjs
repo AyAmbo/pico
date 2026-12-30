@@ -168,9 +168,14 @@ try {
     4500,
   );
   await send("next request", "Alt+Enter");
-  await page.locator(".queue-chip.follow").waitFor({ timeout: 3000 });
+  const follow = page.locator(".queue-chip.follow");
+  await follow.waitFor({ timeout: 3000 });
+  await follow.click();
+  await page.getByLabel("Queued text").fill("next request edited");
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
+  await follow.filter({ hasText: "next request edited" }).waitFor({ timeout: 3000 });
   await select("Terminal");
-  await wait(() => visible("next request"), "Follow-up not visible in pi", 3500);
+  await wait(() => visible("next request edited"), "Follow-up not visible in pi", 3500);
   await select("Chat");
   await wait(async () => (await status()).status === "finished", "follow-up");
   assert.equal(history().filter((e) => e.message?.role === "user").length, 4);

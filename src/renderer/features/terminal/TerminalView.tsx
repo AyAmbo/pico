@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { family } from "../../lib/theme";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
@@ -16,13 +17,14 @@ import "./terminal.css";
 function termTheme(dark: boolean) {
   const css = getComputedStyle(document.documentElement);
   const bg = css.getPropertyValue("--bg").trim() || (dark ? "#000000" : "#ffffff");
+  const accent = css.getPropertyValue("--accent").trim();
   return dark
     ? {
         background: bg,
         foreground: "#e8e8e8",
-        cursor: "#ff7a1a",
+        cursor: accent,
         cursorAccent: bg,
-        selectionBackground: "#ff7a1a55",
+        selectionBackground: accent + "55",
         black: "#1c1c1c",
         brightBlack: "#5c5c5c",
         yellow: "#ffb347",
@@ -31,9 +33,9 @@ function termTheme(dark: boolean) {
     : {
         background: bg,
         foreground: "#1b1b1b",
-        cursor: "#e8650a",
+        cursor: accent,
         cursorAccent: bg,
-        selectionBackground: "#ff7a1a44",
+        selectionBackground: accent + "44",
         black: "#1b1b1b",
         white: "#bdbdbd",
         brightWhite: "#8a8a8a",
@@ -44,7 +46,7 @@ function termTheme(dark: boolean) {
 
 function XTerm({ sessionId }: { sessionId: string }) {
   const host = useRef<HTMLDivElement>(null);
-  const settings = useApp((s) => s.state?.settings);
+
   const termRef = useRef<Terminal | null>(null);
   const pending = useChatSession(sessionId)?.pendingUi.length ?? 0;
 
@@ -68,9 +70,14 @@ function XTerm({ sessionId }: { sessionId: string }) {
     termRef.current = term;
     const viewId = crypto.randomUUID();
     const dispatch = { sessionId, viewId };
-    // Ctrl+J belongs to pico. Passing it to xterm would also submit the
-    // unfinished prompt when leaving the terminal.
-    term.attachCustomKeyEventHandler((e) => !((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "j"));
+    const update = (event?: Event) => {
+      const a = (event as CustomEvent<import("@shared/appearance").Appearance> | undefined)?.detail ?? useApp.getState().state!.settings.appearance;
+      term.options.theme = termTheme(document.documentElement.dataset.theme !== "light");
+      term.options.fontFamily = family(a.terminalFont, getComputedStyle(document.documentElement).getPropertyValue("--mono"));
+      term.options.fontSize = a.terminalSize;
+      fit.fit();
+    };
+    window.addEventListener("pico-theme", update);
     const offData = on("terminal:data", (frame) => {
       if (frame.sessionId === sessionId && frame.viewId === viewId) term.write(frame.data);
     });
@@ -79,8 +86,9 @@ function XTerm({ sessionId }: { sessionId: string }) {
     void invoke("terminal:visible", { ...dispatch, visible: true }).catch(() => undefined);
     const ro = new ResizeObserver(() => fit.fit());
     ro.observe(el);
-    fit.fit();
+    update();
     return () => {
+      window.removeEventListener("pico-theme", update);
       ro.disconnect();
       offData();
       input.dispose();
@@ -94,11 +102,6 @@ function XTerm({ sessionId }: { sessionId: string }) {
   useEffect(() => {
     if (!pending) termRef.current?.focus();
   }, [pending, sessionId]);
-
-  useEffect(() => {
-    const t = termRef.current;
-    if (t) t.options.theme = termTheme(document.documentElement.dataset.theme !== "light");
-  }, [settings?.theme, settings?.darkShade, settings?.lightShade]);
 
   return (
     <div className="term-wrap">

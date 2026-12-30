@@ -1,3 +1,4 @@
+import { normalizePair } from "@shared/appearance";
 import { SkillLibrary } from "../pi/skill-library";
 import { probeModels } from "../pi/model-probe";
 import { fields, stringValue, parseModels } from "@shared/model-config";
@@ -15,6 +16,7 @@ import { logger } from "../core/log";
 import { isPiVersion } from "../pi/runtime";
 import type { Services } from "../services";
 
+import { checkout } from "../files/checkout";
 const log = logger("ipc");
 
 type Handlers = { [C in IpcRequestChannel]: (payload: IpcPayload<C>, e: IpcMainInvokeEvent) => Promise<IpcResult<C>> | IpcResult<C> };
@@ -132,6 +134,16 @@ export function registerIpc(s: Services, windows: WindowManager, ready: Promise<
     "sessions:list": () => sess().list(),
     "sessions:create": (p) =>
       sess().create({
+        like: p.like
+          ? {
+              id: id(p.like.id),
+              model: p.like.model === true,
+              template: p.like.template === true,
+              network: p.like.network === true,
+              tools: p.like.tools === true,
+              folders: p.like.folders.map((f) => ({ id: id(f.id), hostPath: str(f.hostPath, "folder", 4000), mode: f.mode === "rw" ? "rw" : "ro" })),
+            }
+          : undefined,
         title: p.title ? str(p.title, "title", 200) : undefined,
         templateId: p.templateId == null ? undefined : id(p.templateId),
         runtime: p.runtime === "host" ? "host" : "container",
@@ -189,6 +201,12 @@ export function registerIpc(s: Services, windows: WindowManager, ready: Promise<
       sess()
         .controller(id(p.sessionId))
         .respondUi(str(p.requestId, "requestId", 200), obj(p.response) as ExtensionUiResponse),
+    "session:mcp": async (p) => {
+      const c = sess().controller(id(p.sessionId));
+      if (c.currentDriver === "none") return [];
+      const tools = await c.activeCall<unknown>("get_mcp", {}, 5000);
+      return Array.isArray(tools) ? tools.filter((x) => typeof x === "string" && x.length < 300 && x.startsWith("mcp__")).slice(0, 2000) : [];
+    },
     "session:models": (p) => sess().controller(id(p.sessionId)).models(),
     "session:setModel": (p) =>
       sess()
@@ -225,6 +243,20 @@ export function registerIpc(s: Services, windows: WindowManager, ready: Promise<
       sess()
         .controller(id(p.sessionId))
         .switchTranscript(str(p.transcript, "transcript", 300)),
+    "session:queueItem": (p) =>
+      sess()
+        .controller(id(p.sessionId))
+        .activeCall<void>("change_queued", {
+          key: id(p.key),
+          previous: str(p.previous, "previous", 2000000),
+          text: p.text === null ? null : str(p.text, "text", 2000000),
+        }),
+    "session:stashes": (p) => {
+      access(id(p.profileId));
+      const sid = id(p.sessionId);
+      sess().controller(sid);
+      return s.stashes.readOrSave(sess().activeProfileDir, sid, s.settings.get().persistStashes, p.items);
+    },
     "session:clearQueue": async (p) => {
       const q = await sess().controller(id(p.sessionId)).rpcCall<{ steering: string[]; followUp: string[] }>("clear_queue", {}, 10_000);
       return { restored: [...(q.steering ?? []), ...(q.followUp ?? [])] };
@@ -274,6 +306,40 @@ export function registerIpc(s: Services, windows: WindowManager, ready: Promise<
 
     "files:roots": (p) => s.fileRoots(id(p.sessionId)),
     "files:list": async (p) => s.files.list(await s.fileRoot(id(p.sessionId), id(p.rootId, "rootId")), str(p.rel, "rel", 4000)),
+    "files:edit": async (p) => {
+      const sid = id(p.sessionId),
+        rid = id(p.rootId),
+        root = await s.fileRoot(sid, rid),
+        text = str(p.text, "text", 524288);
+      if (text.includes("\0") || Buffer.byteLength(text) > 524288) throw Error("Choose a text file up to 512 KiB.");
+      await s.files.replaceText(root, str(p.rel, "rel", 4000), text, str(p.previous, "previous", 524288), () => {
+        if (!s.fileRoots(sid).some((r) => r.id === rid && r.hostPath === root.hostPath && r.mode === "rw")) throw Error("Folder access changed.");
+      });
+    },
+    "files:checkout": async (p) => {
+      const sid = id(p.sessionId),
+        root = await s.fileRoot(sid, id(p.rootId));
+      const writers: string[] = [];
+      if (root.mode === "rw" && root.id !== "workspace")
+        for (const other of s.sessions.list()) {
+          if (other.id === sid) continue;
+          try {
+            if (
+              s
+                .fileRoots(other.id, other)
+                .some(
+                  (r) =>
+                    r.mode === "rw" &&
+                    (r.hostPath === root.hostPath || r.hostPath.startsWith(root.hostPath + "/") || root.hostPath.startsWith(r.hostPath + "/")),
+                )
+            )
+              writers.push(other.title);
+          } catch {
+            /* inactive or unavailable session */
+          }
+        }
+      return { git: root.file ? null : await checkout(s.files, root), writers };
+    },
     "files:read": async (p) => s.files.read(await s.fileRoot(id(p.sessionId), id(p.rootId, "rootId")), str(p.rel, "rel", 4000)),
     "files:upload": async (p) => {
       if (!Array.isArray(p.sources)) throw new Error("Invalid sources");
@@ -364,6 +430,18 @@ export function registerIpc(s: Services, windows: WindowManager, ready: Promise<
     "templates:default": (p) => templates().setDefault(id(p.id)),
     "templates:delete": (p) => templates().delete(id(p.id)),
     "templates:import": (p) => readTemplateFile(str(p.path, "template file", 4000)),
+    "theme:export": async (p) => {
+      const pair = normalizePair(p.pair);
+      if (!pair) throw Error("Invalid theme.");
+      const { filePath, canceled } = await dialog.showSaveDialog({
+        title: "Export pico theme",
+        defaultPath: "pico-theme.json",
+        filters: [{ name: "Pico theme", extensions: ["json"] }],
+      });
+      if (!filePath || canceled) return false;
+      writeJson(filePath, pair, 0o600);
+      return true;
+    },
     "templates:export": async (p) => {
       const t = templates().get(id(p.id));
       const { filePath, canceled } = await dialog.showSaveDialog({

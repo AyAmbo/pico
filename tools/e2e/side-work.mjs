@@ -33,6 +33,12 @@ try {
     if (approve) {
       const approval = side.locator(".side-approve");
       await approval.waitFor();
+      if (text === "New report" && approve === "Allow once") {
+        await page.keyboard.press("Control+,");
+        await page.locator(".side-job").filter({ hasText: "Needs input" }).waitFor();
+        await page.keyboard.press("Control+Shift+Y");
+        await approval.waitFor();
+      }
       assert.ok((await approval.innerText()).includes(text === "New report" ? "report.txt" : "printf"));
       if (process.env.PICO_REVIEW_DIR) await page.screenshot({ path: join(process.env.PICO_REVIEW_DIR, "side-approval.png") });
       await approval.getByRole("button", { name: approve, exact: true }).click();

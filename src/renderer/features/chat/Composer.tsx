@@ -1,5 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowUp, AtSign, ImagePlus, ListPlus, Slash, Square, X } from "lucide-react";
+import { DraftPanel, PasteReview } from "./DraftPanel";
+import { possibleSecret, promptSources } from "@shared/drafts";
+import { confirmDialog } from "../../components/dialogs";
+import { NotebookText, ArrowUp, AtSign, ImagePlus, ListPlus, Slash, Square, X } from "lucide-react";
 import type { ImageContent, PiCommand } from "@shared/types";
 import { BRIDGE_COMMAND_PREFIX, BUILTIN_COMMANDS, rankCompletions, TERMINAL_ONLY_EXTENSION_COMMANDS, type CompletionItem } from "@shared/slash";
 import { invoke, pathForFile } from "../../lib/api";
@@ -8,6 +11,7 @@ import { sessionRef } from "@shared/collaboration";
 import { SESSION_MIME } from "../../stores/collaboration";
 import { useApp } from "../../stores/app";
 
+const fileMention = (name: string) => "@" + (/\s/.test(name) ? JSON.stringify(name) : name);
 const drafts = new Map<string, string>();
 const imageDrafts = new Map<string, ImageContent[]>();
 const histories = new Map<string, string[]>();
@@ -58,6 +62,11 @@ function readImage(file: File): Promise<ImageContent> {
 export function Composer(p: ComposerProps) {
   const [text, setText] = useState(() => drafts.get(draftKey(p.sessionId)) ?? p.initialDraft ?? "");
   const [images, setImages] = useState<ImageContent[]>(() => imageDrafts.get(draftKey(p.sessionId)) ?? []);
+  const [review, showReview] = useState(false);
+  const [paste, setPaste] = useState<{ value: string; start: number; end: number }>();
+  const delivery = useApp((s) => s.state!.settings.delivery);
+  const alternate = delivery === "steer" ? "followUp" : "steer";
+  const count = useMemo(() => promptSources(text).length + images.length, [text, images]);
   const [popup, setPopup] = useState<Popup>(null);
   const [sel, setSel] = useState(0);
   const [commands, setCommands] = useState<PiCommand[]>([]);
@@ -184,7 +193,7 @@ export function Composer(p: ComposerProps) {
       if (!item) return;
       const caret = ta.current?.selectionStart ?? text.length;
       const isRef = item.startsWith("@[") && item.includes("](pico://session/");
-      const inserted = (isRef ? "" : "@") + item + (item.endsWith("/") ? "" : " ");
+      const inserted = (isRef ? item : fileMention(item)) + (item.endsWith("/") ? "" : " ");
       const next = text.slice(0, popup.start) + inserted + text.slice(caret);
       setText(next);
       setPopup(null);
@@ -198,8 +207,20 @@ export function Composer(p: ComposerProps) {
   const submit = async (delivery: "steer" | "followUp") => {
     const t = text.trim();
     if ((!t && !images.length) || p.disabled) return;
+    const risky = possibleSecret(t);
+    if (
+      risky &&
+      !(await confirmDialog({
+        title: "Send possible credential?",
+        message:
+          "A local check flagged this draft and may miss other secrets. Sending shares the text with the model and saves it in this conversation. Cancel to edit.",
+        confirmLabel: "Send anyway",
+        danger: true,
+      }))
+    )
+      return;
     const hist = histories.get(draftKey(p.sessionId)) ?? [];
-    if (t && hist[hist.length - 1] !== t) histories.set(draftKey(p.sessionId), [...hist, t].slice(-100));
+    if (!risky && t && hist[hist.length - 1] !== t) histories.set(draftKey(p.sessionId), [...hist, t].slice(-100));
     histIdx.current = -1;
     const prevText = text;
     const prevImages = images;
@@ -258,7 +279,7 @@ export function Composer(p: ComposerProps) {
     }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      void submit(e.altKey ? "followUp" : "steer");
+      void submit(e.altKey ? alternate : delivery);
       return;
     }
     if (e.key === "p" && e.ctrlKey && !e.shiftKey) {
@@ -303,7 +324,7 @@ export function Composer(p: ComposerProps) {
         // Reference the names actually used (an existing file of the same name is never reused).
         const used = r.names ?? [];
         if (!used.length) return;
-        const refs = used.map((n) => `@${n}`).join(" ");
+        const refs = used.map(fileMention).join(" ");
         setText((t) => (t ? `${t} ${refs} ` : `${refs} `));
         const renamed = used.filter((n, i) => n !== others[i]?.name);
         toast(
@@ -320,7 +341,9 @@ export function Composer(p: ComposerProps) {
   const placeholder = p.disabled
     ? (p.disabledReason ?? "")
     : p.busy
-      ? "Steer the agent (Enter) or queue a follow-up (Alt+Enter)…"
+      ? delivery === "steer"
+        ? "Steer the agent (Enter) or queue a follow-up (Alt+Enter)…"
+        : "Follow up (Enter) or steer the agent (Alt+Enter)…"
       : "Message pi — / commands · @ files or sessions · ! shell";
 
   return (
@@ -416,6 +439,12 @@ export function Composer(p: ComposerProps) {
         }}
         onKeyDown={(e) => void onKeyDown(e)}
         onPaste={(e) => {
+          const value = e.clipboardData.getData("text/plain");
+          if (value && (value.length > 2000 || possibleSecret(value))) {
+            e.preventDefault();
+            setPaste({ value, start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd });
+            return;
+          }
           const files = [...e.clipboardData.files];
           if (files.length) {
             e.preventDefault();
@@ -424,7 +453,31 @@ export function Composer(p: ComposerProps) {
         }}
         onBlur={() => setTimeout(() => setPopup(null), 120)}
       />
+      {review && (
+        <DraftPanel
+          sessionId={p.sessionId}
+          text={text}
+          update={setText}
+          images={images}
+          remove={(index) => setImages(images.filter((_, i) => i !== index))}
+          close={() => showReview(false)}
+        />
+      )}
+      {paste && (
+        <PasteReview
+          initial={paste.value}
+          close={() => setPaste(undefined)}
+          insert={(value) => {
+            setText((t) => t.slice(0, paste.start) + value + t.slice(paste.end));
+            setPaste(undefined);
+          }}
+        />
+      )}
       <div className="composer-bar">
+        <button className="btn xs" title="Review attachments and stash drafts" aria-label="Draft and attachments" onClick={() => showReview(true)}>
+          <NotebookText size={15} />
+          {count || null}
+        </button>
         <button
           className="icon-btn sm"
           title="Attach images or files"
@@ -460,7 +513,8 @@ export function Composer(p: ComposerProps) {
         <span className="composer-hint">
           {p.busy ? (
             <>
-              <kbd>Enter</kbd> steer · <kbd>Alt+Enter</kbd> follow-up · <kbd>Esc</kbd> stop
+              <kbd>Enter</kbd> {delivery === "steer" ? "steer" : "follow-up"} · <kbd>Alt+Enter</kbd> {alternate === "steer" ? "steer" : "follow-up"} ·{" "}
+              <kbd>Esc</kbd> stop
             </>
           ) : (
             <>
@@ -475,16 +529,21 @@ export function Composer(p: ComposerProps) {
           </button>
         )}
         {p.busy && (text.trim() || images.length) ? (
-          <button className="icon-btn send-round" title="Queue as follow-up (Alt+Enter)" aria-label="Queue follow-up" onClick={() => void submit("followUp")}>
+          <button
+            className="icon-btn send-round"
+            title={alternate === "steer" ? "Steer (Alt+Enter)" : "Queue as follow-up (Alt+Enter)"}
+            aria-label={alternate === "steer" ? "Steer" : "Queue follow-up"}
+            onClick={() => void submit(alternate)}
+          >
             <ListPlus size={16} />
           </button>
         ) : null}
         <button
           className="icon-btn send-round primary"
-          title={p.busy ? "Steer (Enter)" : "Send (Enter)"}
+          title={p.busy ? (delivery === "steer" ? "Steer (Enter)" : "Follow up (Enter)") : "Send (Enter)"}
           aria-label="Send"
           disabled={p.disabled || (!text.trim() && !images.length)}
-          onClick={() => void submit("steer")}
+          onClick={() => void submit(delivery)}
         >
           <ArrowUp size={17} />
         </button>

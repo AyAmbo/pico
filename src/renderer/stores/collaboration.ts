@@ -28,7 +28,7 @@ export async function changePico(change: PicoChange, newSession?: SessionSummary
   if (!data) return;
   const { sessions, state } = useApp.getState();
   if (data.profileId !== state?.activeProfile?.id) return;
-  if (change.kind === "move" || change.kind === "create" || change.kind === "remove") {
+  if (change.kind === "move" || change.kind === "moveMany" || change.kind === "create" || change.kind === "remove") {
     const list = newSession && !sessions.some((s) => s.id === newSession.id) ? [...sessions, newSession] : sessions;
     const impacts = moveImpacts(data, change, list);
     if (impacts.length && !(await confirmDialog({ title: "Changing session access", message: impacts.join("\n"), confirmLabel: "Apply changes" }))) return;

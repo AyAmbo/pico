@@ -1,6 +1,7 @@
 // One SDK runtime owns the transcript, extensions and queues. InteractiveMode
 // is the only extension binding. Chat commands and terminal I/O share the
 // existing private JSONL pipe through podman exec (or the approved host child).
+import { queueIds, changeQueued } from "./queue.mjs";
 import { sideRequests } from "./side-agent.mjs";
 import { applicationTools } from "./app-tools.mjs";
 import { once } from "node:events";
@@ -71,7 +72,7 @@ function trackShell(target, method) {
 
 // A growing partial answer and screenshots must not be sent over the pipe
 // once per token. The transcript supplies full image data on demand.
-function forward(event) {
+function forward(event, session) {
   const { type } = event;
   switch (type) {
     case "message_update": {
@@ -94,8 +95,13 @@ function forward(event) {
     case "agent_end":
       send({ type, toolCallId: event.toolCallId });
       break;
+    case "queue_update": {
+      queueMicrotask(() => {
+        if (session === runtime.session) send({ ...event, queueIds: queueIds(session) });
+      });
+      break;
+    }
     case "tool_execution_start":
-    case "queue_update":
     case "agent_start":
     case "agent_settled":
     case "compaction_start":
@@ -196,7 +202,7 @@ async function createSession({ cwd, sessionManager, sessionStartEvent }) {
   boundSession = session;
   ui.bind(session);
   trackShell(session, "executeBash");
-  const unsubscribe = session.subscribe(forward);
+  const unsubscribe = session.subscribe((event) => forward(event, session));
   const release = session.agent.subscribe(async () => {
     if (process.stdout.writableNeedDrain) await once(process.stdout, "drain");
   });
@@ -285,10 +291,14 @@ async function handle(command) {
       s.abortCompaction();
       s.abortRetry();
       return s.abort();
+    case "change_queued":
+      return changeQueued(s, command.key, command.previous, command.text);
     case "clear_queue":
       return s.clearQueue();
     case "get_state":
       return { ...state(s), modelWarning, idle: s.isIdle === true && !s.isRetrying };
+    case "get_mcp":
+      return s.getActiveToolNames().filter((name) => /^mcp__.+?__.+/.test(name));
     case "get_commands":
       return { commands: commands(s) };
     case "get_session_stats":

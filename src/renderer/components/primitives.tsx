@@ -145,6 +145,7 @@ export function Modal({
 }
 
 export interface MenuItem {
+  detail?: string;
   label: string;
   icon?: ReactNode;
   onClick?: () => void;
@@ -249,7 +250,14 @@ export function Menu({
             }}
           >
             {it.icon}
-            <span className="ellipsis grow">{it.label}</span>
+            <span className="ellipsis grow" title={it.detail ? it.label : undefined}>
+              {it.label}
+              {it.detail && (
+                <small aria-hidden="true" className="muted" style={{ display: "block", whiteSpace: "normal", overflowWrap: "anywhere" }}>
+                  {it.detail}
+                </small>
+              )}
+            </span>
             {it.kbd && <span className="kbd">{it.kbd}</span>}
           </button>
         ),

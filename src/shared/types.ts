@@ -14,6 +14,10 @@ export interface WindowState {
 
 export interface AppSettings {
   theme: ThemeMode;
+  appearance: import("./appearance").Appearance;
+  bindings: import("./appearance").Bindings;
+  delivery: "steer" | "followUp";
+  persistStashes: boolean;
   hardwareAcceleration: boolean;
   /** 0 = pure white, 1 = lightest allowed grey */
   lightShade: number;
@@ -287,6 +291,7 @@ export interface SessionSummary extends SessionMeta {
 }
 
 export interface CreateSessionInput {
+  like?: { id: string; model: boolean; template: boolean; network: boolean; tools: boolean; folders: { id: string; hostPath: string; mode: AccessMode }[] };
   templateId?: string;
   title?: string;
   runtime?: RuntimeKind;
@@ -386,6 +391,7 @@ export interface SessionEntry {
 }
 
 export interface PiModel {
+  discovered?: boolean;
   id: string;
   name?: string;
   provider: string;
@@ -420,6 +426,7 @@ export interface LiveState {
   sessionFile?: string;
   sessionName?: string;
   autoCompactionEnabled?: boolean;
+  queueIds?: { steering: string[]; followUp: string[] };
   steeringQueue: string[];
   followUpQueue: string[];
   contextUsage?: { tokens: number | null; contextWindow: number; percent: number | null };
@@ -504,6 +511,7 @@ export interface PackageInfo {
 // ---------------------------------------------------------------- metrics
 
 export interface AssistantMetric {
+  priceKnown?: boolean;
   type: "assistant";
   /** Assistant message timestamp (ms) — joins with the transcript entry */
   messageTs: number;
