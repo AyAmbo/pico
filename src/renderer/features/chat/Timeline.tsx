@@ -1,5 +1,5 @@
 import { reportedEdits } from "@shared/review";
-import { FileLink } from "../files/Review";
+import { FileLink } from "../files/FileLink";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, ChevronDown, ChevronRight, ChevronUp, List } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
@@ -262,7 +262,7 @@ export function Timeline({
             {edits.has(item.key) && (
               <details className="reported">
                 <summary>Reported edits · {edits.get(item.key)!.size}</summary>
-                <p>Successful edit and write tools only. Open the current file below.</p>
+                <p>Successful edit and write tools only. Links open files that are still available.</p>
                 {Array.from(edits.get(item.key)!, (path) => (
                   <div key={path}>
                     <FileLink path={path} />

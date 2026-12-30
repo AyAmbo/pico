@@ -1,6 +1,7 @@
 import { Reader, Checkout, takeTarget, clearTarget } from "./Review";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronRight, Download, ExternalLink, File, FileText, Folder, FolderPlus, HardDrive, Lock, RefreshCw, Trash2, Upload } from "lucide-react";
+import type { FileTarget } from "@shared/review";
 import type { FileNode, FileRoot, SessionSummary } from "@shared/types";
 import { formatBytes, relativeTime } from "@shared/format";
 import { call, invoke, pathForFile } from "../../lib/api";
@@ -9,12 +10,16 @@ import { Empty, Spinner } from "../../components/primitives";
 import { toast } from "../../stores/ui";
 import "./files.css";
 
+function folderOf(target: FileTarget) {
+  return target.kind === "dir" ? target.rel : target.rel.split("/").slice(0, -1).join("/");
+}
+
 export function FilesView({ session }: { session: SessionSummary }) {
   const sid = session.id;
   const [roots, setRoots] = useState<FileRoot[]>([]);
   const [target] = useState(() => takeTarget(sid));
   const [root, setRoot] = useState(target?.root.id ?? "workspace");
-  const [rel, setRel] = useState(target?.rel.split("/").slice(0, -1).join("/") ?? "");
+  const [rel, setRel] = useState(target ? folderOf(target) : "");
   const [nodes, setNodes] = useState<FileNode[] | null>(null);
   const [preview, setPreview] = useState<{ rel: string; name: string; line?: number }>();
   const [revision, refreshGit] = useState(0);
@@ -24,7 +29,7 @@ export function FilesView({ session }: { session: SessionSummary }) {
       const dest = takeTarget(sid);
       if (!dest) return;
       setRoot(dest.root.id);
-      setRel(dest.rel.split("/").slice(0, -1).join("/"));
+      setRel(folderOf(dest));
       follow((n) => n + 1);
     }
     window.addEventListener("pico-open-file", jump);
@@ -53,12 +58,16 @@ export function FilesView({ session }: { session: SessionSummary }) {
     return () => clearInterval(t);
   }, [sid, session.policyOverride]);
 
+  const listing = useRef(0);
   const load = useCallback(async () => {
+    const request = ++listing.current;
     setNodes(null);
     try {
-      setNodes(await invoke("files:list", { sessionId: sid, rootId: root, rel }));
-    } catch (err) {
-      toast("error", "Cannot list folder", (err as Error).message);
+      const rows = await invoke("files:list", { sessionId: sid, rootId: root, rel });
+      if (request === listing.current) setNodes(rows);
+    } catch {
+      if (request !== listing.current) return;
+      toast("error", "Cannot list folder", "The folder moved, was deleted or is no longer shared.");
       setNodes([]);
     }
   }, [sid, root, rel]);
@@ -66,7 +75,7 @@ export function FilesView({ session }: { session: SessionSummary }) {
   useEffect(() => {
     void load();
     const next = takeTarget(sid);
-    setPreview(next ? { rel: next.rel, line: next.line, name: next.rel.split("/").pop() || next.root.label } : undefined);
+    setPreview(next?.kind === "file" ? { rel: next.rel, line: next.line, name: next.rel.split("/").pop() || next.root.label } : undefined);
     clearTarget(sid);
   }, [load, sid, linkTick]);
 

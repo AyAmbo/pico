@@ -14,6 +14,7 @@ import { DialogHost } from "./components/dialogs";
 import { Spinner } from "./components/primitives";
 import { Sidebar } from "./features/sidebar/Sidebar";
 import { SideHost } from "./features/session/SideChat";
+import { FileLinks } from "./features/files/FileLink";
 import { SessionView } from "./features/session/SessionView";
 import { ContainersPage } from "./features/container/ContainersPage";
 import { MetricsPage } from "./features/metrics/MetricsPage";
@@ -153,7 +154,9 @@ function Main() {
   if (route.kind === "session")
     return (
       <ErrorBoundary key={route.id} label="session" recoverWindow>
-        <SessionView sessionId={route.id} reattaching={route.reattaching} />
+        <FileLinks sessionId={route.id}>
+          <SessionView sessionId={route.id} reattaching={route.reattaching} />
+        </FileLinks>
       </ErrorBoundary>
     );
   if (route.kind === "page") {

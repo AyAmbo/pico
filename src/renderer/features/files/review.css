@@ -50,6 +50,19 @@
 .source-lines .match {
   background: var(--accent-soft);
 }
+.file-image,
+.file-image .chat-image-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+}
+.file-image .chat-image-button img {
+  max-width: 100%;
+  max-height: 100%;
+}
 .file-ref {
   display: inline;
   padding: 0;

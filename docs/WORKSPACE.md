@@ -4,8 +4,12 @@
 
 ## Follow a file link
 
-Click a path in Chat to open a preview. For example, `src/app.ts:42` opens line 42 in the session workspace. `/workspace/src/app.ts#L42` works too. For a linked folder, use its path from **Access**. Pico checks current access each time you open a link. Closing the preview returns you to the conversation. Pi can stay stopped.
+Click a highlighted path in Chat to open a preview. For example, `src/app.ts:42` opens line 42 in the session workspace. `/workspace/src/app.ts#L42` works too. For a linked folder, use its path from **Access**. Pico checks current access each time you open a link. Closing the preview returns you to the conversation. Pi can stay stopped.
 
+Pico checks the current files, even for an old conversation. If a file was deleted, moved or never shared, its name stays as text. Patterns such as `shots/*.png` also stay as text. Opening a chat leaves the saved transcript unchanged.
+
+- Click `/workspace`, a subfolder or a shared folder to browse it in **Files**.
+- Open a PNG, JPEG, GIF or WebP file up to 16 MiB. Click the preview to zoom and pan. Press **Esc** to return.
 - Search text or preview Markdown. Select lines and choose **Quote to draft** to add the source and an editable excerpt to your message. You can also quote from chat.
 - Choose **Open in Files → Edit file** to edit a complete UTF-8 text file up to 512 KiB in a writable folder. Single-file grants, read-only folders and truncated previews allow viewing only.
 - **Save file** changes the real file. If it has changed since you opened it, pico keeps your edit in the editor. Copy your changes before leaving, reopen the file and reconcile the two versions.

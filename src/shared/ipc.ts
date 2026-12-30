@@ -229,13 +229,17 @@ export interface IpcRequests {
   "terminal:resize": [{ sessionId: string; viewId: string; cols: number; rows: number }, void];
 
   "files:roots": [{ sessionId: string }, FileRoot[]];
+  "files:references": [{ profileId: string; sessionId: string; paths: string[] }, (import("./review").FileTarget | null)[]];
   "files:list": [{ sessionId: string; rootId: string; rel: string }, FileNode[]];
   "files:edit": [{ sessionId: string; rootId: string; rel: string; previous: string; text: string }, void];
   "files:checkout": [
     { sessionId: string; rootId: string },
     { git: { branch: string; changed: string[]; checked: number; partial: boolean } | null; writers: string[] },
   ];
-  "files:read": [{ sessionId: string; rootId: string; rel: string }, { text: string | null; size: number; binary: boolean; truncated: boolean }];
+  "files:read": [
+    { sessionId: string; rootId: string; rel: string },
+    { text: string | null; size: number; binary: boolean; truncated: boolean; image?: string },
+  ];
   "files:upload": [{ sessionId: string; rootId: string; rel: string; sources: string[] }, CommandResult & { names?: string[] }];
   "files:delete": [{ sessionId: string; rootId: string; rel: string }, CommandResult];
   "files:mkdir": [{ sessionId: string; rootId: string; rel: string }, CommandResult];
@@ -427,6 +431,7 @@ export const IPC_REQUEST_CHANNELS = [
   "sessions:restartRunning",
   "terminal:resize",
   "files:roots",
+  "files:references",
   "files:list",
   "files:read",
   "files:edit",

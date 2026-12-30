@@ -49,6 +49,7 @@ xvfb-run -a node tools/e2e/recovery.mjs "$image"
 xvfb-run -a node tools/e2e/cleanup.mjs "$image"
 xvfb-run -a node tools/e2e/on-demand.mjs "$image"
 xvfb-run -a node tools/e2e/workspace-review.mjs "$image"
+xvfb-run -a node tools/e2e/chat-links.mjs "$image"
 xvfb-run -a node tools/e2e/appimage-smoke.mjs "$image" "$scratch/package"
 xvfb-run -a node tools/e2e/shared-session.mjs "$image"
 xvfb-run -a node tools/e2e/collaboration.mjs "$image"
@@ -73,6 +74,8 @@ The recovery test restores a closed profile in a separate installation and impor
 The cleanup test advances the disposable app’s clock and checks both opt-ins, cancellation, automatic archiving, container removal and workspace recovery. Inspect the controls at 100%, 140% and 200% zoom.
 
 The on-demand test checks Podman after browsing new, stopped and deleted sessions. It covers saved model and thinking choices, drafts, side chat history, Terminal, manual Stop and the optional start on open setting.
+
+The chat links test reopens saved history after a restart. Set `PICO_PREVIOUS_IMAGE` to an earlier AppImage to create the original session with that version. Verify plain text for missing paths, file and directory navigation, screenshot zoom, deletion and revocation without starting pi.
 
 The workspace review test checks file links, quotes, edit conflicts, text stashes and copying a session setup while pi stays stopped. Verify palette import and export, custom shortcuts and the theme gallery at 100%, 140% and 200% zoom. Check queue changes in the shared session test and pending approvals after navigation in the side work test.
 

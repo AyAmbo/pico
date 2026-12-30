@@ -22,13 +22,35 @@ import {
   unlinkSync,
   writeSync,
 } from "node:fs";
-import { lstat, mkdir, readdir, realpath } from "node:fs/promises";
+import { access, lstat, mkdir, readdir, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { fileReference, resolveReference, type FileTarget } from "@shared/review";
 import type { FileNode, FileRoot, Policy } from "@shared/types";
 import { isApproved } from "../policy/grant-approval";
 import { AGENT } from "../sessions/layout";
 
 const MAX_READ = 512 * 1024;
+const MAX_IMAGE = 16 * 1024 * 1024;
+
+function rasterType(buf: Buffer) {
+  const head = buf.toString("latin1", 0, 12);
+  if (head.startsWith("\x89PNG\r\n\x1a\n")) return "png";
+  if (head.startsWith("\xff\xd8\xff")) return "jpeg";
+  if (head.startsWith("GIF87a") || head.startsWith("GIF89a")) return "gif";
+  if (head.startsWith("RIFF") && head.slice(8) === "WEBP") return "webp";
+}
+
+function readPrefix(fd: number, size: number) {
+  const buf = Buffer.alloc(size);
+  let n = 0;
+  while (n < size) {
+    const r = readSync(fd, buf, n, size - n, n);
+    if (!r) break;
+    n += r;
+  }
+  return buf.subarray(0, n);
+}
+
 const IGNORED = new Set([".git", "node_modules", ".venv", "__pycache__", ".cache", "dist", "build", ".next"]);
 
 const inside = (p: string, root: string) => p === root || p.startsWith(root.endsWith(sep) ? root : root + sep);
@@ -188,6 +210,30 @@ export class FileService {
     }
   }
 
+  /** Link discovery only inspects metadata. No file contents, directory scans or workspace creation. */
+  async reference(roots: FileRoot[], value: string): Promise<FileTarget | null> {
+    const ref = fileReference(value);
+    const target = ref && resolveReference(roots, ref.path);
+    if (!ref || !target) return null;
+    const { root, rel } = target;
+    if (rel && (isAbsolute(rel) || rel.split("/").some((part) => !part || part === "."))) return null;
+    let parent: Opened | undefined;
+    try {
+      if (rel) parent = await this.openVerified(root, dirname(rel), true);
+      const path = parent ? at(parent.fd, basename(rel)) : root.hostPath;
+      const st = await lstat(path);
+      const kind = st.isDirectory() ? "dir" : st.isFile() ? "file" : null;
+      if (!kind || (kind === "file" && ref.path.endsWith("/"))) return null;
+      await access(path, kind === "dir" ? constants.R_OK | constants.X_OK : constants.R_OK);
+      return { root, rel, kind, line: ref.line };
+    } catch {
+      // Old transcripts routinely mention renamed, temporary or no longer shared paths.
+      return null;
+    } finally {
+      if (parent) closeSync(parent.fd);
+    }
+  }
+
   /** For display / reveal only (not used for reads or writes). */
   async resolveInside(root: FileRoot, rel: string): Promise<string> {
     const o = await this.openVerified(root, rel, false).catch(() => this.openVerified(root, rel, true));
@@ -225,18 +271,17 @@ export class FileService {
     }
   }
 
-  async read(root: FileRoot, rel: string): Promise<{ text: string | null; size: number; binary: boolean; truncated: boolean }> {
+  async read(root: FileRoot, rel: string, { previewImages = false } = {}) {
     const f = await this.openVerified(root, rel, false);
     try {
       const size = fstatSync(f.fd).size;
-      const buf = Buffer.alloc(Math.min(MAX_READ, size));
-      let n = 0;
-      while (n < buf.length) {
-        const r = readSync(f.fd, buf, n, buf.length - n, n);
-        if (r <= 0) break;
-        n += r;
+      // Only a user-opened preview can request an image. Agent text reads keep their original limit.
+      const type = previewImages && size <= MAX_IMAGE && rasterType(readPrefix(f.fd, Math.min(12, size)));
+      if (type) {
+        const data = readPrefix(f.fd, size).toString("base64");
+        return { text: null, size, binary: true, truncated: false, image: `data:image/${type};base64,${data}` };
       }
-      const slice = buf.subarray(0, n);
+      const slice = readPrefix(f.fd, Math.min(MAX_READ, size));
       const binary = slice.includes(0) || (size <= MAX_READ && !Buffer.from(slice.toString("utf8")).equals(slice));
       return { text: binary ? null : slice.toString("utf8"), size, binary, truncated: size > MAX_READ };
     } finally {

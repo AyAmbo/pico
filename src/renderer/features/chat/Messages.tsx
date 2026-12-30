@@ -1,4 +1,4 @@
-import { FileLink } from "../files/Review";
+import { FileLink } from "../files/FileLink";
 import { useCollaboration } from "../../stores/collaboration";
 import { ToolDuration } from "./Timing";
 import { openSide } from "../session/side";

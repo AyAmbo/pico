@@ -1,4 +1,4 @@
-import { FileLink } from "../files/Review";
+import { FileLink } from "../files/FileLink";
 import { fileReference } from "@shared/review";
 import { ChatImage } from "./ChatImage";
 import { memo, useState, type ReactNode } from "react";
@@ -45,17 +45,22 @@ const sessionLink = /^pico:\/\/session\/([\w-]+)$/;
 function urlTransform(url: string) {
   return fileReference(url) || pageLink.test(url) || sessionLink.test(url) ? url : defaultUrlTransform(url);
 }
+function looksLikePath(value: string) {
+  return value.length <= 4000 && !value.includes("\n") && /\/|\.[\w-]+(?::\d+(?::\d+|-\d+)?|#L\d+(?:-L?\d+)?)?$/.test(value) && !!fileReference(value);
+}
 // Link bare file locations in prose only. Leave commands, URLs and fenced code untouched.
 function locations(node: ReactNode): ReactNode {
   if (Array.isArray(node)) return node.map(locations);
-  if (typeof node !== "string" || (!node.includes("/") && !node.includes(":"))) return node;
-  const pattern =
-    /(?:^|(?<=\s|\())(?:(?:\/workspace\/|\/grants\/|\.\/|[\w.-]+\/)[\w./-]*[\w-](?::\d+(?::\d+)?|#L\d+)?|[\w.-]+\.[\w-]+(?::\d+(?::\d+)?|#L\d+))(?=$|[\s,.)\]])/g;
+  if (typeof node !== "string" || (!node.includes("/") && !node.includes("."))) return node;
+  // Match a whole token before stripping sentence punctuation. A glob or
+  // expression must never turn a valid-looking substring into a link.
+  const pattern = /(?<![^\s(])[^\s()]+/g;
   const out: ReactNode[] = [];
   let last = 0;
   for (const match of node.matchAll(pattern)) {
-    const path = match[0];
-    if (!fileReference(path) || (!path.includes(".") && !path.startsWith("/") && !path.includes(":"))) continue;
+    if (match[0].length > 4000) continue;
+    const path = match[0].replace(/[,.!;:\]]+$/, "");
+    if (!looksLikePath(path)) continue;
     out.push(node.slice(last, match.index), <FileLink key={match.index} path={path} />);
     last = match.index + path.length;
   }
@@ -63,6 +68,7 @@ function locations(node: ReactNode): ReactNode {
 }
 const components: Components = {
   p: ({ children }) => <p>{locations(children)}</p>,
+  td: ({ children, style }) => <td style={style}>{locations(children)}</td>,
   li: ({ children, ...props }) => <li className={props.className}>{locations(children)}</li>,
   pre({ children }) {
     const child = Array.isArray(children) ? children[0] : children;
@@ -81,7 +87,7 @@ const components: Components = {
   },
   code({ children, className }) {
     const value = typeof children === "string" ? children : "";
-    if (!className && value && !/\s/.test(value) && /(?:\/|\.\w{1,12}(?::\d+|#L\d+)?$)/.test(value) && fileReference(value))
+    if (!className && value && looksLikePath(value))
       return (
         <code>
           <FileLink path={value} />
@@ -109,12 +115,13 @@ const components: Components = {
           {children}
         </button>
       );
+    if (!href || !/^https?:\/\//.test(href)) return <>{textOfNode(children)}</>;
     return (
       <a
         href={href}
         onClick={(e) => {
           e.preventDefault();
-          if (href && /^https?:\/\//.test(href)) void invoke("app:openExternal", { url: href });
+          void invoke("app:openExternal", { url: href });
         }}
         title={href}
       >
@@ -132,6 +139,7 @@ const components: Components = {
   img({ src, alt }) {
     // Remote images are blocked by CSP; show the alt text with the link instead.
     if (typeof src === "string" && /^(data:|blob:)/.test(src)) return <ChatImage src={src} alt={alt || "Image"} />;
+    if (typeof src === "string" && fileReference(src)) return <FileLink path={src}>{alt || src}</FileLink>;
     return <span className="md-img-alt">[image: {alt || src}]</span>;
   },
 };

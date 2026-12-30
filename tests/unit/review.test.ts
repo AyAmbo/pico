@@ -20,11 +20,70 @@ describe("workspace review", () => {
   it("decodes line links, rejects traversal and only resolves current grants", () => {
     expect(fileReference("/workspace/a%20b.md:20:4")).toEqual({ path: "/workspace/a b.md", line: 20 });
     expect(fileReference("./lib.ts#L16-L24")).toEqual({ path: "lib.ts", line: 16 });
-    for (const x of ["../a", "a/%2e%2e/b", "https://example.com", "file:///tmp/x", "//server/file", "a%00b"]) expect(fileReference(x)).toBeUndefined();
+    expect(fileReference("src/app.ts:4-6")).toEqual({ path: "src/app.ts", line: 4 });
+    for (const x of ["../a", "a/%2e%2e/b", "https://example.com", "file:///tmp/x", "//server/file", "a%00b", "car-*.png", "car-%2A.png", "car-?.png"])
+      expect(fileReference(x)).toBeUndefined();
+    expect(resolveReference([root], "/workspace")).toEqual({ root, rel: "" });
+    expect(resolveReference([root, grant], "/grants/library/")).toEqual({ root: grant, rel: "" });
     expect(resolveReference([root, grant], "/grants/library/foo")?.rel).toBe("foo");
     expect(resolveReference([root, grant], "/grants/library-2/foo")).toBeUndefined();
     expect(resolveReference([root], "/grants/library/foo")).toBeUndefined();
     expect(resolveReference([root, grant], "foo")?.root.id).toBe("workspace");
+  });
+  it("only offers exact, accessible files and directories in the current session", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pico-links-"));
+    try {
+      const ws = { ...root, hostPath: join(dir, "ws") },
+        library = { ...grant, hostPath: join(dir, "project") };
+      const roots = [ws, library],
+        files = new FileService();
+      expect(await files.reference(roots, "/workspace")).toBeNull();
+      expect(existsSync(ws.hostPath)).toBe(false);
+      mkdirSync(join(ws.hostPath, "test"), { recursive: true });
+      mkdirSync(library.hostPath);
+      const source = join(library.hostPath, "a b.js");
+      writeFileSync(source, "first\nsecond");
+      symlinkSync(source, join(ws.hostPath, "copy.js"));
+      symlinkSync(library.hostPath, join(ws.hostPath, "link"));
+      for (const p of [
+        "window.GAME",
+        "0.45/0.45",
+        "test/shot.js",
+        "/workspace/copy.js",
+        "link/a b.js",
+        "/workspace/a b.js",
+        "/grants/library/a b.js/",
+        "/workspace//other",
+      ]) {
+        expect(await files.reference(roots, p), p).toBeNull();
+      }
+      expect(await files.reference(roots, "/workspace")).toMatchObject({ kind: "dir", rel: "", root: ws });
+      expect(await files.reference(roots, "/workspace/test/")).toMatchObject({ kind: "dir", rel: "test" });
+      expect(await files.reference(roots, "/grants/library/a%20b.js:2")).toMatchObject({ kind: "file", root: library, rel: "a b.js", line: 2 });
+      expect(await files.reference([ws], "/grants/library/a%20b.js:2")).toBeNull();
+      const single = { ...grant, hostPath: source, file: true };
+      expect(await files.reference([single], single.agentPath)).toMatchObject({ kind: "file", root: single, rel: "" });
+      expect(await files.reference([single], single.agentPath + "/child")).toBeNull();
+      writeFileSync(join(ws.hostPath, "test", "shot.js"), "now exists");
+      expect(await files.reference(roots, "test/shot.js")).toMatchObject({ kind: "file", root: ws });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it("only returns raster data for user previews, including screenshots past the text limit", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pico-preview-"));
+    try {
+      const r = { ...root, hostPath: dir },
+        files = new FileService();
+      const png = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.alloc(600 * 1024)]);
+      writeFileSync(join(dir, "screen.png"), png);
+      expect(await files.read(r, "screen.png")).toEqual({ text: null, size: png.length, truncated: true, binary: true });
+      expect((await files.read(r, "screen.png", { previewImages: true })).image).toBe("data:image/png;base64," + png.toString("base64"));
+      writeFileSync(join(dir, "screen.png"), "plain text");
+      expect(await files.read(r, "screen.png", { previewImages: true })).toMatchObject({ text: "plain text", binary: false });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
   it("groups successful edits without reporting failed calls or shell changes", () => {
     const items = [

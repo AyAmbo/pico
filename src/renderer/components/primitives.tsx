@@ -122,6 +122,8 @@ export function Modal({
       aria-describedby={describedBy}
       onCancel={(e) => {
         e.preventDefault();
+        // A nested viewer's cancel event also travels through its React portal.
+        e.stopPropagation();
         onClose();
       }}
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}

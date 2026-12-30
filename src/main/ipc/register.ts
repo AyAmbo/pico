@@ -1,4 +1,5 @@
 import { normalizePair } from "@shared/appearance";
+import { MAX_LINKS_PER_CHECK } from "@shared/review";
 import { SkillLibrary } from "../pi/skill-library";
 import { probeModels } from "../pi/model-probe";
 import { fields, stringValue, parseModels } from "@shared/model-config";
@@ -305,6 +306,14 @@ export function registerIpc(s: Services, windows: WindowManager, ready: Promise<
     "terminal:resize": (p) => sess().controller(id(p.sessionId)).terminalResize(id(p.viewId), Number(p.cols), Number(p.rows)),
 
     "files:roots": (p) => s.fileRoots(id(p.sessionId)),
+    "files:references": async (p) => {
+      const profile = checkedProfileDir(p.profileId);
+      if (!Array.isArray(p.paths) || p.paths.length > MAX_LINKS_PER_CHECK) throw Error("Invalid file references.");
+      const roots = s.fileRoots(id(p.sessionId));
+      const links = await Promise.all(p.paths.map((path) => s.files.reference(roots, str(path, "path", 4000))));
+      if (profile !== checkedProfileDir(p.profileId)) throw Error("Active profile changed.");
+      return links;
+    },
     "files:list": async (p) => s.files.list(await s.fileRoot(id(p.sessionId), id(p.rootId, "rootId")), str(p.rel, "rel", 4000)),
     "files:edit": async (p) => {
       const sid = id(p.sessionId),
@@ -340,7 +349,7 @@ export function registerIpc(s: Services, windows: WindowManager, ready: Promise<
         }
       return { git: root.file ? null : await checkout(s.files, root), writers };
     },
-    "files:read": async (p) => s.files.read(await s.fileRoot(id(p.sessionId), id(p.rootId, "rootId")), str(p.rel, "rel", 4000)),
+    "files:read": async (p) => s.files.read(await s.fileRoot(id(p.sessionId), id(p.rootId, "rootId")), str(p.rel, "rel", 4000), { previewImages: true }),
     "files:upload": async (p) => {
       if (!Array.isArray(p.sources)) throw new Error("Invalid sources");
       const names = await s.files.upload(

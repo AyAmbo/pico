@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { fileReference, resolveReference } from "@shared/review";
+import { useEffect, useRef, useState } from "react";
+import type { FileTarget } from "@shared/review";
+import { ChatImage, ChatImageScope } from "../chat/ChatImage";
 import type { FileRoot } from "@shared/types";
 import type { IpcResult } from "@shared/ipc";
 import { invoke } from "../../lib/api";
@@ -10,8 +11,7 @@ import { Markdown } from "../chat/Markdown";
 import { chooseView } from "../../lib/session-setup";
 import "./review.css";
 
-type Location = { root: FileRoot; rel: string; line: number };
-const targets = new Map<string, Location>();
+const targets = new Map<string, FileTarget>();
 export function takeTarget(id: string) {
   return targets.get(id);
 }
@@ -19,38 +19,24 @@ export function clearTarget(id: string) {
   targets.delete(id);
 }
 
-export function FileLink({ path, children }: { path: string; children?: ReactNode }) {
-  const ref = fileReference(path);
-  const session = useUi((s) => s.route.kind === "session");
-  return session && ref ? (
-    <button className="file-ref" title={path} onClick={() => window.dispatchEvent(new CustomEvent("pico-file", { detail: ref }))}>
-      {children ?? path}
-    </button>
-  ) : (
-    <>{children ?? path}</>
-  );
+function openInFiles(id: string, target: FileTarget) {
+  targets.set(id, target);
+  window.dispatchEvent(new Event("pico-open-file"));
+  useUi.getState().setSessionTab(id, "files");
 }
 export function FileDialog({ id }: { id: string }) {
-  const [target, set] = useState<Location>();
+  const [target, set] = useState<FileTarget>();
   useEffect(() => {
-    let seq = 0;
     function open(e: Event) {
-      const { path, line } = (e as CustomEvent<{ path: string; line: number }>).detail;
-      const n = ++seq;
-      void invoke("files:roots", { sessionId: id })
-        .then((roots) => {
-          if (n !== seq) return;
-          const t = resolveReference(roots, path);
-          if (t) set({ ...t, line });
-          else toast("warning", "Path unavailable", "Only the current workspace and approved folders can be opened.");
-        })
-        .catch(() => toast("error", "Could not check folder access"));
+      const { sessionId, target } = (e as CustomEvent<{ sessionId: string; target: FileTarget }>).detail;
+      if (id !== sessionId) return;
+      if (target.kind === "dir") {
+        set(undefined);
+        openInFiles(id, target);
+      } else set(target);
     }
     window.addEventListener("pico-file", open);
-    return () => {
-      seq++;
-      window.removeEventListener("pico-file", open);
-    };
+    return () => window.removeEventListener("pico-file", open);
   }, [id]);
   if (!target) return null;
   return (
@@ -62,10 +48,8 @@ export function FileDialog({ id }: { id: string }) {
         <button
           className="btn"
           onClick={() => {
-            targets.set(id, target);
-            window.dispatchEvent(new Event("pico-open-file"));
             set(undefined);
-            useUi.getState().setSessionTab(id, "files");
+            openInFiles(id, target);
           }}
         >
           Open in Files
@@ -73,7 +57,7 @@ export function FileDialog({ id }: { id: string }) {
       }
     >
       <div className="review-modal">
-        <Reader id={id} {...target} key={target.root.id + target.rel} close={() => set(undefined)} />
+        <Reader id={id} {...target} key={JSON.stringify([target.root.id, target.rel, target.line])} close={() => set(undefined)} />
       </div>
     </Modal>
   );
@@ -155,10 +139,10 @@ export function Reader({
           fail("");
         }
       },
-      (e) => {
+      () => {
         if (active) {
           set(undefined);
-          fail(e.message);
+          fail("This file is no longer available. Check Files or review folder access.");
         }
       },
     );
@@ -218,8 +202,17 @@ export function Reader({
         )}
       </div>
       {error && <div role="alert">{error}</div>}
-      {data?.binary && <div>Binary file · Use Save as to download.</div>}
-      {data?.truncated && <div>Preview limited to 512 KiB.</div>}
+      {data?.image ? (
+        <div className="file-image">
+          <ChatImageScope sessionId={id}>
+            <ChatImage src={data.image} alt={rel.split("/").pop() || root.label} />
+          </ChatImageScope>
+        </div>
+      ) : data?.binary ? (
+        <div>Preview unavailable. Use Save as in Files to download.</div>
+      ) : (
+        data?.truncated && <div>Preview limited to 512 KiB.</div>
+      )}
       {data?.text != null &&
         (edit != null ? (
           <>

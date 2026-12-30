@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { FileLinks } from "../files/FileLink";
 import { createPortal } from "react-dom";
 import { useApp } from "../../stores/app";
 import { ErrorBoundary } from "../../components/ErrorBoundary";
@@ -482,37 +483,39 @@ function SideOwner({ session, panel }: { session: SessionSummary; panel?: Panel 
                 : "Ask about the project or the main conversation. Ask reads permitted files. To search, enable ls, find or grep in Permissions."}
           </div>
         )}
-        {current?.messages.map((m, i) =>
-          m.role === "user" ? (
-            <div key={i} className="side-user bubble">
-              {m.text}
-            </div>
-          ) : (
-            <div key={i} className="side-answer">
-              {!!m.tools?.length && (
-                <details className="side-log">
-                  <summary>
-                    {m.tools.length} tool call{m.tools.length === 1 ? "" : "s"}
-                  </summary>
-                  {m.tools.map((tool, j) => (
-                    <div key={j}>{tool}</div>
-                  ))}
-                </details>
-              )}
-              <Markdown text={m.text} />
-              <div className="side-cost">
-                {m.mode === "work" ? "Work · " : ""}
-                {m.model} · {formatTokens(m.tokens)} tokens · {formatCost(m.cost)}
+        <FileLinks sessionId={privateCopy ? undefined : sessionId}>
+          {current?.messages.map((m, i) =>
+            m.role === "user" ? (
+              <div key={i} className="side-user bubble">
+                {m.text}
               </div>
-              <div className="row">
-                <button className="btn xs" onClick={() => add(m.text)}>
-                  <CornerDownLeft size={13} /> Add to main draft
-                </button>
-                <CopyButton text={m.text} />
+            ) : (
+              <div key={i} className="side-answer">
+                {!!m.tools?.length && (
+                  <details className="side-log">
+                    <summary>
+                      {m.tools.length} tool call{m.tools.length === 1 ? "" : "s"}
+                    </summary>
+                    {m.tools.map((tool, j) => (
+                      <div key={j}>{tool}</div>
+                    ))}
+                  </details>
+                )}
+                <Markdown text={m.text} />
+                <div className="side-cost">
+                  {m.mode === "work" ? "Work · " : ""}
+                  {m.model} · {formatTokens(m.tokens)} tokens · {formatCost(m.cost)}
+                </div>
+                <div className="row">
+                  <button className="btn xs" onClick={() => add(m.text)}>
+                    <CornerDownLeft size={13} /> Add to main draft
+                  </button>
+                  <CopyButton text={m.text} />
+                </div>
               </div>
-            </div>
-          ),
-        )}
+            ),
+          )}
+        </FileLinks>
         {pending && (
           <>
             <div className="side-user bubble">{pending}</div>

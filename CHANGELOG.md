@@ -2,6 +2,14 @@
 
 [pico home](README.md) · [Guides](docs/README.md) · [Screenshots](docs/GALLERY.md)
 
+## 0.1.29 · 30 December 2026
+
+**[File links in saved chats](docs/WORKSPACE.md#follow-a-file-link).** Pico checks which paths exist and are accessible before making them clickable. Patterns such as `car-*.png`, expressions and missing files stay readable as text.
+
+- Open `/workspace`, subfolders and shared folders directly in **Files**. Text links still open at the cited line.
+- Preview a screenshot from a file link, then click to zoom and pan. Escape returns to the preview.
+- If a file disappears or access changes after the link appears, pico explains what happened without showing a machine-specific error.
+
 ## 0.1.28 · 30 December 2026
 
 **[Review work from chat](docs/WORKSPACE.md) and [customize pico](docs/WORKSPACE.md#appearance-and-commands).** Open a file at a cited line, quote an excerpt into a draft or inspect reported edits while pi stays stopped. Search commands with **Ctrl+Shift+P**.
