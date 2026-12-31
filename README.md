@@ -22,4 +22,6 @@ The first container build needs internet access. By default, pico keeps your pro
 
 [T3 Code](https://github.com/pingdotgg/t3code) inspired pico.
 
+pico was developed with assistance from AI coding agents.
+
 [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT license](LICENSE)
