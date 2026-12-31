@@ -1,5 +1,6 @@
-import { BrowserWindow, nativeTheme, screen, shell } from "electron";
+import { BrowserWindow, nativeTheme, screen } from "electron";
 import type { AppSettings, WindowState } from "@shared/types";
+import { bindExternalLinks } from "./external-links";
 import { windowBounds } from "./window-bounds";
 
 function placement(ws: WindowState) {
@@ -53,17 +54,7 @@ export function createMainWindow(settings: AppSettings, preloadPath: string, ico
   win.once("ready-to-show", show);
   win.webContents.once("did-finish-load", show);
 
-  // All navigation stays inside the app; links open in the system browser.
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//.test(url)) void shell.openExternal(url);
-    return { action: "deny" };
-  });
-  win.webContents.on("will-navigate", (e, url) => {
-    if (url !== win.webContents.getURL()) {
-      e.preventDefault();
-      if (/^https?:\/\//.test(url)) void shell.openExternal(url);
-    }
-  });
+  bindExternalLinks(win.webContents);
 
   let saveTimer: NodeJS.Timeout | null = null;
   const save = () => {

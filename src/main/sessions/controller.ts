@@ -43,6 +43,7 @@ import { restoreTarget, samePosition } from "./branch-restore";
 import { branchSelection, nextSelection, type ModelChange, type ProfileModels } from "./model-selection";
 import { driverCommand, type LaunchInput, type LaunchPlan } from "./launch";
 import type { ContainerTemplate } from "@shared/templates";
+import type { StopReason } from "./agent-inbox";
 import { SessionLifecycle } from "./lifecycle";
 import type { SessionPaths } from "./layout";
 import { listTranscripts, readTranscript, trimTranscript, TranscriptHistory, transcriptMetadata } from "./transcript";
@@ -57,7 +58,9 @@ export interface ControllerHost {
   pico?(c: SessionController, tool: string, args: unknown, valid: () => boolean): Promise<unknown>;
   settled?(c: SessionController, aborted: boolean): void;
   taskFinished?(c: SessionController, aborted: boolean): void;
-  stopped?(c: SessionController): void;
+  stopped?(c: SessionController, reason: StopReason): void;
+  takeSteer?(c: SessionController): unknown;
+  steerDelivered?(c: SessionController, deliveryId: string): void;
   /** Build a fresh launch plan (policy, mounts, args) for this session. */
   plan(meta: SessionMeta): Promise<{ plan: LaunchPlan; cmdInput: LaunchInput }>;
   /** Ensure the container exists/runs (container runtime only). */
@@ -173,6 +176,7 @@ export class SessionController {
   private hold?: { until: number; pid?: number };
   private editorCapture: { text: string | null } | null = null;
   private closingDriver = false;
+  private interruptingForRefresh = false;
   private opened = false;
   /** Volatile UI backup only. Never written to the transcript or sent to pi. */
   draft = "";
@@ -757,7 +761,7 @@ export class SessionController {
       this.configVersion++;
       this.changed();
       if (restart) {
-        await this.stopRuntimeNow();
+        await this.stopRuntimeNow(undefined, false, "refresh");
         if (this.canStart(stops)) await this.ensureRpcNow();
       }
     });
@@ -1085,7 +1089,7 @@ export class SessionController {
     this.stream = null;
     this.pushStream();
     this.hold = undefined;
-    this.host.stopped?.(this);
+    if (!expected) this.host.stopped?.(this, "exit");
     this.retry = undefined;
     this.watch = undefined;
     this.cancelAllUi();
@@ -1184,10 +1188,10 @@ export class SessionController {
   }
 
   /** Stop the active driver; resolves once the pi process has exited. */
-  async stopDriver(force = false): Promise<void> {
+  async stopDriver(force = false, reason: StopReason = "stop"): Promise<void> {
     this.clearWakeCheck();
     const gen = this.generation;
-    this.host.stopped?.(this);
+    this.host.stopped?.(this, reason);
     this.hold = undefined;
     this.closingDriver = true;
     this.terminalDraft = false;
@@ -1500,6 +1504,21 @@ export class SessionController {
           .catch(() => undefined);
         break;
       }
+      case "pico_steer_ready": {
+        const rpc = this.rpc;
+        if (!rpc || rpc.isClosed || typeof rec.id !== "string") return;
+        try {
+          const message = this.busy && !this.closingDriver && !this.starting && !this.disposed ? this.host.takeSteer?.(this) : undefined;
+          rpc.picoReply(rec.id, message ?? null);
+        } catch (e) {
+          log.warn("Could not check incoming steering", e);
+          if (!rpc.isClosed) rpc.picoReply(rec.id, null);
+        }
+        break;
+      }
+      case "pico_steer_delivered":
+        if (typeof rec.deliveryId === "string") this.host.steerDelivered?.(this, rec.deliveryId);
+        break;
       case "pico_delivery_error":
         this.notice("Incoming agent message failed: " + String(rec.error).slice(0, 200));
         break;
@@ -1746,7 +1765,7 @@ export class SessionController {
       this.host.saveMeta(this.meta);
     }
     this.host.taskFinished?.(this, aborted);
-    this.host.settled?.(this, aborted);
+    this.host.settled?.(this, aborted && !this.interruptingForRefresh);
     if (!aborted) this.host.notify("finished", this.meta, "Finished");
     this.changed();
     this.resetIdleTimer();
@@ -2053,7 +2072,7 @@ export class SessionController {
     return this.serial(async () => {
       if (this.workInProgress()) throw new Error("Stop the agent before deleting messages.");
       const prev = this.driver;
-      await this.stopDriver();
+      await this.stopDriver(false, "transcript");
       this.history.tail?.check();
       const file = this.transcriptFile();
       if (!file || !this.validTranscript(file)) throw new Error("This session has no transcript yet.");
@@ -2088,7 +2107,7 @@ export class SessionController {
       const file = join(this.paths.pi, basename(name));
       if (!this.validTranscript(file) || !existsSync(file)) throw new Error("Transcript not found");
       const prev = this.driver;
-      await this.stopDriver();
+      await this.stopDriver(false, "transcript");
       this.meta = { ...this.meta, activeTranscript: basename(name), leafId: undefined, restoreExactLeaf: undefined, initialSelection: undefined };
       this.branchRecoveryAvailable = false;
       this.pushLive({ leafId: undefined });
@@ -2148,7 +2167,7 @@ export class SessionController {
       // Stop an in-progress package download immediately on access revocation.
       if (interrupt && this.provisioning && this.plan?.runtime === "container") await this.host.stopContainer(this.plan.containerName).catch(() => undefined);
       await this.serial(async () => {
-        if (interrupt) await this.stopRuntimeNow(undefined, true);
+        if (interrupt) await this.stopRuntimeNow(undefined, true, "refresh");
         // A later revocation, explicit stop or archive takes precedence over restarting.
         if (prev === "none" || this.applyingChanges > 1 || !this.canStart(stops) || this.stopFailed) return;
         if (!interrupt && this.workInProgress()) {
@@ -2156,7 +2175,7 @@ export class SessionController {
           return;
         }
         try {
-          if (!interrupt) await this.stopDriver();
+          if (!interrupt) await this.stopDriver(false, "refresh");
           if (this.canStart(stops) && this.applyingChanges === 1) await this.ensureRpcNow();
         } catch (err) {
           this.fail(err);
@@ -2191,7 +2210,7 @@ export class SessionController {
       )
         return this.resetIdleTimer();
       log.info(`idle stop ${this.meta.id}`);
-      void this.stopRuntime().catch((err) => log.warn(`idle stop failed for ${this.meta.id}`, err));
+      void this.stopRuntime("idle").catch((err) => log.warn(`idle stop failed for ${this.meta.id}`, err));
     }, minutes * 60_000);
     this.idleTimer.unref?.();
   }
@@ -2229,9 +2248,9 @@ export class SessionController {
   }
 
   /** Stop pi and the container (keeps the container for a fast restart). */
-  stopRuntime(): Promise<void> {
+  stopRuntime(reason: "stop" | "idle" = "stop"): Promise<void> {
     this.cancelRestarts();
-    return this.serial(() => this.stopRuntimeNow());
+    return this.serial(() => this.stopRuntimeNow(undefined, false, reason));
   }
 
   /** Management from the overview shares the start/stop queue with the session UI. */
@@ -2264,16 +2283,18 @@ export class SessionController {
     await this.serial(() => remove(() => this.canCleanUp(1)));
   }
 
-  private async stopRuntimeNow(expectedId?: string, revoke = false): Promise<void> {
+  private async stopRuntimeNow(expectedId?: string, revoke = false, reason: StopReason = "stop"): Promise<void> {
     const interrupt = revoke && this.busy;
     if (interrupt) {
       // Give pi time to record the interruption, then force the stop regardless.
+      this.interruptingForRefresh = reason === "refresh";
       const aborted = this.abort().catch((err) => log.warn("abort before revocation failed", err));
       await Promise.race([aborted, new Promise((resolve) => setTimeout(resolve, 3000))]);
     }
     if (this.paused) await this.resume().catch(() => undefined);
     let driverErr: unknown = null;
-    await this.stopDriver(revoke).catch((err) => (driverErr = err));
+    await this.stopDriver(revoke, reason).catch((err) => (driverErr = err));
+    this.interruptingForRefresh = false;
     if (this.plan?.runtime === "container") {
       try {
         // Always attempted, even when stopping pi failed: the container stop is what ends access.

@@ -1,7 +1,7 @@
 // One SDK runtime owns the transcript, extensions and queues. InteractiveMode
 // is the only extension binding. Chat commands and terminal I/O share the
 // existing private JSONL pipe through podman exec (or the approved host child).
-import { queueIds, changeQueued } from "./queue.mjs";
+import { queueIds, changeQueued, agentSteering } from "./queue.mjs";
 import { sideRequests } from "./side-agent.mjs";
 import { applicationTools } from "./app-tools.mjs";
 import { once } from "node:events";
@@ -37,6 +37,7 @@ if (!pi.createAgentSessionRuntime || !pi.InteractiveMode || !pi.parseArgs) {
 const { builtInExtensions } = await load("extensions/index.js");
 const require = createRequire(join(piDir, "package.json"));
 const appTools = applicationTools(send);
+const steering = agentSteering(send);
 const side = sideRequests(send, pi.createBashTool);
 const { StdinBuffer } = await import(pathToFileURL(require.resolve("@earendil-works/pi-tui")).href);
 const terminal = new SessionTerminal(send, StdinBuffer);
@@ -92,12 +93,30 @@ function forward(event, session) {
   switch (type) {
     case "message_update": {
       const { partial, message, ...delta } = event.assistantMessageEvent;
+      // Unlike pi's JSON mode, the SDK keeps the tool identity in partial.
+      // Some providers supply the name or ID after the first chunk.
+      if (delta.type === "toolcall_start" || delta.type === "toolcall_delta") {
+        const call = (partial ?? event.message)?.content?.[delta.contentIndex];
+        if (call?.type === "toolCall") {
+          delta.id = call.id;
+          delta.toolName = call.name;
+          const args = call.arguments;
+          if (typeof args?.path === "string") delta.path = args.path.slice(0, 1024);
+          // Pi already decodes incomplete JSON, including escaped newlines.
+          // Keep the live view small even for multi-megabyte file writes.
+          const edit = Array.isArray(args?.edits) ? args.edits.at(-1) : args;
+          const text = call.name === "write" ? args?.content : call.name === "edit" ? edit?.newText : args?.command;
+          if (typeof text === "string") delta.preview = text.slice(-2048);
+        }
+      }
       send({ type, assistantMessageEvent: delta });
       break;
     }
     case "message_start":
     case "message_end": {
       const { details, content, ...message } = event.message;
+      if (type === "message_end" && message.role === "custom" && typeof details?.picoSteer === "string")
+        send({ type: "pico_steer_delivered", deliveryId: details.picoSteer });
       message.content = Array.isArray(content) ? content.filter((part) => part.type !== "image") : content;
       send({ type, message });
       break;
@@ -159,6 +178,9 @@ async function createSession({ cwd, sessionManager, sessionStartEvent }) {
       });
       api.on("agent_start", () => {
         if (boundSession) prompts.set(boundSession, boundSession.systemPrompt);
+      });
+      api.on("turn_end", async (event, ctx) => {
+        if (boundSession) await steering.boundary(boundSession, event, ctx.signal);
       });
       appTools.install(api);
       // A command from the terminal can open a draft. Only a user gesture in
@@ -271,8 +293,10 @@ async function handle(command) {
       return side.cancel(command.requestId);
     case "pico_refresh":
       return appTools.refresh(s.getActiveToolNames(), (names) => s.setActiveToolsByName(names));
+    case "pico_steer_pending":
+      return steering.arm(s);
     case "pico_message": {
-      if (s.isStreaming || s.isCompacting) throw Error("Session is busy.");
+      if (s.isStreaming || s.isCompacting) return { deferred: true };
       // Wait for acceptance, not the entire reply. A failed submission
       // before agent_start must be reported to the sending session.
       return new Promise((resolve, reject) => {
@@ -402,6 +426,7 @@ const ready = mode.init();
 async function receive(line) {
   const command = JSON.parse(line);
   if (command.type === "pico_reply") {
+    steering.reply(command);
     side.reply(command);
     return appTools.reply(command);
   }

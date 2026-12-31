@@ -3,11 +3,12 @@ import { basename, join } from "node:path";
 import { crc32 } from "node:zlib";
 import { parse } from "yaml";
 import { fromBufferPromise } from "yauzl";
-import type { SkillPreview } from "@shared/skills";
+import { groupPath, type SkillPreview } from "@shared/skills";
 import { readNoFollow } from "../core/safe-fs";
 
-const MAX_BYTES = 32 * 1024 * 1024;
-const MAX_ENTRIES = 1500;
+export const SKILL_MANIFEST = "pico-skill-groups.json";
+export const MAX_BYTES = 32 * 1024 * 1024;
+export const MAX_ENTRIES = 1500;
 export const MAX_TEXT = 512 * 1024;
 export const skillName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -67,7 +68,7 @@ export async function inspectSkills(source: string): Promise<SkillBundle[]> {
       const file = join(dir, e.name);
       if (e.isDirectory()) folder(file, path + "/", inside);
       else if (!e.isFile()) throw Error("Skills cannot contain links or special files.");
-      else if (inside) add({ path, data: read(file, left), executable: !!(lstatSync(file).mode & 0o111) });
+      else if (inside || path === SKILL_MANIFEST) add({ path, data: read(file, left), executable: !!(lstatSync(file).mode & 0o111) });
     }
   };
   if (lstatSync(source).isDirectory()) folder(source);
@@ -99,6 +100,17 @@ export async function inspectSkills(source: string): Promise<SkillBundle[]> {
       zip.close();
     }
   }
+  // A pico export contains only group labels, never permissions or installation IDs.
+  const groups = new Map<string, string>();
+  const manifest = files.get(SKILL_MANIFEST);
+  if (manifest && !files.has("SKILL.md")) {
+    const saved = JSON.parse(manifest.data.toString("utf8"));
+    if (saved?.version !== 1 || !Array.isArray(saved.skills) || saved.skills.length > MAX_ENTRIES) throw Error("Invalid skill group list.");
+    for (const entry of saved.skills) {
+      if (typeof entry?.name !== "string" || !skillName.test(entry.name) || groups.has(entry.name)) throw Error("Invalid skill group entry.");
+      groups.set(entry.name, groupPath(entry.group));
+    }
+  }
   const bundles = new Map<string, SkillBundle>();
   const names = new Set<string>();
   for (const [path, file] of files) {
@@ -107,7 +119,7 @@ export async function inspectSkills(source: string): Promise<SkillBundle[]> {
     const meta = describe(text);
     if (names.has(meta.name)) throw Error("Duplicate skill name: " + meta.name);
     names.add(meta.name);
-    bundles.set(path.slice(0, -8), { preview: { ...meta, text, files: [] }, parts: [] });
+    bundles.set(path.slice(0, -8), { preview: { ...meta, text, files: [], group: groups.get(meta.name) }, parts: [] });
   }
   if (!bundles.size) throw Error("No SKILL.md found. Select a skill folder, SKILL.md or ZIP archive.");
   // Only include files belonging to a selected skill, even for nested bundles.

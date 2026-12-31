@@ -151,7 +151,9 @@ export function PicoPermissions({ sessionId, filter, only }: Props) {
       }))
     )
       return;
-    await patch({ rules: v.rules.map((x) => (x.target === r.target ? { ...x, [k]: d } : x)) });
+    await patch({
+      rules: v.rules.map((x) => (x.target === r.target ? { ...x, [k]: d, ...(k === "send" && d === "deny" ? { steer: "deny" as const } : {}) } : x)),
+    });
   };
   const options = [...labels].filter(([key]) => !v.rules.some((r) => r.target === key));
   const selected = options.some(([k]) => k === scope) ? scope : (options[0]?.[0] as PeerTarget);
@@ -226,7 +228,7 @@ export function PicoPermissions({ sessionId, filter, only }: Props) {
             "Other sessions",
             v.paused ? "Paused" : v.rules.length ? (v.rules.length === 1 ? "1 rule" : v.rules.length + " rules") : "Off",
             <>
-              {visible("rules", "discover read communicate send manage other sessions groups " + v.rules.map(target).join(" ")) && (
+              {visible("rules", "discover read communicate send manage steer steering other sessions groups " + v.rules.map(target).join(" ")) && (
                 <>
                   <div className="pico-note">
                     Outgoing access only. The first matching scope wins in this order — individual session, named group, current group, entire profile. All
@@ -244,20 +246,32 @@ export function PicoPermissions({ sessionId, filter, only }: Props) {
                           Remove
                         </button>
                       </div>
-                      {(Object.keys(peerActions) as PeerAction[]).map((k) => (
-                        <div className="perm-row" key={k}>
-                          <div className="perm-label">
-                            <span>{peerActions[k]}</span>
+                      {(Object.keys(peerActions) as PeerAction[])
+                        .filter((k) => k !== "steer" || r.send !== "deny")
+                        .map((k) => (
+                          <div className="perm-row" key={k}>
+                            <div className="perm-label">
+                              <span>{peerActions[k]}</span>
+                              {k === "send" && (
+                                <span className="perm-desc">
+                                  {r.send === "deny"
+                                    ? "Enable follow-ups to configure optional steering."
+                                    : "Send follow-ups after the recipient finishes working."}
+                                </span>
+                              )}
+                              {k === "steer" && (
+                                <span className="perm-desc">Send urgent corrections before the next model step. Running tools finish first.</span>
+                              )}
+                            </div>
+                            <Segmented
+                              size="sm"
+                              label={peerActions[k] + " · " + target(r)}
+                              value={r[k]}
+                              options={choices}
+                              onChange={(d) => void setRule(r, k, d)}
+                            />
                           </div>
-                          <Segmented
-                            size="sm"
-                            label={peerActions[k] + " · " + target(r)}
-                            value={r[k]}
-                            options={choices}
-                            onChange={(d) => void setRule(r, k, d)}
-                          />
-                        </div>
-                      ))}
+                        ))}
                     </details>
                   ))}
                   {selected && (

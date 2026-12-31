@@ -74,7 +74,50 @@ try {
     assert.equal(await button(name).count(), 0, name);
   }
   assert.equal(await md.locator("pre .file-ref").count(), 0);
-  assert.equal(await md.getByRole("link", { name: "documentation" }).getAttribute("href"), "https://example.org/");
+  // Capture the browser handoff in Electron without opening the test machine's browser.
+  await app.evaluate(({ shell }) => {
+    globalThis.openedLinks = [];
+    shell.openExternal = async (url) => {
+      globalThis.openedLinks.push(url);
+    };
+  });
+  const opened = () => app.evaluate(() => globalThis.openedLinks);
+  const link = md.getByRole("link", { name: "documentation" });
+  const prompt = page.getByRole("dialog", { name: "Open external link?" });
+  const address = prompt.locator(".external-link-url");
+  const original = page.url();
+  await link.click();
+  await prompt.waitFor();
+  assert.equal(await address.textContent(), "https://example.org/");
+  assert.equal(await prompt.locator(":focus").innerText(), "Cancel");
+  await page.keyboard.press("Enter");
+  await prompt.waitFor({ state: "hidden" });
+  assert.deepEqual(await opened(), []);
+
+  await link.click();
+  await prompt.waitFor();
+  await call("app:openExternal", { url: "https://example.org/other" });
+  assert.equal(await address.textContent(), "https://example.org/");
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async (value) => {
+      window.copiedLink = value;
+    };
+  });
+  await button("Copy link").click();
+  await button("Copied").waitFor();
+  assert.equal(await page.evaluate(() => window.copiedLink), "https://example.org/");
+  assert.deepEqual(await opened(), []);
+  await button("Open in browser").click();
+  await prompt.waitFor({ state: "hidden" });
+  assert.deepEqual(await opened(), ["https://example.org/"]);
+
+  const longUrl = "http://127.0.0.1:8080/" + "a".repeat(3000);
+  await page.evaluate((url) => void window.open(url), longUrl);
+  await prompt.waitFor();
+  assert.equal(await address.textContent(), longUrl);
+  assert.ok(await address.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await button("Cancel").click();
+  await prompt.waitFor({ state: "hidden" });
   const patterns = md.getByText("/workspace/test/*.js and /workspace/test/*.md", { exact: true });
   await patterns.waitFor();
   assert.equal(await patterns.locator(".file-ref").count(), 0);
@@ -142,7 +185,17 @@ try {
   await button("shared note").waitFor({ state: "detached" });
   await button("test/shot.js").click();
   assert.equal(await line.innerText(), "Recreated");
+  await page.keyboard.press("Escape");
   assert.deepEqual(await call("containers:list"), []);
+  // Electron cancels the navigation. Inspect the existing document directly
+  // because locator actions can wait for a navigation that will never commit.
+  await page.evaluate(() => location.assign("https://example.org/navigate"));
+  await page.waitForFunction(() => document.querySelector("dialog[open] .external-link-url")?.textContent === "https://example.org/navigate");
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector("dialog[open]"));
+  assert.equal(page.url(), original);
+  assert.deepEqual(await opened(), ["https://example.org/"]);
+  console.log("Web links waited for confirmation, including new windows and direct navigation.");
   assert.deepEqual(errors, []);
   console.log(
     "Saved chat skipped false links, opened cited lines, folders and a zoomable screenshot, and handled deletion, recreation and grant revocation without pi.",

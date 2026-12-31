@@ -6,12 +6,12 @@ pico runs on **Linux x86_64**. The AppImage includes Electron and pi. You need [
 
 ## Run the AppImage
 
-**[Build the AppImage from source](BUILD.md)** or, when a binary is available, download `pico-0.1.33-x86_64.AppImage` and its `.sha256` file from the repository’s **Releases** section. Put both in a writable folder and open a terminal there.
+**[Build the AppImage from source](BUILD.md)** or, when a binary is available, download `pico-0.1.34-x86_64.AppImage` and its `.sha256` file from [GitHub Releases](https://github.com/AyAmbo/pico/releases). Put both in a writable folder and open a terminal there.
 
 ```bash
-sha256sum -c pico-0.1.33-x86_64.AppImage.sha256 &&
-  chmod +x pico-0.1.33-x86_64.AppImage &&
-  ./pico-0.1.33-x86_64.AppImage
+sha256sum -c pico-0.1.34-x86_64.AppImage.sha256 &&
+  chmod +x pico-0.1.34-x86_64.AppImage &&
+  ./pico-0.1.34-x86_64.AppImage
 ```
 
 These commands launch pico only if the SHA-256 check prints **OK**. If it fails, download both files again from the same trusted release. If startup reports a FUSE error, see [AppImage troubleshooting](FAQ.md#the-appimage-reports-a-fuse-error).
@@ -45,10 +45,10 @@ Running sessions keep their version until you restart them. If installation fail
 
 ## Check the downloads
 
-The AppImage has its own `.sha256` file. To check the attached source archive or both downloads, save `pico-0.1.33-SHA256SUMS` in the same folder and run the following command there.
+The AppImage has its own `.sha256` file. To check the attached source archive or both downloads, save `pico-0.1.34-SHA256SUMS` in the same folder and run the following command there.
 
 ```bash
-sha256sum --check --ignore-missing pico-0.1.33-SHA256SUMS
+sha256sum --check --ignore-missing pico-0.1.34-SHA256SUMS
 ```
 
 Look for **OK** beside each file you plan to use. The command skips missing files. A checksum detects damaged downloads but cannot confirm who published them.
@@ -77,6 +77,8 @@ pico-data/
 ├── profiles/<name>/          ← move this folder to export/import a profile
 │   ├── profile.json
 │   ├── agent/                pi's agent dir: settings.json, auth.json, models.json, packages, skills…
+│   ├── skill-library.json    imported skills and their groups
+│   ├── removed-skills/       recoverable skill copies
 │   ├── policy.json           default permissions & folder grants
 │   ├── collaboration.json    groups, Pico permissions and recent activity
 │   ├── container.json        default container settings

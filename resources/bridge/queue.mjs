@@ -39,3 +39,42 @@ export function changeQueued(session, key, previous, text) {
   }
   throw Error("That message was delivered or the queue changed. No other message was changed.");
 }
+
+// A notification only arms the next turn boundary. Keep agent text on the
+// host until then so Stop, cancellation and permission changes still apply.
+export function agentSteering(send) {
+  const armed = new WeakSet();
+  const waiting = new Map();
+  return {
+    arm(session) {
+      armed.add(session);
+    },
+    reply({ id, value }) {
+      waiting.get(id)?.(value);
+    },
+    async boundary(session, event, signal) {
+      if (!armed.has(session) || !session.isStreaming || signal?.aborted || event.outcome !== "completed") return;
+      // Give the user's own steering priority.
+      if (session.getSteeringMessages().length) return;
+      armed.delete(session);
+      const id = randomUUID();
+      const message = await new Promise((resolve) => {
+        const finish = (value) => {
+          clearTimeout(timer);
+          waiting.delete(id);
+          resolve(value);
+        };
+        const timer = setTimeout(() => finish(null), 3000);
+        waiting.set(id, finish);
+        send({ type: "pico_steer_ready", id });
+      });
+      if (!message || signal?.aborted || !session.isStreaming) return;
+      // Check for more at the next boundary. Never pull a whole backlog at once.
+      armed.add(session);
+      await session.sendCustomMessage(
+        { customType: "pico · " + message.sender, content: message.text, display: true, details: { picoSteer: message.deliveryId } },
+        { triggerTurn: true, deliverAs: "steer" },
+      );
+    },
+  };
+}

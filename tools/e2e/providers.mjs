@@ -136,6 +136,11 @@ try {
   await modal.waitFor({ state: "hidden" });
   assert.deepEqual(read(), data);
   await button("Connection").click();
+  await button("Sign in").click();
+  await page.getByRole("dialog", { name: "Allow browser sign-in?" }).waitFor();
+  await button("Cancel").click();
+  await modal.waitFor({ state: "hidden" });
+  assert.equal(await page.locator(".login-term").count(), 0);
   await page.locator("summary").filter({ hasText: "Compatibility" }).click();
   assert.equal(await page.getByLabel("Session affinity headers").inputValue(), "true");
   await check("connection");

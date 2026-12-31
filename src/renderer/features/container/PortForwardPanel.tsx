@@ -4,6 +4,7 @@ import type { ContainerInfo } from "@shared/ipc";
 import { isTcpPort, MAX_PORT_FORWARDS } from "@shared/ports";
 import type { SessionSummary } from "@shared/types";
 import { copyText, invoke } from "../../lib/api";
+import { clickWebLink } from "../../lib/web-links";
 import { toast } from "../../stores/ui";
 
 export function PortForwardPanel({ session, info, refresh }: { session: SessionSummary; info: ContainerInfo | null; refresh: () => Promise<void> }) {
@@ -59,14 +60,7 @@ export function PortForwardPanel({ session, info, refresh }: { session: SessionS
             <span className="mono">Container {port.containerPort}/tcp</span>
             <div className="grow">
               {canOpen ? (
-                <a
-                  className="port-forward-url mono"
-                  href={url}
-                  onClick={(event) => {
-                    event.preventDefault();
-                    void invoke("app:openExternal", { url });
-                  }}
-                >
+                <a className="port-forward-url mono" href={url} onClick={clickWebLink}>
                   {url} <ExternalLink size={12} />
                 </a>
               ) : (

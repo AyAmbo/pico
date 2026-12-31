@@ -528,6 +528,7 @@ export interface Inventory {
   tools: InventoryTool[];
   commands: InventoryCommand[];
   skills: InventorySkill[];
+  skillGroups?: string[];
   prompts: InventoryPrompt[];
   scannedAt?: string;
 }

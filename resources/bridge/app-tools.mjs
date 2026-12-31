@@ -44,8 +44,8 @@ const definitions = {
     ["target"],
   ],
   pico_send: [
-    "Send a message to another session ID. Busy sessions receive it after their run. Replies use this same tool with the sender ID.",
-    { target: string, message: string },
+    "Send to another running session. delivery defaults to followUp after its run. For urgent corrections only, steer reaches the next model step after current tools finish and requires steering access. A queued receipt is not a reply. Reply with this tool and the sender ID.",
+    { target: string, message: string, delivery: { type: "string", enum: ["followUp", "steer"] } },
     ["target", "message"],
   ],
   pico_manage: [

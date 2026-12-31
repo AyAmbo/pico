@@ -14,7 +14,7 @@ Each session gets its own Podman container and workspace by default. You choose 
 
 ## Try pico
 
-1. Install [Podman](https://podman.io). Get the **AppImage** and its **.sha256** file from the repository’s **Releases** section when available, or **[build them from source](docs/BUILD.md)**. Put both in a writable folder.
+1. Install [Podman](https://podman.io). Get the **AppImage** and its **.sha256** file from [GitHub Releases](https://github.com/AyAmbo/pico/releases) when available, or **[build them from source](docs/BUILD.md)**. Put both in a writable folder.
 2. [Verify and run the AppImage](docs/GETTING_STARTED.md#run-the-appimage). Add an API key, sign in or connect a local model under **Settings → Providers & models**.
 3. Choose **New session**. Under **Access**, share a disposable sample folder read-only. Files the agent reads may be sent to your model provider. Try asking *“Where are the tests, and how do I run them?”*
 
@@ -22,4 +22,6 @@ The first container build needs internet access. By default, pico keeps your pro
 
 [T3 Code](https://github.com/pingdotgg/t3code) inspired pico.
 
-[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT license](LICENSE)
+pico was developed with assistance from AI coding agents.
+
+[AyAmbo/pico](https://github.com/AyAmbo/pico/) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT license](LICENSE)

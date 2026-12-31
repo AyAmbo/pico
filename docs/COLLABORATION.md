@@ -29,14 +29,23 @@ All agent-facing Pico features start off. Under **Pico**, choose what the agent 
 
 - **Agent awareness** makes a read-only guide available at `/pico/policy/info/README.md` in containers. The agent can use `read` to follow links to individual topics. The reminder, software, network, limits and `pico_info` tool are optional. [System instructions](SESSIONS.md#system-instructions) work independently.
 - **Manage this session** controls requests for model changes, local ports, resources, network, templates, APT software, idle timeouts and folders. **Ask** shows the proposed change. **Allow** can apply it automatically. You always choose a linked folder. A temporary idle hold can expire on a deadline or when a specified container process exits. You can release it under **Container**.
-- **Other sessions** controls outgoing discovery, reading visible conversation text, communication and management of model, reasoning level and idle timeout. Set a rule for a session, a named group, the current group or the entire profile. The first matching scope in that order wins. Each rule covers all four actions. Session-specific lists replace the inherited list.
+- **Other sessions** controls outgoing discovery, reading visible conversation text, communication, steering and management of model, reasoning level and idle timeout. Set a rule for a session, a named group, the current group or the entire profile. The first matching scope in that order wins. Each rule covers all five actions. Session-specific lists replace the inherited list.
 - **Activity** records requests and settings changes. You can undo the latest recorded idle-timeout change if the value is still current. **Pause all Pico access** suspends the agent’s Pico capabilities while keeping your choices.
 
 To review requests, open **Permissions → Pico → Show activity**. Check the requesting session, destination and outcome. A message accepted for delivery may still be waiting for the recipient to finish working.
 
 ## Messaging
 
-For two-way cooperation, give each agent **Communicate** access to the other. A recipient must be running. Busy recipients receive queued messages after their current run. Pico asks before sending across different environments or to an agent with extra access. Stopping either session, aborting its run or revoking access cancels pending delivery.
+In **Permissions → Pico → Other sessions**, give the sending agent **Communicate** access to the recipient. Give the other agent its own rule if you want replies. A new message requires a running recipient. Pico asks before sending across different environments or to an agent with extra access.
+
+- **Follow-up** is the default. The recipient finishes its current run, then starts a new turn with the message.
+- **Steer** is for urgent corrections. Enable **Allow agent steering** in the sender’s rule, using **Ask** or **Allow**. This starts off, including for existing rules. The current model response and its tools finish first. A steer you typed takes priority over an agent’s steer.
+
+Agents use `pico_send` for both. The optional `delivery` field accepts `followUp` or `steer`. An idle recipient can start either immediately. **Queued** means Pico accepted the message. **Delivered** means pi received it. A reply is a separate message.
+
+Open an incoming message above the recipient’s composer to read it, change its timing, **Postpone** until you choose **Resume delivery**, or **Cancel message**. Choosing **Steer** yourself applies only to that message. The message keeps its sender and never becomes a user prompt or approval.
+
+While the profile stays open, queued messages survive automatic restarts and idle stops. The sender can go idle. A stopped recipient waits for you to start it. When permissions change, Pico checks access again. Open **Review** in the recipient’s chat to approve a message once or cancel it. Revoking the required permission, pausing messaging, explicitly stopping or interrupting either session, switching profiles or quitting Pico cancels pending delivery. Pico keeps pending text in memory and records delivery status in **Show activity**.
 
 Messaging warns every 12 outgoing messages by default. Choose **Off** for unlimited exchanges or **Pause** to require approval before continuing beyond the threshold. Optional token and cost budgets use reported session usage since the first outgoing message in this app run or the last reset. They check at send time. They are not hard billing caps. Pause messaging manually at any time.
 

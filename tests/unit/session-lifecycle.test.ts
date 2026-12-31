@@ -10,7 +10,7 @@ import { sessionPaths } from "../../src/main/sessions/layout";
 import { SessionService, type SessionServiceDeps } from "../../src/main/sessions/session-service";
 import { newSessionMeta, SessionStore } from "../../src/main/sessions/session-store";
 
-function activeSession() {
+function activeSession(idleStopMinutes = 0) {
   const stop = vi.fn(async () => {});
   const host = {
     stopContainer: stop,
@@ -21,7 +21,7 @@ function activeSession() {
     notify: vi.fn(),
     killPiInContainer: vi.fn(),
   } as unknown as ControllerHost;
-  const controller = new SessionController(newSessionMeta("s", "container"), sessionPaths("/fixtures", "s"), host, () => 0);
+  const controller = new SessionController(newSessionMeta("s", "container"), sessionPaths("/fixtures", "s"), host, () => idleStopMinutes);
   const state = controller as unknown as {
     driver: string;
     busy: boolean;
@@ -172,6 +172,30 @@ function barrier() {
 }
 
 describe("session restart ordering", () => {
+  it("distinguishes an idle stop from a manual stop for pending messages", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    });
+    const { controller, host, state } = activeSession(1);
+    host.stopped = vi.fn();
+    state.busy = false;
+    controller.resetIdle();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await state.ops;
+    expect(host.stopped).toHaveBeenCalledWith(controller, "idle");
+    await controller.stopRuntime();
+    expect(host.stopped).toHaveBeenLastCalledWith(controller, "stop");
+  });
+  it("reports a configuration refresh separately when permissions interrupt a run", async () => {
+    const { controller, host } = activeSession();
+    host.stopped = vi.fn();
+    host.settled = vi.fn();
+    await controller.applyRuntimeChanges(true);
+    expect(host.stopped).toHaveBeenCalledWith(controller, "refresh");
+    expect(host.settled).not.toHaveBeenCalledWith(controller, true);
+  });
   it.each(["stop", "dispose"] as const)("yields to a later %s while a restart waits on Podman", async (action) => {
     const { controller, start, stop } = activeSession();
     const entered = barrier();

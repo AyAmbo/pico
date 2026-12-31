@@ -60,6 +60,10 @@ export function writeJson(file: string, value: unknown, mode?: number): void {
 }
 
 export function writeText(file: string, text: string, mode?: number): void {
+  writeAtomic(file, text, mode);
+}
+
+export function writeAtomic(file: string, text: string | Uint8Array, mode?: number): void {
   mkdirSync(dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${Date.now()}.${randomBytes(4).toString("hex")}.tmp`;
   writeFileSync(tmp, text, { flag: "wx", ...(mode ? { mode } : {}) });

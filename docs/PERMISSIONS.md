@@ -40,12 +40,29 @@ A skill is a set of instructions in a `SKILL.md` file. For a ZIP of skills, use 
 
 1. For one session, open **Permissions → Pi → Skills → Import & manage skills**. For the whole profile, open **Settings → Skills**.
 2. Select **Import ZIP or SKILL.md** or **Import folder**. Choose the ZIP or folder to keep references and scripts with each skill. Selecting just `SKILL.md` copies only that file.
-3. Review the instructions and file list. Select the skills to copy and optionally enter a group. **Enable for this session** starts checked. Profile imports start disabled unless you choose to enable them.
+3. Review the instructions and file list. Select the skills to copy. You can enter a group path such as `Development/Workflows` or keep the groups from a pico ZIP. **Enable for this session** starts checked. Profile imports start disabled unless you choose to enable them.
 4. If pi is already running, use the restart button to reload commands after the current turn. Type `/skill:` in Chat or Terminal and choose the skill.
 
-Click a skill’s name to preview or edit its instructions and group. Those changes affect the profile copy in every session. The source stays unchanged. Removing a skill moves its copy to `removed-skills` inside the profile.
+### Organize existing skills
 
-Toggle individual skills or a whole group. In a session, use the reset arrow to follow the profile default again. Manage skills that came with an extension under **Permissions → Extensions**.
+In **Settings → Skills**, select the checkboxes beside your ungrouped skills, click **New group**, enter `Development/Workflows` and click **Create group**. The skills move into **Workflows** under **Development**. All sessions share the organization. Each skill keeps its current on/off settings.
+
+- **Move to…** places the selection in another group or in **Ungrouped**. You can also drag a skill, a selection or a group onto a group heading.
+- Open **…** on a group to add a subgroup, rename, move or dissolve the group. Dissolving moves the contents up one level and keeps the skills.
+- Search by name, description or group and filter by **Enabled** or **Disabled**. Start with `/skill:` to match commands only. With filters active, group selection and activation apply only to matches.
+- Click a skill’s name to preview it. In **Profile defaults**, you can also edit its instructions. Changes affect the profile copy in every session. The original source stays unchanged.
+
+### Choose which skills pi can use
+
+Use the switches, select several skills and click **Enable** or **Disable**, or apply an action to a whole group including its subgroups. Group actions affect the current members once. Adding a skill later keeps its existing setting.
+
+In a session’s library, **This session** changes only that session’s choices. Use the reset arrow or select several skills and click **Use defaults** to follow the profile again. Switch to **Profile defaults** to organize skills or change defaults for all sessions. Manage extension-supplied skills under **Permissions → Extensions**.
+
+### Export and recover
+
+**Export ZIP** includes selected instructions, supporting files, executable flags and group paths. Check the files before sharing them. The archive excludes permissions, removed skills, hidden files and other profile data. Import it through the same review screen. Each ZIP can contain up to 32 MB and 1,500 files including its group list.
+
+**Undo** reverses the most recent change while you stay in that library view. **Remove** moves copies to the profile’s `removed-skills` folder. Choose **Removed** to restore a copy later. Restored skills start disabled, including when you undo removal. Copies from older versions without saved group information return to **Ungrouped**.
 
 Import trusted skills only. The importer copies files without running scripts. Once enabled, instructions can ask the agent to use its tools. Disabled skills are omitted from the container’s session copy. A host session or an explicitly linked folder can still provide another route to a file.
 

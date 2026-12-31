@@ -1,22 +1,53 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, FileArchive, FolderOpen, RotateCcw, Sparkles, Trash2 } from "lucide-react";
-import type { PermissionTree } from "@shared/ipc";
-import type { SkillAction, SkillReview } from "@shared/skills";
+import { ArrowLeft, FileArchive, FolderOpen, Sparkles, Trash2, Undo2 } from "lucide-react";
+import type { PermissionTree, IpcResult } from "@shared/ipc";
+import { groupLabel, groupPath, type SkillAction, type SkillReview } from "@shared/skills";
+import { toast } from "../../stores/ui";
 import { useApp } from "../../stores/app";
 import { call, invoke } from "../../lib/api";
-import { Modal, Segmented, Spinner, Toggle } from "../../components/primitives";
+import { Modal, Segmented, Spinner } from "../../components/primitives";
 import { Markdown } from "../chat/Markdown";
+import { SkillTree } from "./SkillTree";
 import "./skills.css";
 
-type Editor = { name: string; original: string; text: string; group: string; originalGroup: string };
+type Editor = { id: string; name: string; original: string; text: string; group: string; originalGroup: string };
 const unsaved = new Map<string, Editor>();
 function body(text: string) {
   return text.replace(/^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, "");
 }
 
-export function SkillLibrary({ sessionId = null, onClose }: { sessionId?: string | null; onClose?: () => void }) {
+type Undo = { label: string; action: SkillAction };
+
+function undoFor(action: SkillAction, tree: PermissionTree, next: IpcResult<"skills:change">, session: boolean): Undo | undefined {
+  if (next.undoGroup) return { label: "Groups updated", action: { kind: "undoGroup", token: next.undoGroup } };
+  if (next.removedKeys) return { label: "Skills removed. Undo restores them switched off", action: { kind: "restore", keys: next.removedKeys } };
+  if (action.kind === "set") {
+    const original = session ? tree.override?.skills : tree.defaults.skills;
+    return {
+      label: session ? "Session choices updated" : "Profile defaults updated",
+      action: { kind: "states", values: Object.fromEntries(action.ids.map((id) => [id, original?.[id] ?? null])) },
+    };
+  }
+  if (action.kind === "edit")
+    return {
+      label: "Skill updated",
+      action: { ...action, original: action.text, text: action.original, originalGroup: groupPath(action.group), group: action.originalGroup ?? "" },
+    };
+  if (action.kind === "import" || action.kind === "restore") {
+    const old = new Set(tree.inventory.skills.map((s) => s.id));
+    const ids = next.inventory.skills.filter((s) => s.group !== undefined && !old.has(s.id)).map((s) => s.id);
+    if (ids.length === (action.kind === "import" ? action.names.length : action.keys.length))
+      return { label: action.kind === "import" ? "Skills imported" : "Skills restored and switched off", action: { kind: "removeMany", ids } };
+  }
+}
+
+export function SkillLibrary({ sessionId: origin = null, onClose }: { sessionId?: string | null; onClose?: () => void }) {
   const profileId = useApp((s) => s.state?.activeProfile?.id)!;
+  const [sessionId, setSession] = useState(origin);
   const live = useApp((s) => s.sessions.some((x) => (!sessionId || sessionId === x.id) && x.driver !== "none"));
+  const [view, setView] = useState(0);
+  const [undo, setUndo] = useState<Undo>();
+  const [restoreGroups, setRestoreGroups] = useState(false);
   const [tree, setTree] = useState<PermissionTree>();
   const [review, setReview] = useState<SkillReview>();
   const [names, setNames] = useState<string[]>([]);
@@ -26,17 +57,20 @@ export function SkillLibrary({ sessionId = null, onClose }: { sessionId?: string
   const [editor, setEditor] = useState<Editor | undefined>(() => unsaved.get(draftKey));
   const [mode, setMode] = useState<"Preview" | "Edit">(() => (unsaved.has(draftKey) ? "Edit" : "Preview"));
   const [confirm, setConfirm] = useState<"remove" | "discard">();
-  const [query, search] = useState("");
   const [busy, setBusy] = useState(false);
   const [restart, setRestart] = useState<"profile" | "session">();
   useEffect(() => {
-    void call("policy:get", { sessionId }).then(setTree);
+    let active = true;
+    void call("policy:get", { sessionId }).then((tree) => {
+      if (active) setTree(tree);
+    });
     return () => {
+      active = false;
       void invoke("skills:discard", undefined);
     };
   }, [sessionId, profileId]);
   const skills = tree?.inventory.skills.filter((sk) => sk.group !== undefined) ?? [];
-  const groups = [...new Set(skills.map((sk) => sk.group!))].sort();
+  const groups = tree?.inventory.skillGroups ?? [];
   const back = () => {
     if (review) void invoke("skills:discard", undefined);
     setConfirm(undefined);
@@ -54,18 +88,29 @@ export function SkillLibrary({ sessionId = null, onClose }: { sessionId?: string
     else if (editor || review) back();
     else onClose?.();
   };
-  const change = async (action: SkillAction) => {
+  const change = async (action: SkillAction, undoing = false) => {
+    if (!tree || busy) return false;
     setBusy(true);
     try {
       const next = await call("skills:change", { profileId, sessionId, action }, "Could not change skills");
-      if (!next) return;
+      if (!next) return false;
+      setUndo(undoing ? undefined : undoFor(action, tree, next, !!sessionId));
+      if (action.kind === "import" || action.kind === "edit" || undoing) setView((n) => n + 1);
       setTree(next);
-      if (live && !(action.kind === "edit" && action.text === action.original) && !(action.kind === "import" && !action.enable)) {
-        const scope = sessionId && (action.kind === "import" || action.kind === "set") ? "session" : "profile";
+      if (
+        live &&
+        (action.kind === "set" ||
+          action.kind === "states" ||
+          action.kind === "remove" ||
+          action.kind === "removeMany" ||
+          (action.kind === "edit" && action.text !== action.original) ||
+          (action.kind === "import" && action.enable))
+      ) {
+        const scope = sessionId && (action.kind === "import" || action.kind === "set" || action.kind === "states") ? "session" : "profile";
         setRestart((old) => (old === "profile" ? old : scope));
       }
-      if (action.kind === "import") search("");
       back();
+      return true;
     } finally {
       setBusy(false);
     }
@@ -78,6 +123,7 @@ export function SkillLibrary({ sessionId = null, onClose }: { sessionId?: string
     setGroup("");
     setEnable(!!sessionId);
     setNames(r.skills.filter((sk) => !tree?.inventory.skills.some((x) => x.name === sk.name)).map((sk) => sk.name));
+    setRestoreGroups(r.skills.some((s) => s.group !== undefined));
     setReview(r);
   };
   const open = async (name: string) => {
@@ -93,8 +139,8 @@ export function SkillLibrary({ sessionId = null, onClose }: { sessionId?: string
       <input
         className="input sm"
         list="pico-skill-groups"
-        placeholder="Ungrouped or enter a new group"
-        maxLength={60}
+        placeholder="Development/Workflows · Leave blank for Ungrouped"
+        maxLength={512}
         value={editor ? editor.group : group}
         onChange={(e) => (editor ? setEditor({ ...editor, group: e.target.value }) : setGroup(e.target.value))}
       />
@@ -106,8 +152,6 @@ export function SkillLibrary({ sessionId = null, onClose }: { sessionId?: string
     </label>
   );
   const scope = sessionId ? "this session" : "this profile";
-  const filter = query.trim().toLowerCase();
-  const filtered = skills.filter((sk) => [sk.name, sk.description, sk.group].some((v) => v?.toLowerCase().includes(filter)));
   const content = (
     <div className="col skill-library">
       {(editor || review) && (
@@ -116,7 +160,7 @@ export function SkillLibrary({ sessionId = null, onClose }: { sessionId?: string
             <ArrowLeft size={14} /> Library
           </button>
           <strong className="grow">{editor ? "/skill:" + editor.name : "Review skills"}</strong>
-          {editor && (
+          {editor && !sessionId && (
             <Segmented
               value={mode}
               label="Skill view"
@@ -147,6 +191,7 @@ export function SkillLibrary({ sessionId = null, onClose }: { sessionId?: string
                   {exists && <small>Already installed</small>}
                 </label>
                 <span className="muted">{s.description}</span>
+                {restoreGroups && <div className="skill-path">{groupLabel(s.group ?? "")}</div>}
                 <details>
                   <summary>
                     Preview · {s.files.length} {s.files.length === 1 ? "file" : "files"}
@@ -157,7 +202,12 @@ export function SkillLibrary({ sessionId = null, onClose }: { sessionId?: string
               </div>
             );
           })}
-          {grouping}
+          {review.skills.some((s) => s.group !== undefined) && (
+            <label className="row">
+              <input type="checkbox" checked={restoreGroups} onChange={(e) => setRestoreGroups(e.target.checked)} /> Keep groups from ZIP
+            </label>
+          )}
+          {!restoreGroups && grouping}
           <label className="row">
             <input type="checkbox" checked={enable} onChange={(e) => setEnable(e.target.checked)} /> Enable for {scope}
           </label>
@@ -168,7 +218,7 @@ export function SkillLibrary({ sessionId = null, onClose }: { sessionId?: string
             <button
               className="btn primary"
               disabled={!names.length || busy}
-              onClick={() => void change({ kind: "import", names, group, token: review.token, enable })}
+              onClick={() => void change({ kind: "import", names, group: restoreGroups ? "" : group, token: review.token, enable, restoreGroups })}
             >
               Import selected ({names.length})
             </button>
@@ -176,8 +226,14 @@ export function SkillLibrary({ sessionId = null, onClose }: { sessionId?: string
         </div>
       ) : editor ? (
         <div className="col card">
-          <span className="muted">Editing instructions or changing groups affects the profile copy in all sessions. The source stays unchanged.</span>
-          {grouping}
+          {sessionId ? (
+            <span className="muted">{groupLabel(editor.group)} · Switch to Profile defaults in the library to edit this skill.</span>
+          ) : (
+            <>
+              <span className="muted">Editing instructions or changing groups affects the profile copy in all sessions. The source stays unchanged.</span>
+              {grouping}
+            </>
+          )}
           {mode === "Preview" ? (
             <section className="skill-text">
               <Markdown text={body(editor.text)} />
@@ -191,7 +247,7 @@ export function SkillLibrary({ sessionId = null, onClose }: { sessionId?: string
               onChange={(e) => setEditor({ ...editor, text: e.target.value })}
             />
           )}
-          {confirm ? (
+          {sessionId ? null : confirm ? (
             <div className="banner warn wrap">
               <span className="grow">
                 {confirm === "remove"
@@ -204,7 +260,7 @@ export function SkillLibrary({ sessionId = null, onClose }: { sessionId?: string
               <button
                 className="btn sm danger"
                 disabled={busy}
-                onClick={() => (confirm === "discard" ? back() : void change({ kind: "remove", name: editor.name, original: editor.original }))}
+                onClick={() => (confirm === "discard" ? back() : void change({ kind: "remove", id: editor.id, name: editor.name, original: editor.original }))}
               >
                 {confirm === "remove" ? "Remove skill" : "Discard"}
               </button>
@@ -218,7 +274,17 @@ export function SkillLibrary({ sessionId = null, onClose }: { sessionId?: string
               <button
                 className="btn sm primary"
                 disabled={!dirty || busy}
-                onClick={() => void change({ kind: "edit", name: editor.name, original: editor.original, text: editor.text, group: editor.group })}
+                onClick={() =>
+                  void change({
+                    kind: "edit",
+                    id: editor.id,
+                    originalGroup: editor.originalGroup,
+                    name: editor.name,
+                    original: editor.original,
+                    text: editor.text,
+                    group: editor.group,
+                  })
+                }
               >
                 Save changes
               </button>
@@ -227,16 +293,34 @@ export function SkillLibrary({ sessionId = null, onClose }: { sessionId?: string
         </div>
       ) : !tree ? (
         <Spinner />
-      ) : (
-        <>
-          <div className="card col">
-            <div>
-              <h3>Imported skills</h3>
-              <span className="muted">
-                Enable skills for {scope}. {sessionId ? "Other sessions keep their own choices." : "Each session can override these defaults in Permissions."}
-              </span>
-            </div>
+      ) : null}
+      {tree && (
+        <div style={{ display: editor || review ? "none" : "contents" }}>
+          <div className="skill-overview col">
             <div className="row wrap">
+              {origin ? (
+                <Segmented
+                  label="Skill scope"
+                  value={sessionId ? "session" : "profile"}
+                  options={[
+                    { value: "profile", label: "Profile defaults" },
+                    { value: "session", label: "This session" },
+                  ]}
+                  onChange={(v) => {
+                    if (busy || (v === "session") === !!sessionId) return;
+                    setTree(undefined);
+                    setUndo(undefined);
+                    const next = v === "session" ? origin : null;
+                    const draft = unsaved.get(JSON.stringify([profileId, next]));
+                    setEditor(draft);
+                    setMode(draft ? "Edit" : "Preview");
+                    setSession(next);
+                  }}
+                />
+              ) : (
+                <strong>Imported skills</strong>
+              )}
+              <div className="grow" />
               <button className="btn sm primary" disabled={busy} onClick={() => void pick(false)}>
                 <FileArchive size={15} /> Import ZIP or SKILL.md
               </button>
@@ -245,97 +329,64 @@ export function SkillLibrary({ sessionId = null, onClose }: { sessionId?: string
               </button>
               {busy && <Spinner />}
             </div>
+            <span className="muted">
+              {sessionId
+                ? "Switches apply to this session. Choose Profile defaults to organize skills."
+                : "Organize this profile and choose its defaults. Sessions can override them."}
+            </span>
             {!skills.length && (
               <span className="muted">Select a folder or ZIP to include references and scripts. Selecting SKILL.md alone copies only that file.</span>
             )}
           </div>
-          {restart && (
-            <div className="banner wrap">
-              <span className="grow">Restart pi to reload skills. Busy sessions finish their turn first.</span>
-              <button
-                className="btn sm"
-                disabled={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  try {
-                    if (restart === "session" && sessionId) await invoke("session:applyMounts", { sessionId, interrupt: false });
-                    else await invoke("sessions:restartRunning", undefined);
-                    setRestart(undefined);
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              >
-                {restart === "session" ? "Restart pi when idle" : "Restart running sessions when idle"}
-              </button>
+          {(undo || restart) && (
+            <div className="row wrap skill-notice" role="status">
+              <span className="grow">
+                {undo && undo.label + ". "}
+                {restart && "Restart pi to reload skills after the current turn."}
+              </span>
+              {undo && (
+                <button className="btn sm" disabled={busy} onClick={() => void change(undo.action, true)}>
+                  <Undo2 size={14} />
+                  Undo
+                </button>
+              )}
+              {restart && (
+                <button
+                  className="btn sm"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      if (restart === "session" && origin) await invoke("session:applyMounts", { sessionId: origin, interrupt: false });
+                      else await invoke("sessions:restartRunning", undefined);
+                      setRestart(undefined);
+                    } catch (error) {
+                      toast("error", "Could not reload skills", (error as Error).message);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  {restart === "session" ? "Restart pi when idle" : "Restart running sessions when idle"}
+                </button>
+              )}
             </div>
           )}
-          {skills.length > 0 && (
-            <input
-              className="input sm"
-              type="search"
-              placeholder="Search skills or groups"
-              aria-label="Search skills or groups"
-              value={query}
-              onChange={(e) => search(e.target.value)}
-            />
-          )}
-          {skills.length > 0 && !filtered.length && <span className="muted">No matching skills.</span>}
-          {groups.map((g) => {
-            const entries = filtered.filter((s) => s.group === g);
-            if (!entries.length) return null;
-            const enabled = (sk: (typeof entries)[number]) => tree.effective.skills[sk.id] ?? sk.enabledInPi;
-            const n = entries.filter(enabled).length;
-            const set = (enable: boolean | null, names: string[]) => void change({ kind: "set", enable, names });
-            return (
-              <section className="card" key={g}>
-                <div className="row wrap">
-                  <h3 className="grow">{g || "Ungrouped"}</h3>
-                  <span className="muted">
-                    {n} of {entries.length} on
-                  </span>
-                  {entries.length > 1 && !filter && (
-                    <button
-                      className="btn sm"
-                      disabled={busy}
-                      onClick={() =>
-                        set(
-                          n !== entries.length,
-                          entries.map((s) => s.name),
-                        )
-                      }
-                    >
-                      {n === entries.length ? "Disable group" : "Enable group"}
-                    </button>
-                  )}
-                </div>
-                {entries.map((s) => (
-                  <div key={s.id} className="skill-entry row">
-                    <button className="skill-link grow" title="Preview or edit skill" onClick={() => void open(s.name)}>
-                      <b>/skill:{s.name}</b>
-                      <span>{s.description}</span>
-                    </button>
-                    {sessionId && tree.override?.skills?.[s.id] !== undefined && (
-                      <button
-                        className="icon-btn sm"
-                        title="Use profile default"
-                        aria-label={"Reset " + s.name}
-                        disabled={busy}
-                        onClick={() => set(null, [s.name])}
-                      >
-                        <RotateCcw size={14} />
-                      </button>
-                    )}
-                    <Toggle label={"Use " + s.name} on={enabled(s)} disabled={busy} onChange={(v) => set(v, [s.name])} />
-                  </div>
-                ))}
-              </section>
-            );
-          })}
+          <SkillTree
+            key={view}
+            profileId={profileId}
+            session={!!sessionId}
+            tree={tree}
+            skills={skills}
+            groups={groups}
+            busy={busy}
+            change={change}
+            open={open}
+          />
           <span className="muted">
             Use <code>/skill:name</code> in Chat or Terminal. Manage skills supplied by extensions in Permissions → Extensions.
           </span>
-        </>
+        </div>
       )}
     </div>
   );

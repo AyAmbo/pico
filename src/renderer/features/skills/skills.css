@@ -7,6 +7,10 @@
 .skill-library .card.col {
   gap: 12px;
 }
+.skill-library input[type="checkbox"],
+.skill-dialog input[type="checkbox"] {
+  accent-color: var(--accent);
+}
 .skill-library .muted,
 .skill-link span {
   color: var(--muted);
@@ -82,4 +86,152 @@
 }
 .perm-label .mono {
   overflow-wrap: anywhere;
+}
+.skill-overview strong {
+  font-size: 15px;
+}
+.skill-notice .grow {
+  flex: 1 1 190px;
+  color: var(--text);
+}
+.skill-tree > .skill-branch:last-child > .skill-entry:last-child,
+.skill-tree > .skill-branch:last-child > .skill-folder:last-child {
+  border-radius: 0 0 var(--r-lg) var(--r-lg);
+}
+.skill-notice {
+  padding: 6px 12px;
+  border-radius: var(--r-md);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.skill-tools input {
+  flex: 1 1 184px;
+}
+.skill-dialog {
+  gap: 14px;
+  overflow-wrap: anywhere;
+}
+.skill-dialog .field {
+  gap: 6px;
+}
+.skill-dialog .field > * {
+  width: 100%;
+}
+.skill-problem {
+  color: var(--danger);
+}
+.skill-path {
+  color: var(--accent-text);
+  font-size: 12px;
+}
+.card.skill-tree {
+  padding: 0;
+  container-type: inline-size;
+}
+.skill-tree .skill-entry,
+.skill-folder,
+.skill-bulk,
+.skill-empty {
+  padding: 10px 12px;
+  margin: 0;
+  border-top: 1px solid var(--border);
+}
+.skill-tree input[type="checkbox"] {
+  flex-shrink: 0;
+  margin: 0 2px 0 0;
+  width: 15px;
+  height: 15px;
+}
+.skill-bulk {
+  position: relative;
+  border-top: 0;
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
+  background: var(--bg-elev);
+}
+.skill-bulk.active {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-elev));
+  box-shadow: 0 1px var(--border);
+  gap: 5px;
+}
+.skill-folder {
+  padding-block: 8px;
+  background: color-mix(in srgb, var(--bg-hover) 45%, transparent);
+}
+.skill-branch .skill-branch .skill-folder {
+  background: transparent;
+}
+.skill-folder-name {
+  background: none;
+  border: 0;
+  padding: 3px 0;
+  color: var(--text);
+  text-align: left;
+  overflow-wrap: anywhere;
+  flex: 1 1 130px;
+  font-size: 14px;
+}
+.skill-folder-name:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.skill-folder-name svg {
+  color: var(--accent-text);
+  flex-shrink: 0;
+}
+.skill-folder-name svg:first-child {
+  color: var(--muted);
+}
+.skill-folder-actions {
+  margin-left: auto;
+  font-size: 12px;
+}
+.skill-tree [draggable="true"] {
+  cursor: grab;
+}
+.skill-tree .skill-entry:hover,
+.skill-tree .skill-folder:hover {
+  background: var(--bg-hover);
+}
+.skill-tree .skill-entry.selected,
+.skill-tree .skill-folder.drop {
+  background: var(--accent-soft);
+}
+.skill-tree .skill-folder.drop {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.skill-drop-root {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  background: var(--bg-elev);
+  border: 1px dashed var(--accent);
+  text-align: center;
+  font-weight: 600;
+  color: var(--accent-text);
+}
+.skill-drop-root.drop {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+@container (max-width: 650px) {
+  .skill-bulk.active .btn {
+    padding-inline: 7px;
+  }
+}
+@container (max-width: 430px) {
+  .skill-tree .skill-entry,
+  .skill-folder {
+    gap: 5px;
+    padding-right: 6px;
+  }
+  .skill-default,
+  .skill-folder-actions > .btn {
+    display: none;
+  }
 }

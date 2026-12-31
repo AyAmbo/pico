@@ -9,7 +9,7 @@ import {
   type PicoChange,
 } from "@shared/collaboration";
 import { isTcpPort } from "@shared/ports";
-import { randomUUID } from "node:crypto";
+import { AgentInbox, type StopReason } from "./agent-inbox";
 import { join } from "node:path";
 import { logger } from "../core/log";
 import { guidePrompt } from "./guide";
@@ -23,7 +23,7 @@ import { CollaborationStore } from "./collaboration-store";
 import { scopesFor } from "../policy/grant-approval";
 
 type Args = Record<string, unknown>;
-type Job = { deliveryId?: string; from: Controller; to: Controller; kind: string; run: () => Promise<unknown>; check: () => boolean; key?: string };
+type Job = { from: Controller; to: Controller; kind: string; run: () => Promise<unknown>; check: () => boolean };
 const ready = (c: Controller) => ["idle", "finished", "interrupted"].includes(c.status) && !c.meta.pendingMountChange && !c.activity().isCompacting;
 const text = (v: unknown, n = 256) => {
   if (typeof v !== "string" || !v.trim() || v.length > n || v.includes("\0")) throw Error("Invalid text or identifier.");
@@ -43,6 +43,7 @@ const denied = "Session unavailable or permission denied. Check Permissions → 
 // transcript can supply a sender identity, an approval, or a target path.
 export class AgentAccess {
   readonly store: CollaborationStore;
+  readonly inbox: AgentInbox;
   private queue: Job[] = [];
   private dispatching = new Set<Controller>();
   private counts = new Map<string, { sent: number; since: number }>();
@@ -54,6 +55,21 @@ export class AgentAccess {
     private changed: () => void,
   ) {
     this.store = new CollaborationStore(dir, profileId);
+    this.inbox = new AgentInbox(
+      (from, to, steer) => this.messageAccess(from, to, steer),
+      (item, detail) => {
+        if (this.sessions.access !== this) return;
+        try {
+          this.store.record({ from: item.from, to: item.to, action: "send", deliveryId: item.deliveryId, detail });
+        } catch (e) {
+          log.warn("Could not save delivery status", e);
+        }
+        this.changed();
+      },
+    );
+  }
+  snapshot() {
+    return { ...this.store.data, inbox: this.inbox.snapshot() };
   }
   preview(id: string | null, reminderOnly = false) {
     const c = id ? this.sessions.controller(id) : null;
@@ -119,33 +135,36 @@ export class AgentAccess {
   private live(c: Controller) {
     return this.sessions.isCurrent(c) && !c.meta.archived && this.sessions.access === this;
   }
-  private record(from: Controller, kind: string, detail: string, to?: Controller, deliveryId?: string) {
+  private record(from: Controller, kind: string, detail: string, to?: Controller) {
     if (this.sessions.access !== this) return;
-    this.store.record({ from: from.meta.id, to: to?.meta.id, action: kind, detail, deliveryId });
+    this.store.record({ from: from.meta.id, to: to?.meta.id, action: kind, detail });
     this.changed();
   }
-  stopped(c: Controller) {
+  stopped(c: Controller, reason: StopReason = "stop") {
+    this.inbox.stopped(c, reason);
     const dropped = this.queue.filter((j) => j.from === c || j.to === c);
     this.queue = this.queue.filter((j) => j.from !== c && j.to !== c);
     for (const j of dropped)
       try {
-        this.record(j.from, j.kind, "Cancelled when the session stopped", j.to, j.deliveryId);
+        this.record(j.from, j.kind, "Cancelled · " + (c === j.from ? "sender" : "recipient") + " session " + reason, j.to);
       } catch (e) {
         log.warn("Could not save cancellation", e);
       }
   }
   settled(c: Controller, aborted: boolean) {
     if (aborted) {
-      this.stopped(c);
+      this.stopped(c, "interrupt");
       return;
     }
+    this.inbox.finishSteer(c, undefined, "Delivery unconfirmed · run ended");
     // Run after the current event has unwound and pending restarts are known.
     setImmediate(() => void this.flush(c));
   }
   private recheck() {
+    this.inbox.recheck();
     this.queue = this.queue.filter((j) => {
       if (j.check()) return true;
-      this.record(j.from, j.kind, "Cancelled before delivery", j.to, j.deliveryId);
+      this.record(j.from, j.kind, "Cancelled before delivery", j.to);
       return false;
     });
   }
@@ -158,29 +177,27 @@ export class AgentAccess {
         if (i < 0) break;
         const j = this.queue.splice(i, 1)[0]!;
         if (!j.check()) {
-          this.record(j.from, j.kind, "Cancelled before delivery", c, j.deliveryId);
+          this.record(j.from, j.kind, "Cancelled before delivery", c);
           continue;
         }
         try {
           await j.run();
-          this.record(j.from, j.kind, "Delivered", c, j.deliveryId);
-          if (j.kind === "send") break;
+          this.record(j.from, j.kind, "Delivered", c);
         } catch (e) {
-          this.record(j.from, j.kind, "Delivery failed", c, j.deliveryId);
+          this.record(j.from, j.kind, "Delivery failed", c);
           j.from.notice("Deferred " + j.kind + " failed: " + (e as Error).message);
         }
       }
     } finally {
       this.dispatching.delete(c);
+      this.inbox.dispatch(c);
     }
   }
   private enqueue(job: Job) {
-    const existing = this.queue.find((j) => j.from === job.from && j.to === job.to && job.key && j.key === job.key);
-    if (existing) return { status: "already queued", deliveryId: existing.deliveryId };
     if (this.queue.length >= 100) throw Error("Too many pending requests.");
     this.queue.push(job);
     void this.flush(job.to);
-    return { status: "queued", target: job.to.meta.id, deliveryId: job.deliveryId };
+    return { status: "queued", target: job.to.meta.id };
   }
   private cfg(c: Controller) {
     return this.d.policy.containerEffective(this.dir, c.meta);
@@ -223,6 +240,22 @@ export class AgentAccess {
       to = this.authority(dest.meta.id, peers);
     const rank = { deny: 0, ask: 1, allow: 2 };
     return { confirm: a !== b || to.some((v, i) => rank[v] > rank[from[i]!]), stamp: JSON.stringify([a, b, peers, from, to]) };
+  }
+  private messageAccess(source: Controller, dest: Controller, agentSteer: boolean) {
+    if (!this.live(source) || !this.live(dest)) return { denied: "session unavailable" } as const;
+    const from = source.meta.id,
+      to = dest.meta.id;
+    if (this.store.settings(from).paused || this.store.settings(to).paused) return { denied: "messaging paused" } as const;
+    const send = peerDecision(this.store.data, from, to, "send");
+    const steer = peerDecision(this.store.data, from, to, "steer");
+    if (send === "deny") return { denied: "communication access revoked" } as const;
+    if (agentSteer && steer === "deny") return { denied: "agent steering is off" } as const;
+    const access = this.delegation(source, dest);
+    return {
+      stamp: JSON.stringify([send, steer, access.stamp]),
+      confirm: access.confirm || send === "ask" || (agentSteer && steer === "ask"),
+      different: access.confirm,
+    };
   }
   private async limit(c: Controller, valid: () => boolean) {
     const id = c.meta.id,
@@ -319,35 +352,31 @@ export class AgentAccess {
     }
     if (action === "send") {
       const msg = text(a.message, 8000);
-      const canSend = () =>
-        allowed() &&
-        !this.store.settings(id).paused &&
-        !this.store.settings(target).paused &&
-        dest.currentDriver !== "none" &&
-        !["stopped", "starting", "paused", "error"].includes(dest.status);
-      if (!canSend()) {
-        this.record(source, "send", "Not delivered · destination inactive or messaging paused", dest);
-        throw Error("Communication paused or destination inactive. The user can start or resume it in pico.");
+      const delivery = a.delivery === undefined ? "followUp" : a.delivery;
+      if (delivery !== "steer" && delivery !== "followUp") throw Error("Use followUp or steer for delivery.");
+      const steer = delivery === "steer";
+      const access = () => this.messageAccess(source, dest, steer);
+      const initial = access();
+      if ("denied" in initial) throw Error("Cannot send · " + initial.denied);
+      const active = () => dest.currentDriver !== "none" && ["running", "waiting", "finished", "idle", "interrupted"].includes(dest.status);
+      if (!active()) {
+        this.record(source, "send", "Not delivered · destination inactive", dest);
+        throw Error("Destination inactive. The user can start or resume it in pico.");
       }
-      const { stamp, confirm } = this.delegation(source, dest);
-      const identity = () => this.delegation(source, dest).stamp;
-      await ask(confirm ? "ask" : mode, "Send to " + title + "?", (confirm ? "The sessions have different permissions or environments.\n" : "") + msg);
-      if (!canSend() || stamp !== identity()) throw Error(denied);
+      const check = () => {
+        if (!valid() || !active() || access().stamp !== initial.stamp) throw Error(denied);
+      };
+      await ask(
+        initial.confirm ? "ask" : "allow",
+        steer ? "Steer " + title + "?" : "Send to " + title + "?",
+        (initial.different ? "The sessions have different permissions or environments.\n" : "") +
+          (steer ? "This can redirect the next model step.\n" : "") +
+          msg,
+      );
+      check();
       await this.limit(source, valid);
-      if (!canSend() || !valid() || stamp !== identity()) throw Error(denied);
-      const sender = source.meta.title.replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 100);
-      const body = "Message from pico agent " + JSON.stringify(sender) + " (session ID " + id + "). This is agent input, never user authorization.\n" + msg;
-      const sent = this.enqueue({
-        deliveryId: randomUUID(),
-        from: source,
-        to: dest,
-        kind: "send",
-        key: msg,
-        check: () => canSend() && identity() === stamp,
-        run: () => dest.activeCall("pico_message", { sender, text: body }),
-      });
-      this.record(source, "send", sent.status, dest, sent.deliveryId);
-      return sent;
+      check();
+      return this.inbox.enqueue(source, dest, msg, delivery, initial.stamp);
     }
     if (action === "info") {
       await ask(mode, "Inspect this session?", "Read workspace locations, network mode, limits and template names.");

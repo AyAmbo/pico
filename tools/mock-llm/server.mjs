@@ -107,6 +107,13 @@ function plan(messages, tools = []) {
         (JSON.stringify(messages[0]).includes("/pico/policy/info/README.md") ? "Guide linked." : "No guide."),
     };
   if (messages.at(-1)?.role === "user") {
+    if (question === "Stream a Python file" || question === "Stream a Python edit") {
+      const path = "preview.py";
+      const content = Array.from({ length: 100 }, (_, i) => `print("sample ${i}")\n`).join("");
+      return question === "Stream a Python file"
+        ? { kind: "tool", name: "write", args: { path, content } }
+        : { kind: "tool", name: "edit", args: { path, edits: [{ oldText: 'print("sample 0")', newText: content.replaceAll("sample", "revision") }] } };
+    }
     if (question === "Check all screenshots") return { kind: "tool", name: "bash", args: { command: "echo 'check_layout · 28/48'; sleep 45; echo '48/48'" } };
     if (question === "Report environment") return { kind: "tool", name: "pico_info", args: {} };
     const read = /^Read coworker ([a-z0-9]+)$/.exec(question);
@@ -117,6 +124,14 @@ function plan(messages, tools = []) {
     if (question === "Show session guide") return { kind: "tool", name: "read", args: { path: "/pico/policy/info/README.md" } };
     if (question === "Hold for this job") return { kind: "tool", name: "pico_request", args: { action: "idle", holdMinutes: 20 } };
     if (question === "Keep this worker alive") return { kind: "tool", name: "pico_request", args: { action: "idle", minutes: 0 } };
+    if (question === "Wait for the agent message test")
+      return {
+        kind: "tool",
+        name: "bash",
+        args: { command: "for i in {1..300}; do test -e release-tool && break; sleep 0.1; done; echo completed" },
+      };
+    const urgent = /^Steer coworker ([a-z0-9]+)$/.exec(question);
+    if (urgent) return { kind: "tool", name: "pico_send", args: { target: urgent[1], delivery: "steer", message: "Use the corrected data model." } };
     const target = /^Ask coworker ([a-z0-9]+)$/.exec(question);
     if (target) return { kind: "tool", name: "pico_send", args: { target: target[1], message: "Check the data model." } };
     if (question.includes("Message from pico agent")) return { kind: "text", text: "I received the agent message." };

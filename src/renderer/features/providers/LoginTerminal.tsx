@@ -1,7 +1,9 @@
 import { useState, useRef, useEffect } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { WebLinksAddon } from "@xterm/addon-web-links";
 import { invoke, on } from "../../lib/api";
+import { terminalLinks } from "../../lib/web-links";
 import { Modal } from "../../components/primitives";
 
 export function LoginTerminal({ provider, profileId, onClose }: { profileId: string; provider: string; onClose: () => void }) {
@@ -12,12 +14,14 @@ export function LoginTerminal({ provider, profileId, onClose }: { profileId: str
     const el = host.current;
     if (!el) return;
     const term = new Terminal({
+      linkHandler: terminalLinks,
       fontSize: 13,
       fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--mono"),
       theme: { background: getComputedStyle(document.documentElement).getPropertyValue("--code-bg").trim() },
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
+    term.loadAddon(new WebLinksAddon(terminalLinks.activate));
     term.open(el);
     const offD = on("login:data", (d) => term.write(d.data));
     const offE = on("login:exit", (d) => {

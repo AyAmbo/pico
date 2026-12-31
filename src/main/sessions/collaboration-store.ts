@@ -49,7 +49,9 @@ function validate(value: Partial<PicoSettings>) {
               !r ||
               typeof r.target !== "string" ||
               !/^(all|same|(?:session|group):[\w-]+)$/.test(r.target) ||
-              Object.keys(peerActions).some((a) => !["deny", "ask", "allow"].includes(r[a as keyof typeof peerActions])),
+              Object.keys(peerActions).some(
+                (a) => !(a === "steer" && r.steer === undefined) && !["deny", "ask", "allow"].includes(r[a as keyof typeof peerActions]),
+              ),
           )
         )
           throw Error("Invalid session rule");
@@ -86,6 +88,8 @@ export class CollaborationStore {
     // Keep imported layout portable. Authority, including group membership, is machine-bound.
     if (d.profileId === profileId && saved.signature === signCollaboration(profileId, d)) {
       this.data = { ...d, defaults: { ...PICO_DEFAULTS, ...d.defaults } };
+      // Existing profiles predate the separate steering permission.
+      for (const p of [this.data.defaults, ...Object.values(this.data.overrides)]) for (const rule of p.rules ?? []) rule.steer ??= "deny";
       // Notes previously required an active guide. Keep dormant notes dormant.
       if (!Object.hasOwn(d.defaults, "instructionsPaused")) {
         const inactive = (s: PicoSettings) => !!s.instructions && (!s.guide || s.disabled);
@@ -116,6 +120,7 @@ export class CollaborationStore {
     const d = structuredClone(this.data);
     if (change.kind === "policy") {
       validate(change.patch);
+      for (const rule of change.patch.rules ?? []) rule.steer ??= "deny";
       if (change.sessionId) {
         const id = change.sessionId;
         const next = { ...(Object.hasOwn(d.overrides, id) ? d.overrides[id] : {}), ...change.patch };

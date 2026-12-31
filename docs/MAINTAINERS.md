@@ -7,6 +7,12 @@ Every new version needs a commit and a verified tag in both private Forgejo repo
 3. After testing, run `npm run release -- "Short description of the changes"`. It commits the staged files, tags the version and pushes the development branch first. The preview gets the same files on its own history with a neutral author. The command verifies both remote branches and tags. Each repository updates atomically. If one push fails, resolve the error and retry the same command with the same files.
 4. Verify the release from a fresh clone. [Prepare the downloads](RELEASE.md#prepare-the-downloads) and test them before announcing the release. Keep published tags fixed and use a new version for corrections.
 
+## Prepare a GitHub transfer
+
+For a manual GitHub update, prepare a separate checkout with only the preview’s `main` branch and the current annotated tag. Set its `origin` to [AyAmbo/pico](https://github.com/AyAmbo/pico/) using `https://github.com/AyAmbo/pico/`. Leave both Forgejo remotes in the maintainer checkout unchanged.
+
+Include the hidden `.git` directory and the update instructions in the transfer ZIP. Exclude credentials, local identities, reflogs and Forgejo addresses. Check the extracted copy against the preview tree and test a fast-forward from the previous release in a disposable local repository. The owner pushes the branch and current tag from their own machine.
+
 ## Configure a maintainer checkout
 
 The command requires two existing Forgejo repositories with separate histories. Check the fetch and push addresses with `git remote -v` first. Use `origin` for private development and `preview` for the publication preview. Both use `main`. Store the verified destinations once in the checkout’s local Git configuration.

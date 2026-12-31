@@ -2,6 +2,29 @@
 
 [pico home](README.md) · [Guides](docs/README.md) · [Screenshots](docs/GALLERY.md)
 
+## 0.1.34 · 31 December 2026
+
+### Skill library
+
+- Select existing skills in **Settings → Skills** and choose **New group**. Enter a path such as `Development/Workflows` to create nested groups. Drag skills, selections or whole groups to reorganize them without changing session choices.
+- Search, filter by enabled state, move, enable, disable or export a selection. ZIPs preserve group paths, instructions and supporting files. Review each import and choose whether to enable it.
+- Undo the last change or recover copies from **Removed**. Restored skills start disabled. See [the skill library guide](docs/PERMISSIONS.md#import-and-manage-skills).
+
+### Chat and collaboration
+
+- Watch a [live tool preview](docs/SESSIONS.md) while pi prepares a command, file write or edit. Collapse the preview and reopen it during generation. Chat keeps your place more reliably when the window size or zoom changes.
+- Send a [follow-up or a steer](docs/COLLABORATION.md#messaging) to another agent. Agent steering needs a separate permission and starts off. Review incoming messages, change their timing, postpone, resume or cancel them.
+- Queued messages survive automatic restarts and idle stops while the profile stays open. Pico rechecks permissions before delivery. Manual stops, interruptions, profile changes and quitting still cancel pending messages.
+
+### Links and maintenance
+
+- Check the destination before opening web links from chat, the terminal, extensions, sign-in or forwarded ports. Copy the address or cancel from the same dialog.
+- Linux checks run once for a push of `main` and its release tag.
+
+### Upgrading
+
+Finish active work and [back up your data](docs/GETTING_STARTED.md) before upgrading. Existing skill settings carry over automatically. Saving library changes upgrades the skill index. Older pico versions cannot read the new index, so keep the backup if you plan to roll back. Restart pi when idle to apply changes to active skills. Reorganizing groups alone needs no restart.
+
 ## 0.1.33 · 30 December 2026
 
 ### Session boundaries and model access

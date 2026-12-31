@@ -11,6 +11,7 @@ import { useApp } from "./stores/app";
 import { useChat } from "./stores/chat";
 import { useUi } from "./stores/ui";
 import { DialogHost } from "./components/dialogs";
+import { ExternalLinkDialog } from "./components/ExternalLinkDialog";
 import { Spinner } from "./components/primitives";
 import { Sidebar } from "./features/sidebar/Sidebar";
 import { SideHost } from "./features/session/SideChat";
@@ -255,6 +256,7 @@ export function App() {
       <Toasts />
       <Commands />
       <DialogHost />
+      <ExternalLinkDialog />
     </div>
   );
 }

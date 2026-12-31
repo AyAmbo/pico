@@ -52,11 +52,15 @@ The workspace review test checks file links, quotes, edit conflicts, text stashe
 
 The workspace reliability test checks unsaved edits across navigation, disk changes, permissions and line endings, image retry, separate quotes and visible source lines at high zoom. Check the actual contents of linked files in the chat links test. The window recovery test also checks text and image recovery when a send fails after leaving Chat.
 
+The agent messages test holds a real tool open in one session while another uses `pico_send`. It checks the order of agent and user steering, follow-ups, sender attribution, queue controls, manual interruption, a deferred restart, and one-time approval after adding a folder. To check sender idle shutdown manually, set the sender’s idle stop to one minute, keep the receiver busy longer than a minute and verify a single delivery with the sender still stopped.
+
+The tool stream test checks the name, path and changing Python preview before the file exists. It checks collapsing and reopening the preview, compares the completed call with the file, then interrupts an edit and verifies the file stayed intact.
+
 The packaged test copies the AppImage into a separate temporary installation. Set `PICO_TEST_PI_UPDATE` to another published pi version to install it with Podman, switch back to the bundled version, reselect the download and start a session. Include a rootless run with `PICO_TEST_FUSE=1` to verify that Podman can run the packaged installer from the mounted AppImage. Set `PICO_TEST_EXTENSION=1` to install and remove a pinned registry extension in the temporary profile. The window test deliberately crashes and freezes its own renderer.
 
 Check prompt navigation, older pages and tool expansion after returning from Terminal. Test empty-response retries, denied writes, private copies and promotion. Confirm the collaboration test can answer and cancel a side question while a parent tool runs. Check a fresh profile for absent Pico tools, revoke an active grant and verify that a group change removes access. Inspect the panel and permission controls at 100%, 140% and 200% zoom in both themes.
 
-Open a streaming thinking block, scroll inside it and check both scroll positions across tool calls and the final reply. Import a sample ZIP with two skills. Verify the copied references, session and profile switches, editing, groups and the available pi commands.
+Open a streaming thinking block, scroll inside it and check both scroll positions across tool calls and the final reply. Import a sample ZIP with two skills. Verify the copied references, session and profile switches, editing, groups and the available pi commands. Move both ungrouped skills into a new subgroup. Check that dragging a selection or a group preserves overrides. Test filtered bulk actions, undo, removal and disabled recovery. Reimport a selection from an exported ZIP and check the nested groups and supporting files. The desktop test in `tools/e2e/skills.mjs` covers these flows.
 
 Verify the provider editor at 100%, 140% and 200% zoom. Check redaction, external file conflicts, backup recovery, model import from a LAN-only session and an idle restart.
 

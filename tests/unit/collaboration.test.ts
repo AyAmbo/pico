@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { enabledTools, moveImpacts, offRule, peerDecision, PICO_DEFAULTS, sessionRef, type PicoSettings } from "@shared/collaboration";
 import { defaultPolicy, evaluateToolCall } from "@shared/policy";
 import type { BridgePolicyFile, SessionMeta, SessionSummary, ContainerConfig } from "@shared/types";
+import { signCollaboration } from "../../src/main/policy/grant-approval";
 import { CollaborationStore } from "../../src/main/sessions/collaboration-store";
 import { AgentAccess } from "../../src/main/sessions/agent-access";
 import type { SessionService, SessionServiceDeps } from "../../src/main/sessions/session-service";
@@ -36,6 +37,13 @@ describe("Pico permissions and groups", () => {
     expect(new CollaborationStore(dir, "other").settings("a")).toEqual(PICO_DEFAULTS);
     expect(() => store.edit({ kind: "policy", sessionId: null, patch: { exchanges: 0 } })).toThrow();
     expect(() => store.edit({ kind: "policy", sessionId: null, patch: { rules: [offRule("same"), offRule("same")] } })).toThrow();
+  });
+  it("keeps steering off for existing profile and session communication rules", () => {
+    const rule = { target: "same", discover: "allow", read: "allow", send: "allow", manage: "deny" };
+    const data = { profileId: "p", groups: [], defaults: { ...PICO_DEFAULTS, rules: [rule] }, overrides: { a: { rules: [rule] } }, audit: [] };
+    writeFileSync(join(dir, "collaboration.json"), JSON.stringify({ data, signature: signCollaboration("p", data) }));
+    const store = new CollaborationStore(dir, "p");
+    for (const id of ["a", "b"]) expect(store.settings(id).rules[0]).toMatchObject({ send: "allow", steer: "deny" });
   });
   it("keeps only safe layout when imported membership is edited outside the app", () => {
     const store = new CollaborationStore(dir, "p");
@@ -126,7 +134,7 @@ function broker() {
     notice: vi.fn(),
     refreshPico: vi.fn(),
     activity: () => ({ isCompacting: false }),
-    activeCall: vi.fn(async () => {}),
+    activeCall: vi.fn(async (): Promise<unknown> => undefined),
     allMetrics: () => [] as unknown[],
     askPico: vi.fn(async () => true),
     revokeDecisions: vi.fn(),
@@ -171,16 +179,141 @@ describe("host broker", () => {
     await flush();
     expect(b.activeCall).toHaveBeenCalledWith("pico_message", expect.objectContaining({ sender: "a", text: expect.stringContaining("task") }));
   });
-  it.each(["revoke", "stop", "pause", "escalate"])("drops queued messages after %s", async (cause) => {
+  it.each(["revoke", "stop", "pause"])("drops queued messages after %s", async (cause) => {
     const { b, patch, send, flush, c, service } = broker();
     await send();
     if (cause === "revoke") patch({ rules: [] });
     if (cause === "stop") service.stopped(c);
     if (cause === "pause") patch({ paused: true }, "b");
-    if (cause === "escalate") patch({ network: "allow" }, "b");
     await flush();
     expect(b.activeCall).not.toHaveBeenCalled();
     expect(service.store.data.audit[0]?.detail).toContain("Cancelled");
+  });
+  it("holds a changed access boundary for a one-time review tied to the exact permissions", async () => {
+    const { b, service, patch, send, flush } = broker();
+    await send("private text");
+    patch({ network: "allow" }, "b");
+    await flush();
+    const first = service.snapshot().inbox[0]!;
+    expect(first.reviewId).toBeTruthy();
+    expect(b.activeCall).not.toHaveBeenCalled();
+    patch({ ports: "ask" }, "b");
+    expect(() => service.inbox.change("b", first.deliveryId, { action: "approve", reviewId: first.reviewId! })).toThrow("changed again");
+    const reviewed = service.snapshot().inbox[0]!;
+    expect(() => service.inbox.change("a", reviewed.deliveryId, { action: "approve", reviewId: reviewed.reviewId! })).toThrow("no longer queued here");
+    expect(b.activeCall).not.toHaveBeenCalled();
+    service.inbox.change("b", reviewed.deliveryId, { action: "approve", reviewId: reviewed.reviewId! });
+    expect(b.activeCall).toHaveBeenCalledTimes(1);
+    expect(service.snapshot().inbox).toEqual([]);
+    expect(readFileSync(join(dir, "collaboration.json"), "utf8")).not.toContain("private text");
+  });
+  it("keeps a follow-up when the sender idles or the destination refreshes and dispatches once", async () => {
+    const { service, c, d, a, b, send, flush } = broker();
+    await send();
+    service.stopped(c, "idle");
+    a.currentDriver = "none";
+    service.stopped(d, "refresh");
+    b.currentDriver = "none";
+    await flush();
+    expect(b.activeCall).not.toHaveBeenCalled();
+    b.currentDriver = "shared";
+    await flush();
+    await flush();
+    expect(b.activeCall).toHaveBeenCalledTimes(1);
+    expect(b.activeCall).toHaveBeenCalledWith("pico_message", expect.objectContaining({ delivery: "followUp" }));
+    expect(service.store.data.audit[0]?.detail).toBe("Delivered");
+  });
+  it.each(["sender", "recipient"])("cancels pending messages on a manual %s interrupt", async (who) => {
+    const { service, c, d, b, send, flush } = broker();
+    await send();
+    service.settled(who === "sender" ? c : d, true);
+    await flush();
+    expect(b.activeCall).not.toHaveBeenCalled();
+    expect(service.store.data.audit[0]?.detail).toContain(who + " interrupted");
+  });
+  it("requires both permissions for agent steering and never exposes a separate tool", async () => {
+    const { a, b, c, service, patch } = broker();
+    const steer = () => service.request(c, "pico_send", { message: "a", target: "b", delivery: "steer", agentSteer: false }, () => true);
+    await expect(steer()).rejects.toThrow("steering is off");
+    patch({ rules: [{ ...offRule("session:b"), steer: "allow" }] });
+    expect(enabledTools(service.store.settings("a"))).toEqual([]);
+    await expect(steer()).rejects.toThrow("denied");
+    patch({ rules: [{ ...offRule("session:b"), send: "allow", steer: "ask" }] });
+    expect(enabledTools(service.store.settings("a"))).toEqual(["pico_send"]);
+    a.askPico.mockResolvedValue(false);
+    await expect(steer()).rejects.toThrow("declined");
+    expect(service.snapshot().inbox).toEqual([]);
+    expect(b.activeCall).not.toHaveBeenCalled();
+    await expect(service.request(c, "pico_send", { message: "a", target: "b", delivery: "now" }, () => true)).rejects.toThrow("followUp");
+  });
+  it("checks again before a steer reaches pi, including after a revocation", async () => {
+    const { service, patch, b, c, d } = broker();
+    const rules = [{ ...offRule("session:b"), send: "allow" as const, steer: "allow" as const }];
+    patch({ rules });
+    const steer = () => service.request(c, "pico_send", { message: "correction", target: "b", delivery: "steer" }, () => true);
+    await steer();
+    expect(b.activeCall).toHaveBeenCalledWith("pico_steer_pending", {}, 5000);
+    patch({ rules: [{ ...rules[0]!, steer: "deny" }] });
+    expect(service.inbox.takeSteer(d)).toBeUndefined();
+    expect(service.snapshot().inbox).toHaveLength(0);
+    patch({ rules });
+    await steer();
+    const envelope = service.inbox.takeSteer(d)!;
+    expect(envelope.text).toContain("never user authorization");
+    expect(service.inbox.takeSteer(d)).toBeUndefined();
+    service.inbox.finishSteer(c, envelope.deliveryId);
+    service.inbox.finishSteer(d, "different");
+    expect(service.store.data.audit[0]?.detail).not.toMatch(/^Delivered/);
+    service.inbox.finishSteer(d, envelope.deliveryId);
+    expect(service.store.data.audit[0]?.detail).toBe("Delivered · steer");
+  });
+  it("supports promotion by the user, postponement, demotion and a single resume", async () => {
+    const { service, b, d, send, flush } = broker();
+    await send();
+    await send();
+    expect(service.snapshot().inbox).toHaveLength(1);
+    const id = service.snapshot().inbox[0]!.deliveryId;
+    service.inbox.change("b", id, { action: "steer" });
+    service.inbox.change("b", id, { action: "followUp" });
+    expect(service.inbox.takeSteer(d)).toBeUndefined();
+    service.inbox.change("b", id, { action: "postpone" });
+    await flush();
+    expect(b.activeCall).toHaveBeenCalledTimes(1); // only the content-free notification
+    service.inbox.change("b", id, { action: "resume" });
+    expect(b.activeCall).toHaveBeenLastCalledWith("pico_message", expect.objectContaining({ delivery: "followUp" }));
+    expect(() => service.inbox.change("b", id, { action: "resume" })).toThrow("no longer");
+  });
+  it("retries a known busy refusal after a competing prompt but never replays an uncertain handoff", async () => {
+    const { service, b, send, flush } = broker();
+    b.activeCall.mockImplementationOnce(async () => ({ deferred: true })).mockRejectedValueOnce(new Error("lost acknowledgement"));
+    await send();
+    await flush();
+    expect(service.snapshot().inbox[0]?.status).toMatch(/recipient busy/);
+    await flush();
+    await flush();
+    expect(service.snapshot().inbox).toEqual([]);
+    expect(b.activeCall).toHaveBeenCalledTimes(2);
+    expect(service.store.data.audit[0]?.detail).toContain("unconfirmed");
+  });
+  it("keeps FIFO order and takes only one follow-up per completed run", async () => {
+    const { b, send, flush, service } = broker();
+    await send("First message");
+    await send("Second message");
+    await flush();
+    expect(b.activeCall).toHaveBeenCalledTimes(1);
+    expect(service.snapshot().inbox[0]?.message).toBe("Second message");
+    await flush();
+    expect(b.activeCall).toHaveBeenLastCalledWith("pico_message", expect.objectContaining({ text: expect.stringContaining("Second message") }));
+  });
+  it("does not deliver to a different transcript after a restart", async () => {
+    const { d, b, send, flush, service } = broker();
+    d.meta.activeTranscript = "first.jsonl";
+    await send();
+    service.stopped(d, "refresh");
+    d.meta.activeTranscript = "other.jsonl";
+    await flush();
+    expect(b.activeCall).not.toHaveBeenCalled();
+    expect(service.store.data.audit[0]?.detail).toContain("changed transcript");
   });
   it("requires human confirmation across permission boundaries", async () => {
     const { a, b, patch, send } = broker();

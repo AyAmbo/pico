@@ -1,5 +1,5 @@
 // Single source of truth for renderer <-> main communication.
-import type { SkillAction, SkillReview } from "./skills";
+import type { RemovedSkill, SkillAction, SkillReview } from "./skills";
 import type { CatalogModel, ModelDraft, ModelSnapshot, ProbeRequest, ProbeResult } from "./model-config";
 import type { TemplateDraft, ContainerTemplate, TemplateCatalog, SoftwareInfo } from "./templates";
 import type {
@@ -97,8 +97,15 @@ export interface StreamState {
   runningTools: { activeStart?: number; id: string; name: string; args: unknown; partial?: string; startedAt?: number; updatedAt?: number }[];
 }
 
+/** Input still being generated. The tool has not run or requested approval yet. */
+export interface ToolDraft {
+  path?: string;
+  preview?: string;
+  received: number;
+}
+
 export type StreamBlock =
-  { type: "text"; text: string } | { type: "thinking"; thinking: string } | { type: "toolCall"; id: string; name: string; argsText: string };
+  { type: "text"; text: string } | { type: "thinking"; thinking: string } | { type: "toolCall"; id: string; name: string; argsText: string; draft?: ToolDraft };
 
 export type SessionEventPayload =
   | { kind: "entries"; entries: SessionEntry[]; reset: boolean }
@@ -154,8 +161,9 @@ export interface CommandResult {
 
 /** request channel -> [payload, result] */
 export interface IpcRequests {
-  "pico:get": [void, import("./collaboration").Collaboration];
-  "pico:change": [{ profileId: string; change: import("./collaboration").PicoChange }, import("./collaboration").Collaboration];
+  "pico:get": [void, import("./collaboration").CollaborationSnapshot];
+  "pico:delivery": [{ profileId: string; sessionId: string; deliveryId: string; change: import("./collaboration").DeliveryChange }, void];
+  "pico:change": [{ profileId: string; change: import("./collaboration").PicoChange }, import("./collaboration").CollaborationSnapshot];
   "pico:reminder": [{ sessionId: string | null; profileId: string }, string];
   "pico:preview": [{ sessionId: string | null; profileId: string }, string];
   "side:activity": [{ sessionId: string; sample?: boolean }, import("./collaboration").Activity];
@@ -165,6 +173,7 @@ export interface IpcRequests {
   "app:recoverWindow": [void, void];
   "app:setSettings": [Partial<AppSettings>, AppSettings];
   "app:openExternal": [{ url: string }, void];
+  "app:answerExternalLink": [{ id: string; open: boolean }, void];
   "app:revealPath": [{ path: string }, void];
   "app:pickDirectory": [{ title?: string }, string | null];
   "app:pickFiles": [{ title?: string }, string[]];
@@ -266,8 +275,10 @@ export interface IpcRequests {
   "grants:remove": [{ sessionId: string | null; grantId: string }, PermissionTree];
 
   "skills:pick": [{ profileId: string; folder: boolean }, SkillReview | null];
-  "skills:read": [{ profileId: string; name: string }, { name: string; text: string; group: string }];
-  "skills:change": [{ profileId: string; sessionId: string | null; action: SkillAction }, PermissionTree];
+  "skills:removed": [{ profileId: string }, RemovedSkill[]];
+  "skills:export": [{ profileId: string; ids: string[] }, boolean];
+  "skills:read": [{ profileId: string; name: string }, { id: string; name: string; text: string; group: string }];
+  "skills:change": [{ profileId: string; sessionId: string | null; action: SkillAction }, PermissionTree & { undoGroup?: string; removedKeys?: string[] }];
   "skills:discard": [void, void];
   "policy:get": [{ sessionId: string | null }, PermissionTree];
   "policy:setDefault": [{ patch: Partial<Policy> }, PermissionTree];
@@ -352,6 +363,7 @@ export interface ProviderInfo {
 /** event channel -> payload */
 export interface IpcEvents {
   "app:state": AppState;
+  "app:externalLink": { id: string; url: string };
   "sessions:changed": SessionSummary[];
   "session:event": SessionEvent;
   "terminal:data": { sessionId: string; viewId: string; data: string };
@@ -370,6 +382,7 @@ export type IpcResult<C extends IpcRequestChannel> = IpcRequests[C][1];
 /** Runtime allowlist (kept in sync with IpcRequests by the type below). */
 export const IPC_REQUEST_CHANNELS = [
   "pico:get",
+  "pico:delivery",
   "pico:change",
   "pico:reminder",
   "pico:preview",
@@ -380,6 +393,7 @@ export const IPC_REQUEST_CHANNELS = [
   "app:recoverWindow",
   "app:setSettings",
   "app:openExternal",
+  "app:answerExternalLink",
   "app:revealPath",
   "app:pickDirectory",
   "app:pickFiles",
@@ -466,6 +480,8 @@ export const IPC_REQUEST_CHANNELS = [
   "grants:remove",
   "skills:pick",
   "skills:read",
+  "skills:export",
+  "skills:removed",
   "skills:change",
   "skills:discard",
   "policy:get",
@@ -523,6 +539,7 @@ export const _allChannelsListed: MissingChannels extends never ? true : MissingC
 
 export const IPC_EVENT_CHANNELS = [
   "app:state",
+  "app:externalLink",
   "sessions:changed",
   "session:event",
   "terminal:data",

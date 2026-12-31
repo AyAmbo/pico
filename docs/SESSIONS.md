@@ -42,6 +42,8 @@ dialogs remain available in either view. If an extension opens a custom terminal
 The embedded terminal uses pi’s interactive SDK with xterm. External programs that need their own
 operating-system terminal, such as a separate full-screen editor, can behave differently here.
 
+When you click a web link, pico shows the full address and highlights the destination. Choose **Open in browser** to open it once, **Copy link** to copy the address, or **Cancel** to stay in pico. This also applies to forwarded ports. File and session links still open inside pico.
+
 | In the terminal | In pico's chat |
 |---|---|
 | Prompts, multi-line, images | Composer with paste / drag & drop of images and files |
@@ -66,6 +68,8 @@ See [workspace review and drafts](WORKSPACE.md) for file links, quotes, stashing
 ## Reading long conversations
 
 **Standard** shows the current turn as it happens. Finished work folds into a line between your prompt and the answer. Click it to see intermediate messages and tool calls. Click a tool to inspect its output. Errors and branch choices stay visible.
+
+**Preparing** means the model is still composing a tool call. When the provider streams the input, Chat shows the tool name, path when available and a live preview of recent code or command lines. Click the header to collapse or reopen it. The preview can change before execution. Any required approval still comes before the tool runs.
 
 Open a thinking block to pause automatic scrolling. It stays expanded and keeps your place as a tool starts or the turn finishes. Use **Jump to latest** to follow new output again.
 

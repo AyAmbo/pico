@@ -111,6 +111,7 @@ export function Timeline({
   const [atBottom, setAtBottom] = useState(!view.anchor);
   const [current, setCurrent] = useState(Math.max(0, prompts.length - 1));
   const scroll = useRef<HTMLDivElement>(null);
+  const viewportHeight = useRef(0);
   const reading = useRef<Anchor | null>(null);
   const release = () => {
     reading.current = null;
@@ -118,6 +119,7 @@ export function Timeline({
   const restore = useCallback(() => {
     const el = scroll.current;
     if (!el) return;
+    viewportHeight.current = el.clientHeight;
     if (stick.current) {
       reading.current = null;
       el.scrollTop = el.scrollHeight;
@@ -144,6 +146,9 @@ export function Timeline({
   const track = useCallback(() => {
     const el = scroll.current;
     if (!el || target) return;
+    // Zoom and resizing can emit a scroll before ResizeObserver restores the
+    // live tail. Don't treat this as the reader scrolling away from it.
+    if (stick.current && el.clientHeight !== viewportHeight.current) return;
     const near = !reading.current && el.scrollHeight - el.scrollTop - el.clientHeight < 48;
     stick.current = near;
     setAtBottom(near);

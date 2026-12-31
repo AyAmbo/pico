@@ -20,8 +20,8 @@ In LAN and WireGuard modes a helper sets up the network before the session start
 ## Preview a container website
 
 In a session’s **Container** tab, open **Port forwarding**. Enter the port used by the web server,
-such as `3000` or `5173`, then choose **Add forward**. Open the
-`127.0.0.1` link in your browser. The local port can be left blank to pick a free port, or set
+such as `3000` or `5173`, then choose **Add forward**. Click the
+`127.0.0.1` link, check the address and choose **Open in browser**. The local port can be left blank to pick a free port, or set
 explicitly to keep the same URL across restarts.
 
 Adding or removing a forward takes effect while the container is running. Forwarding listens on

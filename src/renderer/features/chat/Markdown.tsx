@@ -11,7 +11,7 @@ import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import rehypeHighlight from "rehype-highlight";
 import { Check, Copy } from "lucide-react";
-import { invoke } from "../../lib/api";
+import { clickWebLink } from "../../lib/web-links";
 
 function textOfNode(node: ReactNode): string {
   if (node == null || typeof node === "boolean") return "";
@@ -130,16 +130,9 @@ const components: Components = {
           {children}
         </button>
       );
-    if (!href || !/^https?:\/\//.test(href)) return <>{textOfNode(children)}</>;
+    if (!href || !/^https?:\/\//i.test(href)) return <>{textOfNode(children)}</>;
     return (
-      <a
-        href={href}
-        onClick={(e) => {
-          e.preventDefault();
-          void invoke("app:openExternal", { url: href });
-        }}
-        title={href}
-      >
+      <a href={href} onClick={clickWebLink} title={href}>
         {children}
       </a>
     );

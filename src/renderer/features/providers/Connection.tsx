@@ -37,6 +37,15 @@ function Credentials({ profileId, provider, info, refresh, value }: Props) {
     : value.apiKey
       ? "Inline key or reference in models.json"
       : info?.envVar || "No saved key";
+  async function signIn() {
+    // pi's login command can launch the browser itself before it returns control to pico.
+    const allowed = await confirmDialog({
+      title: "Allow browser sign-in?",
+      message: `pi may open your default browser to sign in to ${provider}. This permission applies only to this sign-in attempt.`,
+      confirmLabel: "Allow sign-in",
+    });
+    if (allowed) setLogin(true);
+  }
   async function save(next: string | null) {
     if (
       !(await confirmDialog({
@@ -87,7 +96,7 @@ function Credentials({ profileId, provider, info, refresh, value }: Props) {
             <KeyRound size={14} />
             {stored ? "Replace key" : "API key"}
           </button>
-          <button className="btn sm" onClick={() => setLogin(true)}>
+          <button className="btn sm" onClick={signIn}>
             <LogIn size={14} />
             Sign in
           </button>

@@ -55,8 +55,8 @@ Search the file, quote lines into your draft or open it in Files. The session ca
 | ![Read-only and read-write folder controls](screenshots/access.png) | ![Extension packages in a profile](screenshots/extensions.png) |
 | Share a folder and revoke access later. | Manage packages from npm, Git or a local folder. |
 | **[Skill library](PERMISSIONS.md#import-and-manage-skills)** | **[Review an import](PERMISSIONS.md#import-and-manage-skills)** |
-| ![Skills grouped by name with individual switches](screenshots/skills.png) | ![Reviewing the instructions and files in a skill ZIP](screenshots/skill-import.png) |
-| Toggle a skill or an entire group. | Choose which skills to copy into the profile. |
+| ![Nested skill groups with selection and activation controls](screenshots/skills.png) | ![Reviewing the instructions and files in a skill ZIP](screenshots/skill-import.png) |
+| Move, export or toggle a selection across groups. | Choose which skills to copy into the profile. |
 | **[Agent guidance](COLLABORATION.md#pico-permissions)** | **[Group rules](COLLABORATION.md#messaging)** |
 | ![Optional read-only guide and prompt controls](screenshots/pico-permissions.png) | ![Different permissions for discovering, reading and messaging sessions](screenshots/group-permissions.png) |
 | Choose how much the agent knows about pico. | Decide what agents in the group can share. |

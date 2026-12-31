@@ -14,11 +14,11 @@ export const localActions = {
   folder: "Request a linked folder",
 } as const;
 export type LocalAction = keyof typeof localActions;
-export const peerActions = { discover: "Discover", read: "Read", send: "Communicate", manage: "Manage settings" } as const;
+export const peerActions = { discover: "Discover", read: "Read", send: "Communicate", steer: "Allow agent steering", manage: "Manage settings" } as const;
 export type PeerAction = keyof typeof peerActions;
 export type PeerTarget = "all" | "same" | `group:${string}` | `session:${string}`;
 export type Rule = { target: PeerTarget } & Record<PeerAction, Decision>;
-export const offRule = (target: PeerTarget): Rule => ({ target, discover: "deny", read: "deny", send: "deny", manage: "deny" });
+export const offRule = (target: PeerTarget): Rule => ({ target, discover: "deny", read: "deny", send: "deny", steer: "deny", manage: "deny" });
 export interface PicoSettings extends Record<LocalAction, Decision> {
   disabled: boolean;
   includeSoftware: boolean;
@@ -87,6 +87,20 @@ export type AuditItem = {
   action: string;
   detail: string;
 };
+export type AgentDelivery = "followUp" | "steer";
+export interface IncomingMessage {
+  deliveryId: string;
+  from: string;
+  to: string;
+  sender: string;
+  message: string;
+  delivery: AgentDelivery;
+  postponed: boolean;
+  reviewId?: string;
+  status: string;
+}
+export type DeliveryChange = { action: "cancel" | "postpone" | "resume" | "steer" | "followUp" } | { action: "approve"; reviewId: string };
+export type CollaborationSnapshot = Collaboration & { inbox: IncomingMessage[] };
 export type Collaboration = {
   profileId: string;
   groups: SessionGroup[];
@@ -118,7 +132,7 @@ export function peerDecision(p: Collaboration, source: string, dest: string, act
   const targets = [`session:${dest}`, ...(group ? [`group:${group}`, ...(groupFor(p, source)?.id === group ? ["same"] : [])] : []), "all"];
   for (const t of targets) {
     const r = rules.find((r) => r.target === t);
-    if (r) return r[action];
+    if (r) return action === "steer" && r.send === "deny" ? "deny" : (r[action] ?? "deny");
   }
   return "deny";
 }
@@ -129,7 +143,7 @@ export const enabledTools = (s: PicoSettings) =>
         ...(s.info !== "deny" ? ["pico_info"] : []),
         ...(Object.keys(localActions).some((k) => k !== "info" && s[k as LocalAction] !== "deny") ? ["pico_request"] : []),
         ...Object.keys(peerActions)
-          .filter((a) => s.rules.some((r) => r[a as PeerAction] !== "deny"))
+          .filter((a) => a !== "steer" && s.rules.some((r) => r[a as PeerAction] !== "deny"))
           .map((a) => "pico_" + a),
       ];
 export function moveGroup(groups: SessionGroup[], change: GroupChange, newId: string): SessionGroup[] {

@@ -486,6 +486,30 @@
   color: var(--text-2);
   font-size: 12.5px;
 }
+.tool-progress {
+  color: var(--text-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+/* Keep the newest lines visible without a second scrollbar or moving the chat on every token. */
+.tool-preview {
+  border-top: 1px solid var(--border);
+  background: var(--code-bg);
+  padding: 8px 12px;
+}
+.tool-preview pre {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  /* Reserve room for the navigator, tool header and chat padding at high zoom. */
+  max-height: clamp(2lh, round(down, 100cqh - 120px, 1lh), 7lh);
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .tool-ok {
   color: var(--ok);
   flex-shrink: 0;
@@ -770,6 +794,28 @@ button.marker:hover {
   color: var(--accent-text);
   font-size: 12px;
   min-width: 0;
+}
+.agent-chip > svg,
+.agent-chip > span:first-of-type {
+  flex: none;
+}
+.agent-chip b {
+  flex-shrink: 0;
+  max-width: min(13em, 32%);
+}
+.agent-notice {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.agent-text {
+  white-space: pre-wrap;
+  max-height: 32vh;
+  overflow: auto;
+  border-radius: var(--r-md);
+  padding: 12px;
+  background: var(--bg);
 }
 .queue-chip.follow {
   background: color-mix(in srgb, var(--info) 15%, transparent);

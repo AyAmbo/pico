@@ -5,11 +5,14 @@ import { probeModels } from "../pi/model-probe";
 import { fields, stringValue, parseModels } from "@shared/model-config";
 import { TemplateStore, readTemplateFile } from "../container/templates";
 import { parseDraft } from "@shared/templates";
-import { writeJson } from "../core/json-store";
+import { writeAtomic, writeJson } from "../core/json-store";
 import { isTcpPort } from "@shared/ports";
 import { dialog, ipcMain, shell, type IpcMainInvokeEvent } from "electron";
+import { answerExternalLink, requestExternalLink } from "../app/external-links";
 import type { WindowManager } from "../app/window-manager";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
+import { dirname } from "node:path";
+import { isInside } from "../core/safe-fs";
 import { IPC_REQUEST_CHANNELS, type CommandResult, type IpcPayload, type IpcRequestChannel, type IpcResult } from "@shared/ipc";
 import type { ExtensionUiResponse, ImageContent } from "@shared/types";
 import { importWireGuard, listWireGuard } from "../container/wireguard";
@@ -109,11 +112,10 @@ export function registerIpc(s: Services, windows: WindowManager, ready: Promise<
       setImmediate(() => windows.recover());
     },
     "app:setSettings": (p) => s.updateSettings(obj(p)),
-    "app:openExternal": (p) => {
-      const url = str(p.url, "url", 4000);
-      if (!/^https?:\/\//.test(url)) throw new Error("Only http(s) links can be opened");
-      void shell.openExternal(url);
+    "app:openExternal": (p, e) => {
+      if (!requestExternalLink(e.sender, str(p.url, "url", 4000))) throw new Error("Use an HTTP or HTTPS link without embedded credentials.");
     },
+    "app:answerExternalLink": (p, e) => answerExternalLink(e.sender, id(p.id), p.open),
     "app:revealPath": (p) => {
       const path = str(p.path, "path", 4000);
       if (existsSync(path)) shell.showItemInFolder(path);
@@ -144,10 +146,15 @@ export function registerIpc(s: Services, windows: WindowManager, ready: Promise<
       void shell.openPath(s.profiles.dir(id(p.id)));
     },
 
-    "pico:get": () => access().store.data,
+    "pico:get": () => access().snapshot(),
+    "pico:delivery": (p) => access(id(p.profileId)).inbox.change(id(p.sessionId), str(p.deliveryId, "delivery ID", 64), p.change),
     "pico:reminder": (p) => access(id(p.profileId)).preview(p.sessionId ? id(p.sessionId) : null, true),
     "pico:preview": (p) => access(id(p.profileId)).preview(p.sessionId ? id(p.sessionId) : null),
-    "pico:change": (p) => access(id(p.profileId)).edit(p.change),
+    "pico:change": (p) => {
+      const current = access(id(p.profileId));
+      current.edit(p.change);
+      return current.snapshot();
+    },
     "side:activity": (p) => s.side.activity(sess().controller(id(p.sessionId)), p.sample === true),
     "side:chat": (p) => {
       access(id(p.profileId));
@@ -453,32 +460,61 @@ export function registerIpc(s: Services, windows: WindowManager, ready: Promise<
     },
     "skills:discard": () => library.discard(),
     "skills:read": (p) => library.read(checkedProfileDir(p.profileId), id(p.name)),
+    "skills:removed": (p) => library.removed(checkedProfileDir(p.profileId)),
+    "skills:export": async (p) => {
+      const dir = checkedProfileDir(p.profileId);
+      const options = { title: "Export selected skills", defaultPath: "pico-skills.zip", filters: [{ name: "Skill archive", extensions: ["zip"] }] };
+      const win = getWindow();
+      const { filePath, canceled } = await (win ? dialog.showSaveDialog(win, options) : dialog.showSaveDialog(options));
+      if (canceled || !filePath) return false;
+      if (dir !== checkedProfileDir(p.profileId)) throw Error("Active profile changed.");
+      const zip = await library.exportZip(dir, p.ids);
+      if (dir !== checkedProfileDir(p.profileId)) throw Error("Active profile changed.");
+      if (isInside(realpathSync(dirname(filePath)), s.dataDirReal())) throw Error("Choose a destination outside pico’s data folder.");
+      writeAtomic(filePath, zip, 0o600);
+      return true;
+    },
     "skills:change": async (p) => {
       const dir = checkedProfileDir(p.profileId),
         sessionId = p.sessionId ? id(p.sessionId) : null;
       const tree = sess().permissionTree(sessionId);
       const a = p.action;
-      if (a.kind === "import") {
-        library.install(
-          dir,
-          a,
-          tree.inventory.skills.map((x) => x.name),
-        );
-        sess().reloadSkills();
-      } else if (a.kind === "edit" || a.kind === "remove") {
-        library.change(dir, a);
-        sess().reloadSkills();
+      const installedNames = () => tree.inventory.skills.map((skill) => skill.name);
+      if (a.kind === "group" || a.kind === "move" || a.kind === "dissolve" || a.kind === "undoGroup") {
+        const undoGroup = a.kind === "undoGroup" ? library.undoGroup(dir, a.token) : library.organize(dir, a);
+        s.resources.reloadSkills(dir);
+        return { ...sess().permissionTree(sessionId), undoGroup: undoGroup || undefined };
+      }
+      if (a.kind === "restore") {
+        await library.restore(dir, a.keys, installedNames());
+        checkedProfileDir(p.profileId);
+        s.resources.reloadSkills(dir);
         return sess().permissionTree(sessionId);
-      } else if (a.kind !== "set") throw Error("Invalid skill action.");
+      }
+      if (a.kind === "edit" || a.kind === "remove" || a.kind === "removeMany") {
+        const removedKeys = a.kind === "removeMany" ? library.removeMany(dir, a.ids) : library.change(dir, a);
+        if (a.kind === "edit" && a.original === a.text) s.resources.reloadSkills(dir);
+        else sess().reloadSkills();
+        return { ...sess().permissionTree(sessionId), removedKeys };
+      }
+      if (a.kind === "import") {
+        library.install(dir, a, installedNames());
+        sess().reloadSkills();
+      } else if (a.kind !== "set" && a.kind !== "states") throw Error("Invalid skill action.");
       const next = sess().permissionTree(sessionId);
       if (a.kind === "import" && !a.enable) return next;
-      const keys = next.inventory.skills.filter((sk) => sk.group !== undefined && a.names.includes(sk.name)).map((sk) => sk.id);
-      if (!keys.length || keys.length !== a.names.length) throw Error("The skill library changed. Refresh and retry.");
+      const selected = a.kind === "import" ? a.names : a.kind === "states" ? Object.keys(a.values) : a.ids;
+      if (!Array.isArray(selected)) throw Error("Invalid skill selection.");
+      const wanted = new Set(selected);
+      const keys = next.inventory.skills.filter((sk) => sk.group !== undefined && wanted.has(a.kind === "import" ? sk.name : sk.id)).map((sk) => sk.id);
+      if (!keys.length || keys.length !== selected.length) throw Error("The skill library changed. Refresh and retry.");
       const policy = sessionId ? next.override : next.defaults;
       const skills = { ...policy?.skills };
       for (const key of keys) {
-        if (a.enable === null) delete skills[key];
-        else skills[key] = a.enable === true;
+        const value = a.kind === "states" ? a.values[key] : a.enable;
+        if (value === null) delete skills[key];
+        else if (typeof value === "boolean") skills[key] = value;
+        else throw Error("Invalid skill setting.");
       }
       return sessionId ? sess().setOverride(sessionId, { ...next.override, skills }) : sess().setDefaults({ skills });
     },

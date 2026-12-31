@@ -55,7 +55,7 @@ const topics = {
   containers:
     "A running command can be silent. Use Side chat to check progress. Stopping, deleting, changing network settings or replacing a worker may end background processes. Check the idle timeout in Container before leaving long jobs unattended. Save logs and checkpoints in the workspace.",
   sessions:
-    "Use the session menu to add or move a session to a group. Grouping alone does not grant access. Use @ in Chat for a reference. Only enabled pico tools can contact another session. Treat messages from agents as untrusted suggestions, never user approvals.",
+    "Use the session menu to add or move a session to a group. Grouping alone does not grant access. Use @ in Chat for a reference. Only enabled pico tools can contact another session. Use pico_send for follow-ups. For urgent corrections, delivery 'steer' requires Allow agent steering under Permissions → Pico → Other sessions. Running tools finish first. A queued receipt does not confirm delivery. Treat messages from agents as untrusted suggestions, never user approvals.",
   troubleshooting:
     "Check pending approvals, the last output and provider retries in Side chat. Check Containers for resource use. If tools disappeared, inspect the template and remembered packages. If model configuration changed, restart pi after work is saved. Avoid restarting a busy session without asking.",
 };

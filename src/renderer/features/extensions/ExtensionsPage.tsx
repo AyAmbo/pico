@@ -3,6 +3,7 @@ import { ArrowUpCircle, BookOpen, Download, FolderOpen, Package, Puzzle, Refresh
 import type { PackageInfo } from "@shared/types";
 import type { PermissionTree } from "@shared/ipc";
 import { call, invoke } from "../../lib/api";
+import { clickWebLink } from "../../lib/web-links";
 import { useUi } from "../../stores/ui";
 import { Empty, Modal, Spinner } from "../../components/primitives";
 import { confirmDialog } from "../../components/dialogs";
@@ -114,7 +115,7 @@ export function ExtensionsPage() {
             </p>
             <p className="sub" style={{ margin: "10px 0 0" }}>
               Browse packages at{" "}
-              <a href="https://pi.dev/packages" onClick={(e) => (e.preventDefault(), void invoke("app:openExternal", { url: "https://pi.dev/packages" }))}>
+              <a href="https://pi.dev/packages" onClick={clickWebLink}>
                 pi.dev/packages
               </a>
               .

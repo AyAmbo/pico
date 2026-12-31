@@ -8,6 +8,8 @@ import { invoke } from "../../lib/api";
 import { call } from "../../lib/api";
 import type { ChatSession } from "../../stores/chat";
 import { useChat } from "../../stores/chat";
+import { useCollaboration, refreshCollaboration } from "../../stores/collaboration";
+import type { DeliveryChange, IncomingMessage } from "@shared/collaboration";
 
 export const APPROVAL_MARKER = "pico:approval ";
 
@@ -138,8 +140,83 @@ export function ExtensionDialog({ sessionId, req }: { sessionId: string; req: Ex
   );
 }
 
+function AgentMessageChip({ item, profileId }: { item: IncomingMessage; profileId: string }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const steer = item.delivery === "steer";
+  const label = item.reviewId ? "Review" : item.postponed ? "Postponed" : steer ? "Steer" : "Follow-up";
+  const change = async (change: DeliveryChange) => {
+    if (busy) return;
+    setBusy(true);
+    await call("pico:delivery", { profileId, sessionId: item.to, deliveryId: item.deliveryId, change }, "Could not change delivery");
+    refreshCollaboration();
+    setOpen(false);
+    setBusy(false);
+  };
+  return (
+    <>
+      <button
+        className={"queue-chip agent-chip" + (item.reviewId || steer ? "" : " follow")}
+        onClick={() => setOpen(true)}
+        title={item.status + " · Manage message"}
+        aria-label={label + " from " + item.sender}
+      >
+        {item.reviewId ? <ShieldQuestion size={13} /> : <ListPlus size={13} />}
+        <span>{label}</span>
+        <b className="ellipsis">{item.sender}</b>
+        <span className="ellipsis">{item.message}</span>
+      </button>
+      {open && (
+        <Modal title="Incoming agent message" onClose={() => setOpen(false)}>
+          <div className="agent-notice">
+            <div className="row wrap">
+              <strong>From {item.sender}</strong>
+              <span className="muted">{item.status}</span>
+            </div>
+            <div className="agent-text" data-initial-focus tabIndex={0}>
+              {item.message}
+            </div>
+            {item.reviewId && (
+              <div className="banner warn">
+                Access changed after this message was sent. Review the text and the recipient’s current permissions before approving it once.
+              </div>
+            )}
+            <div className="muted">
+              {item.postponed
+                ? "This message will wait until you resume delivery."
+                : steer
+                  ? "Steering reaches the next model step after current tools finish."
+                  : "A follow-up starts a new turn after the current run finishes."}
+            </div>
+            <div className="row wrap">
+              <button className="btn sm" disabled={busy} onClick={() => void change({ action: "cancel" })}>
+                Cancel message
+              </button>
+              <button className="btn sm" disabled={busy} onClick={() => void change({ action: item.postponed ? "resume" : "postpone" })}>
+                {item.postponed ? "Resume delivery" : "Postpone"}
+              </button>
+              {!item.postponed && (
+                <button className="btn sm" disabled={busy} onClick={() => void change({ action: steer ? "followUp" : "steer" })}>
+                  {steer ? "Make follow-up" : "Steer"}
+                </button>
+              )}
+              {item.reviewId && (
+                <button className="btn sm primary" disabled={busy} onClick={() => void change({ action: "approve", reviewId: item.reviewId! })}>
+                  Approve once
+                </button>
+              )}
+            </div>
+          </div>
+        </Modal>
+      )}
+    </>
+  );
+}
+
 export function QueueChips({ sessionId, chat, onEdit }: { sessionId: string; chat: ChatSession; onEdit: () => void }) {
   const { steeringQueue, followUpQueue, queueIds } = chat.live;
+  const profile = useCollaboration((s) => s.data);
+  const incoming = profile?.inbox.filter((m) => m.to === sessionId) ?? [];
   const [item, select] = useState<{ key: string; previous: string; text: string }>();
   const [error, setError] = useState(""),
     [busy, wait] = useState(false);
@@ -155,11 +232,12 @@ export function QueueChips({ sessionId, chat, onEdit }: { sessionId: string; cha
       wait(false);
     }
   };
-  if (!item && !steeringQueue.length && !followUpQueue.length) return null;
+  if (!item && !incoming.length && !steeringQueue.length && !followUpQueue.length) return null;
   return (
     <div className="queue">
+      {profile && incoming.map((m) => <AgentMessageChip key={m.deliveryId + (m.reviewId ?? "")} item={m} profileId={profile.profileId} />)}
       {steeringQueue.length + followUpQueue.length > 0 && (
-        <button className="btn xs" onClick={onEdit} title="Take queued messages back into the composer">
+        <button className="btn xs" onClick={onEdit} title="Take your own queued messages back into the composer">
           Edit queue
         </button>
       )}

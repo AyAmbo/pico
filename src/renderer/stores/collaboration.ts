@@ -1,10 +1,10 @@
 import { create } from "zustand";
 import type { SessionSummary } from "@shared/types";
-import { type Collaboration, type PicoChange, moveImpacts, groupFor } from "@shared/collaboration";
+import { type CollaborationSnapshot, type PicoChange, moveImpacts, groupFor } from "@shared/collaboration";
 import { call, invoke } from "../lib/api";
 import { confirmDialog } from "../components/dialogs";
 import { useApp } from "./app";
-export const useCollaboration = create<{ data: Collaboration | null; organize?: { sessionId?: string; groupId?: string } }>(() => ({ data: null }));
+export const useCollaboration = create<{ data: CollaborationSnapshot | null; organize?: { sessionId?: string; groupId?: string } }>(() => ({ data: null }));
 export const organize = (sessionId?: string, groupId?: string) => useCollaboration.setState({ organize: { sessionId, groupId } });
 let seq = 0;
 export function refreshCollaboration() {

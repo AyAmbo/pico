@@ -5,6 +5,7 @@ import type { ContainerState, ManagedContainer } from "@shared/types";
 import { confirmDialog } from "../../components/dialogs";
 import { Empty, Spinner, Stat } from "../../components/primitives";
 import { invoke } from "../../lib/api";
+import { clickWebLink } from "../../lib/web-links";
 import { useApp } from "../../stores/app";
 import { toast, useUi } from "../../stores/ui";
 import { SidebarToggle, switchProfile } from "../sidebar/Sidebar";
@@ -125,15 +126,7 @@ function ContainerCard({ container, busy, manage }: { container: ManagedContaine
             {container.portForwards.map((port) => {
               const url = state === "running" && port.boundPort !== null ? `http://127.0.0.1:${port.boundPort}` : null;
               return url ? (
-                <a
-                  className="port-forward-url"
-                  key={port.containerPort}
-                  href={url}
-                  onClick={(event) => {
-                    event.preventDefault();
-                    void invoke("app:openExternal", { url });
-                  }}
-                >
+                <a className="port-forward-url" key={port.containerPort} href={url} onClick={clickWebLink}>
                   127.0.0.1:{port.boundPort} → {port.containerPort}/tcp <ExternalLink size={12} />
                 </a>
               ) : (

@@ -7,6 +7,7 @@ import "@xterm/xterm/css/xterm.css";
 import { Spinner } from "../../components/primitives";
 import type { SessionSummary } from "@shared/types";
 import { call, invoke, on } from "../../lib/api";
+import { terminalLinks } from "../../lib/web-links";
 import { useApp } from "../../stores/app";
 import { useUi } from "../../stores/ui";
 import { useChatSession } from "../../stores/chat";
@@ -55,6 +56,7 @@ function XTerm({ sessionId }: { sessionId: string }) {
     if (!el) return;
     const dark = document.documentElement.dataset.theme !== "light";
     const term = new Terminal({
+      linkHandler: terminalLinks,
       fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--mono"),
       fontSize: 13.5,
       lineHeight: 1.15,
@@ -65,7 +67,7 @@ function XTerm({ sessionId }: { sessionId: string }) {
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
-    term.loadAddon(new WebLinksAddon((_e, url) => void invoke("app:openExternal", { url })));
+    term.loadAddon(new WebLinksAddon(terminalLinks.activate));
     term.open(el);
     termRef.current = term;
     const viewId = crypto.randomUUID();

@@ -23,7 +23,7 @@ npm audit --prefix scripts/pi-seed
 npm audit
 ```
 
-CI runs on Linux pushes and pull requests. It fails on high or critical findings in any npm scope and on vulnerabilities reported for the native installer. A successful CI run still requires review of outstanding advisories and the packaged contents.
+Linux checks run on pushes to `main`, pull requests and manual runs. Pushing a release tag alongside `main` triggers just one run. CI fails on high or critical findings in any npm scope and on vulnerabilities reported for the native installer. A successful CI run still requires review of outstanding advisories and the packaged contents.
 
 ### Installer dependency review
 

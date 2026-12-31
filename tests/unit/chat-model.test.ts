@@ -95,6 +95,27 @@ describe("stream reducer", () => {
     expect(s.content[2]).toMatchObject({ type: "toolCall", name: "bash" });
     expect((s.content[2] as { argsText: string }).argsText).toContain('"ls"');
   });
+
+  it("keeps late tool names and bounded previews separate for interleaved calls", () => {
+    let s = applyAssistantEvent(newStream(0), { type: "toolcall_start", contentIndex: 0 }, 1);
+    s = applyAssistantEvent(s, { type: "toolcall_start", contentIndex: 1, id: "b", toolName: "read" }, 2);
+    const text = "line\n".repeat(900);
+    s = applyAssistantEvent(s, { type: "toolcall_delta", contentIndex: 0, id: "a", toolName: "write", path: "demo.py", preview: text, delta: text }, 3);
+    s = applyAssistantEvent(s, { type: "toolcall_delta", contentIndex: 1, path: "other.py", delta: '{"path":' }, 4);
+    s = applyAssistantEvent(s, { type: "toolcall_delta", contentIndex: 0, id: "", toolName: "", delta: "!" }, 5);
+    expect(s.content[0]).toMatchObject({
+      id: "a",
+      name: "write",
+      argsText: (text + "!").slice(-2048),
+      draft: { path: "demo.py", preview: text.slice(-2048), received: text.length + 1 },
+    });
+    expect(s.content[1]).toMatchObject({ id: "b", name: "read", draft: { path: "other.py", received: 8 } });
+    const toolCall = { id: "a", name: "write", arguments: { path: "demo.py", content: text } };
+    s = applyAssistantEvent(s, { type: "toolcall_end", contentIndex: 0, toolCall }, 6);
+    expect(s.content[0]).not.toHaveProperty("draft");
+    expect(s.content[0]).toMatchObject({ argsText: JSON.stringify(toolCall.arguments, null, 2) });
+    expect(applyAssistantEvent(s, { type: "toolcall_delta", contentIndex: 0, delta: "late" }, 7)).toBe(s);
+  });
 });
 
 describe("transcript validation", async () => {

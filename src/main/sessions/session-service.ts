@@ -399,9 +399,11 @@ export class SessionService {
       },
       settled: (c, aborted) => this.access?.settled(c, aborted),
       taskFinished: (c, aborted) => this.tasks.finish(c, aborted),
-      stopped: (c) => {
+      takeSteer: (c) => this.access?.inbox.takeSteer(c),
+      steerDelivered: (c, deliveryId) => this.access?.inbox.finishSteer(c, deliveryId),
+      stopped: (c, reason) => {
         this.tasks.finish(c, true);
-        this.access?.stopped(c);
+        this.access?.stopped(c, reason);
       },
       prepareSoftware: (plan, user, packages, retry) => this.d.software.prepare(plan, user, packages, retry),
       ensureContainer: (plan, onLog, current) => this.d.containers.ensure(plan, onLog, current),

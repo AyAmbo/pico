@@ -417,6 +417,18 @@ textarea.input,
   padding: 12px 18px 18px;
   flex-wrap: wrap;
 }
+.external-link-url {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--code-bg);
+  overflow-wrap: anywhere;
+  color: var(--text-2);
+}
+.external-link-url strong {
+  color: var(--text);
+}
 
 /* ---------------------------------------------------------------- menu / popover */
 .menu {

@@ -1,4 +1,4 @@
-import { importedResources } from "./skill-library";
+import { importedLibrary } from "./skill-library";
 import { mkdirSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 import type { Inventory, InventoryCommand, InventoryExtension, InventoryPrompt, InventorySkill, InventoryTool } from "@shared/types";
@@ -69,13 +69,13 @@ export function extensionId(r: { path: string; source: string; baseDir: string |
 export class ResourceService {
   private scans = new Map<string, Promise<ProfileResources>>();
   private cache = new Map<string, ProfileResources>();
-  private imported = new Map<string, ResourceEntry[]>();
+  private imported = new Map<string, ReturnType<typeof importedLibrary>>();
 
   reloadSkills(profileDir: string) {
     try {
-      this.imported.set(profileDir, importedResources(profileDir));
+      this.imported.set(profileDir, importedLibrary(profileDir));
     } catch (e) {
-      this.imported.set(profileDir, []);
+      this.imported.set(profileDir, { skills: [], groups: [] });
       log.warn("Cannot load imported skills", e);
     }
   }
@@ -111,7 +111,7 @@ export class ResourceService {
       this.cache.set(profileDir, r);
     }
     if (!this.imported.has(profileDir)) this.reloadSkills(profileDir);
-    const local = this.imported.get(profileDir)!;
+    const local = this.imported.get(profileDir)!.skills;
     return local.length ? { ...r, skills: [...r.skills, ...local] } : r;
   }
 
@@ -305,6 +305,7 @@ export class ResourceService {
       extensions,
       tools: [...coreTools, ...inv.tools.filter((t) => !toolNames.has(t.name))],
       commands: inv.commands,
+      skillGroups: this.imported.get(profileDir)?.groups ?? [],
       skills,
       prompts,
       scannedAt: res.scannedAt ?? undefined,

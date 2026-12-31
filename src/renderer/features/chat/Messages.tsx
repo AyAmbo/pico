@@ -34,7 +34,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import type { StreamState } from "@shared/ipc";
+import type { StreamState, ToolDraft } from "@shared/ipc";
 import type { AssistantMetric, ChatImageContent, ContentBlock, PiMessage, SessionEntry } from "@shared/types";
 import { rawMessageText, textOf, type Siblings } from "@shared/chat-model";
 import { deriveMetric } from "@shared/metrics";
@@ -200,6 +200,7 @@ export function ToolCard({
   result,
   running,
   partial,
+  draft,
 }: {
   name: string;
   startedAt?: number;
@@ -208,10 +209,13 @@ export function ToolCard({
   result?: PiMessage;
   running?: boolean;
   partial?: string;
+  draft?: ToolDraft & { argsText: string };
 }) {
   const [open, setOpen] = useDisclosure(toolId ? "tool:" + toolId : undefined);
+  const [showPreview, setShowPreview] = useState<boolean>();
+  const expanded = draft ? (showPreview ?? !!draft.preview) : open;
   const isError = !!result?.isError;
-  const showBody = open || !!(running && partial);
+  const showBody = !draft && (open || !!(running && partial));
   const out = showBody && result ? textOf(result.content) : partial;
   // Tool arguments come from the model / transcript: render only well-formed shapes.
   const a: Record<string, unknown> = rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs) ? rawArgs : {};
@@ -220,14 +224,24 @@ export function ToolCard({
   const edits = editList.length ? (editList as { oldText: string; newText: string }[]) : null;
   return (
     <div className={`tool-card${isError ? " error" : ""}${running ? " running" : ""}`}>
-      <button className="tool-head" onClick={() => setOpen(!open)} aria-expanded={open}>
+      <button className="tool-head" onClick={() => (draft ? setShowPreview(!expanded) : setOpen(!open))} aria-expanded={expanded}>
         <span className="tool-icon">{toolIcon(name)}</span>
         <span className="tool-name">{name}</span>
-        <span className="tool-sum ellipsis mono">{toolSummary(name, a)}</span>
+        <span className="tool-sum ellipsis mono">{draft ? draft.path : toolSummary(name, a)}</span>
+        {draft && (
+          <span className="tool-progress" title="The model is preparing the tool input. The tool has not run yet.">
+            Preparing{draft.received > 0 && ` · ${draft.received.toLocaleString()} chars`}
+          </span>
+        )}
         {running ? <Spinner /> : isError ? <X size={14} className="tool-err" /> : result ? <Check size={14} className="tool-ok" /> : null}
         <ToolDuration startedAt={running ? startedAt : undefined} duration={result?.durationMs} toolId={toolId} />
-        <ChevronDown size={14} className={`chev${open ? " open" : ""}`} />
+        <ChevronDown size={14} className={`chev${expanded ? " open" : ""}`} />
       </button>
+      {draft && expanded && (
+        <div className="tool-preview">
+          <pre>{draft.preview ?? draft.argsText}</pre>
+        </div>
+      )}
       {name === "pico_send" && typeof a.target === "string" && <Delivery target={a.target} result={result} />}
       {showBody && (
         <div className="tool-body">
@@ -554,15 +568,17 @@ function AssistantBody({
         }
         if (c.type === "toolCall") {
           const id = c.id;
-          const args = "arguments" in c ? c.arguments : safeParse((c as { argsText: string }).argsText);
+          const draft = "argsText" in c && c.draft ? { ...c.draft, argsText: c.argsText } : undefined;
+          const args = "arguments" in c ? c.arguments : draft ? undefined : safeParse(c.argsText);
           const running = runningTools?.find((t) => t.id === id);
           return (
             <ToolCard
-              key={id || i}
+              key={draft ? `draft-${i}` : id || i}
               toolId={id}
               startedAt={running?.activeStart ?? running?.startedAt}
               name={c.name}
               args={args}
+              draft={draft}
               result={toolResults?.[id]}
               running={!!running || (live && !toolResults?.[id])}
               partial={running?.partial}
@@ -701,7 +717,7 @@ export function StreamingMessage({ stream }: { stream: StreamState }) {
           <span />
         </div>
       )}
-      {hasContent && <span className="caret" />}
+      {hasContent && stream.content.at(-1)?.type !== "toolCall" && <span className="caret" />}
     </div>
   );
 }

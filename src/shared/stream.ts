@@ -12,6 +12,8 @@ interface AssistantEvent {
   content?: string;
   id?: string;
   toolName?: string;
+  path?: string;
+  preview?: string;
   toolCall?: { id: string; name: string; arguments: unknown };
 }
 
@@ -57,14 +59,28 @@ export function applyAssistantEvent(s: StreamState, ev: AssistantEvent, now: num
     case "thinking_end":
       return { ...s, content: setBlock(s.content, i, { type: "thinking", thinking: cap(str(ev.content) ?? (cur?.type === "thinking" ? cur.thinking : "")) }) };
     case "toolcall_start":
+    case "toolcall_delta": {
+      if (ev.type === "toolcall_delta" && cur && (cur.type !== "toolCall" || !cur.draft)) return s;
+      const prev = ev.type === "toolcall_delta" && cur?.type === "toolCall" ? cur : undefined;
+      const delta = ev.delta ?? "";
+      // Only a rolling preview crosses the UI boundary during generation.
+      // toolcall_end replaces this draft with the authoritative arguments.
       return {
         ...s,
         firstTokenAt: first,
-        content: setBlock(s.content, i, { type: "toolCall", id: str(ev.id) ?? "", name: str(ev.toolName) ?? "tool", argsText: "" }),
+        content: setBlock(s.content, i, {
+          type: "toolCall",
+          id: str(ev.id) || prev?.id || "",
+          name: str(ev.toolName) || prev?.name || "tool",
+          argsText: ((prev?.argsText ?? "") + delta).slice(-2048),
+          draft: {
+            path: str(ev.path)?.slice(0, 1024) ?? prev?.draft?.path,
+            preview: str(ev.preview)?.slice(-2048) ?? prev?.draft?.preview,
+            received: (prev?.draft?.received ?? 0) + delta.length,
+          },
+        }),
       };
-    case "toolcall_delta":
-      if (cur?.type !== "toolCall") return s;
-      return { ...s, firstTokenAt: first, content: setBlock(s.content, i, { ...cur, argsText: cap(cur.argsText + (ev.delta ?? "")) }) };
+    }
     case "toolcall_end":
       if (!ev.toolCall || typeof ev.toolCall !== "object" || typeof ev.toolCall.id !== "string" || typeof ev.toolCall.name !== "string") return s;
       return {
