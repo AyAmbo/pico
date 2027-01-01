@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { DEFAULT_CLEANUP, validInterval, type CleanupSettings } from "@shared/cleanup";
+import { SettingRow as Row } from "./SettingRow";
+import { AutomaticCompaction } from "./AutomaticCompaction";
 import {
   Box,
   Check,
@@ -14,6 +16,7 @@ import {
   Monitor,
   Moon,
   Palette,
+  Plug,
   RefreshCw,
   Settings as SettingsIcon,
   Shield,
@@ -46,24 +49,13 @@ const SECTIONS: { id: SettingsSection; label: string; icon: React.ReactNode }[] 
   { id: "containers", label: "Containers", icon: <Box size={16} /> },
   { id: "templates", label: "Container templates", icon: <Layers3 size={16} /> },
   { id: "skills", label: "Skills", icon: <Sparkles size={16} /> },
+  { id: "mcp", label: "MCP", icon: <Plug size={16} /> },
   { id: "permissions", label: "Permissions", icon: <Shield size={16} /> },
   { id: "access", label: "Folder access", icon: <FolderOpen size={16} /> },
   { id: "sessions", label: "Sessions", icon: <SettingsIcon size={16} /> },
   { id: "shortcuts", label: "Shortcuts", icon: <Keyboard size={16} /> },
   { id: "about", label: "About", icon: <Info size={16} /> },
 ];
-
-function Row({ title, desc, children }: { title: string; desc?: React.ReactNode; children: React.ReactNode }) {
-  return (
-    <div className="setting-row">
-      <div className="label">
-        <b>{title}</b>
-        {desc && <span>{desc}</span>}
-      </div>
-      {children}
-    </div>
-  );
-}
 
 function ShadeSlider({ theme, value, onChange }: { theme: "light" | "dark"; value: number; onChange: (v: number) => void }) {
   const swatches = [0, 0.25, 0.5, 0.75, 1];
@@ -450,7 +442,7 @@ function AutomaticCleanup({ profileId, name }: { profileId: string; name: string
         </p>
       )}
       {dirty && (
-        <div className="row wrap cleanup-actions">
+        <div className="row wrap settings-actions">
           <button className="btn sm" disabled={saving} onClick={() => setDraft(null)}>
             Cancel
           </button>
@@ -548,7 +540,32 @@ function Sessions() {
           </select>
         </Row>
       </div>
+      {profile && <AutomaticCompaction key={"compaction-" + profile.id} profileId={profile.id} name={profile.name} />}
       {profile && <AutomaticCleanup key={profile.id} profileId={profile.id} name={profile.name} />}
+    </>
+  );
+}
+
+function McpSettings() {
+  const sessions = useApp((s) => s.sessions);
+  const [id, select] = useState("");
+  const selected = sessions.find((s) => s.id === id && s.runtime === "container" && !s.archived);
+  return (
+    <>
+      <div className="row wrap mcp-scope">
+        <label htmlFor="mcp-scope">Settings for</label>
+        <select className="select grow" id="mcp-scope" value={selected?.id ?? ""} onChange={(e) => select(e.target.value)}>
+          <option value="">Profile defaults</option>
+          {sessions
+            .filter((s) => s.runtime === "container" && !s.archived)
+            .map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.title} · {s.status}
+              </option>
+            ))}
+        </select>
+      </div>
+      <PermissionTreeEditor key={selected?.id ?? "profile"} sessionId={selected?.id ?? null} mcpOnly />
     </>
   );
 }
@@ -613,6 +630,7 @@ export function SettingsPage({ section }: { section?: SettingsSection }) {
             {cur === "containers" && <Containers />}
             {cur === "templates" && <TemplateSettings key={profileId} />}
             {cur === "skills" && <SkillLibrary key={profileId} />}
+            {cur === "mcp" && <McpSettings key={profileId} />}
             {cur === "permissions" && (
               <>
                 <p className="muted view-desc">Defaults for every session in this profile. Sessions can override any value in their Permissions tab.</p>

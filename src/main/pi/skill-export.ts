@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { zipSync, type Zippable } from "fflate";
+import type { Zippable } from "fflate";
 import { assertContainedDir } from "../core/safe-fs";
 import { inspectSkills, MAX_BYTES, MAX_ENTRIES, SKILL_MANIFEST } from "./skill-import";
 
@@ -27,6 +27,7 @@ export async function packSkills(root: string, rows: { name: string; group: stri
       files[path] = [part.data, { os: 3, attrs: (mode << 16) >>> 0 }];
     }
   }
+  const { zipSync } = await import("fflate");
   const zip = zipSync(files, { level: 0 });
   if (zip.length > MAX_BYTES) throw Error(tooLarge);
   return zip;

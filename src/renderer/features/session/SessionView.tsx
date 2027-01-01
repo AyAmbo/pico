@@ -1,6 +1,7 @@
 import { Delegate } from "./Delegate";
 import { Instructions } from "./Instructions";
 import { useEffect, useState, useRef } from "react";
+import { deferredTerminal } from "../terminal/deferredTerminal";
 import {
   BarChart3,
   Box,
@@ -23,6 +24,7 @@ import {
   Wifi,
 } from "lucide-react";
 import type { ContainerState, PiModel, SessionSummary } from "@shared/types";
+import { isBusyStatus } from "@shared/turns";
 import { call, invoke } from "../../lib/api";
 import { canStartPi, chooseView } from "../../lib/session-setup";
 import { useApp } from "../../stores/app";
@@ -33,7 +35,6 @@ import { StatusIcon, statusLabel } from "../../components/StatusIcon";
 import { SidebarToggle, sessionMenuItems } from "../sidebar/Sidebar";
 import { ApprovalCard, APPROVAL_MARKER, ExtensionDialog } from "../chat/Dock";
 import { ChatView } from "../chat/ChatView";
-import { TerminalView } from "../terminal/TerminalView";
 import { FilesView } from "../files/FilesView";
 import { AccessView } from "../access/AccessView";
 import { PermissionsView } from "../permissions/PermissionsView";
@@ -47,6 +48,8 @@ import { inheritGroup } from "../../stores/collaboration";
 import { openSide, type SideOpen } from "./side";
 import { ErrorBoundary } from "../../components/ErrorBoundary";
 import "./session.css";
+
+const TerminalView = deferredTerminal(async () => (await import("../terminal/TerminalView")).TerminalView);
 
 const TABS: { id: SessionTab; label: string; icon: React.ReactNode }[] = [
   { id: "chat", label: "Conversation", icon: <MessageSquare size={14} /> },
@@ -87,7 +90,7 @@ function ModelPicker({ s }: { s: SessionSummary }) {
   items.push({ label: "Model", heading: true });
   if (!models) items.push({ label: "Loading models…", disabled: true });
   else if (!models.length) items.push({ label: "No models available — add a provider in Settings", disabled: true });
-  else
+  else if (menu.anchor)
     for (const m of models)
       items.push({
         label: `${m.provider}/${m.id}${model && m.id === model.id && m.provider === model.provider ? "  ✓" : ""}`,
@@ -107,7 +110,7 @@ function ModelPicker({ s }: { s: SessionSummary }) {
       <button
         className="model-pill"
         onClick={(e) => void open(e.currentTarget)}
-        title="Model & thinking level (Ctrl+P cycles models, Shift+Tab cycles thinking)"
+        title={`${label}\nModel & thinking level (Ctrl+P cycles models, Shift+Tab cycles thinking)`}
         disabled={s.archived || s.status === "paused" || s.status === "starting" || s.status === "unknown"}
       >
         <span className="ellipsis">{label}</span>
@@ -175,7 +178,7 @@ export function SessionView({ sessionId, reattaching }: { sessionId: string; rea
     // first appearance only, so an explicit Stop stays stopped.
   }, [sessionId, s?.id]);
 
-  const running = s?.status === "running" || s?.status === "waiting";
+  const running = isBusyStatus(s?.status);
   // Stop also covers startup, compaction and `!` commands that run while the agent is idle.
   const stoppable =
     running || s?.status === "paused" || s?.status === "starting" || !!s?.shellActive || !!chat?.live.isCompacting || !!chat?.bash.some((b) => !b.done);

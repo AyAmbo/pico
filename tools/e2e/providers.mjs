@@ -1,8 +1,8 @@
 // Run against an isolated installation, a mock server and a real Podman session.
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { launch, mockLan, prepareDataDir, sleep, testInstallation } from "./harness.mjs";
+import { checkBehavior, launch, mockLan, prepareDataDir, sleep, testInstallation } from "./harness.mjs";
 
 const installation = testInstallation();
 prepareDataDir(installation.data, { mockUrl: process.env.MOCK_URL, profileName: "Studio" });
@@ -125,11 +125,22 @@ try {
   await modal.waitFor();
   await check("review");
   assert(!(await modal.innerText()).includes("demo-key"));
-  await button("Save changes").click();
+  // Host pi is finishing an unrelated settings change as the default model changes.
+  const settings = join(agent, "settings.json");
+  const before = JSON.parse(readFileSync(settings));
+  mkdirSync(settings + ".lock");
+  try {
+    await button("Save changes").click();
+    await sleep(250);
+    writeFileSync(settings, JSON.stringify({ ...before, defaultThinkingLevel: "low" }));
+  } finally {
+    rmdirSync(settings + ".lock");
+  }
   await modal.waitFor({ state: "hidden" });
   assert.equal(read().providers.studio.models[0].contextWindow, 174080);
   assert.deepEqual(read().providers.studio.models[1], studio.models[1]);
-  assert.equal(JSON.parse(readFileSync(join(agent, "settings.json"))).defaultModel, "atlas");
+  const saved = JSON.parse(readFileSync(settings));
+  checkBehavior("provider-settings-lock", [saved.defaultModel, saved.defaultThinkingLevel], ["atlas", "low"]);
   await button("Restore previous").click();
   await button("Review changes").click();
   await button("Save changes").click();

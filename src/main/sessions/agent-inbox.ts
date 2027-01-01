@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isBusyStatus } from "@shared/turns";
 import type { AgentDelivery, DeliveryChange, IncomingMessage } from "@shared/collaboration";
 import type { SessionController as Controller } from "./controller";
 
@@ -183,14 +184,14 @@ export class AgentInbox {
 
   dispatch(c: Controller) {
     if (this.sending.has(c) || c.currentDriver === "none" || c.meta.pendingMountChange) return;
-    if (c.status === "running" || c.status === "waiting") {
+    if (isBusyStatus(c.status)) {
       if (this.next(c, "steer")) {
         // Older or unavailable bridges can still deliver once the run ends.
         void c.activeCall("pico_steer_pending", {}, 5000).catch(() => undefined);
       }
       return;
     }
-    if (!["idle", "finished", "interrupted"].includes(c.status) || c.activity().isCompacting) return;
+    if (!["idle", "finished", "interrupted"].includes(c.status)) return;
     const job = this.next(c, "steer") ?? this.next(c, "followUp");
     if (!job) return;
     void this.startTurn(job);

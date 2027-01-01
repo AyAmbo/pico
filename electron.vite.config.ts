@@ -8,7 +8,9 @@ export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()],
     resolve: { alias: shared },
-    build: { rollupOptions: { input: { index: resolve(__dirname, "src/main/index.ts") } } },
+    build: {
+      rollupOptions: { input: { index: resolve(__dirname, "src/main/index.ts"), "metrics-worker": resolve(__dirname, "src/main/sessions/metrics-worker.ts") } },
+    },
   },
   preload: {
     plugins: [externalizeDepsPlugin()],
@@ -19,6 +21,6 @@ export default defineConfig({
     root: resolve(__dirname, "src/renderer"),
     resolve: { alias: shared },
     plugins: [react()],
-    build: { rollupOptions: { input: { index: resolve(__dirname, "src/renderer/index.html") } } },
+    build: { minify: true, rollupOptions: { input: { index: resolve(__dirname, "src/renderer/index.html") } } },
   },
 });

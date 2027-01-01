@@ -152,7 +152,16 @@ export async function prepareSessionFiles(paths: SessionPaths, root: string, res
     // than writing through paths a previous worker might have modified.
     const retired = await mkdtemp(join(paths.dir, ".retired-"));
     try {
-      for (const entry of await readdir(view)) await rename(join(view, entry), join(retired, entry));
+      for (const entry of await readdir(view)) {
+        const path = join(view, entry);
+        // Pi owns these two files inside this session. Keep them in place,
+        // never promote them to the shared profile or a host session.
+        if (entry === "mcp.json" || entry === "mcp-auth.json") {
+          const stat = lstatSync(path, { throwIfNoEntry: false });
+          if (stat?.isFile() && stat.nlink === 1) continue;
+        }
+        await rename(path, join(retired, entry));
+      }
       for (const entry of await readdir(stage)) await rename(join(stage, entry), join(view, entry));
     } finally {
       await rm(retired, { force: true, recursive: true });

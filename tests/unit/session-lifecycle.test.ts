@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync, readdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -53,6 +53,64 @@ function activeSession(idleStopMinutes = 0) {
   });
   return { controller, state, host, start, stop, realStart };
 }
+
+it("only merges inventory written by the current running driver", () => {
+  const root = mkdtempSync(join(tmpdir(), "pico-inventory-"));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  const paths = sessionPaths(root, "s");
+  mkdirSync(paths.state, { recursive: true });
+  const recordInventory = vi.fn();
+  const controller = new SessionController(newSessionMeta("s", "container"), paths, { recordInventory } as unknown as ControllerHost, () => 0);
+  const state = controller as unknown as { driver: string; driverId: string; plan: object; readInventory(): void };
+  state.plan = {};
+  state.driverId = "current";
+  const file = join(paths.state, "inventory.json");
+  writeFileSync(file, JSON.stringify({ driverId: "current", tools: [] }));
+  state.readInventory();
+  expect(recordInventory).not.toHaveBeenCalled();
+  state.driver = "shared";
+  state.readInventory();
+  state.readInventory();
+  expect(recordInventory).toHaveBeenCalledOnce();
+  expect(recordInventory).toHaveBeenCalledWith(state.plan, { driverId: "current", tools: [] });
+  for (const driverId of [undefined, "retired"]) {
+    writeFileSync(file, JSON.stringify({ driverId, tools: [{ name: "mcp__sample__local" }] }));
+    state.readInventory();
+  }
+  expect(recordInventory).toHaveBeenCalledOnce();
+});
+
+describe("compaction status", () => {
+  it("shows manual compaction over a finished turn while keeping pause and input visible", async () => {
+    const { controller, state, host } = activeSession();
+    host.pauseContainer = host.unpauseContainer = vi.fn(async () => true);
+    state.finishRun(false);
+    expect(controller.status).toBe("finished");
+    state.onRpcEvent({ type: "compaction_start", reason: "manual" });
+    expect(controller.summary()).toMatchObject({ status: "compacting", workInProgress: true });
+    await controller.pause();
+    expect(controller.status).toBe("paused");
+    await controller.resume();
+    expect(controller.status).toBe("compacting");
+    state.onRpcEvent({ type: "terminal_dialog", open: true });
+    expect(controller.status).toBe("waiting");
+    state.onRpcEvent({ type: "terminal_dialog", open: false });
+    expect(controller.status).toBe("compacting");
+    state.onRpcEvent({ type: "compaction_end" });
+    expect(controller.summary()).toMatchObject({ status: "finished", workInProgress: false });
+    expect(vi.mocked(host.notify).mock.calls.map(([kind]) => kind)).toEqual(["finished", "waiting"]);
+  });
+
+  it("keeps the session working when automatic compaction hands back to the turn", () => {
+    const { controller, state } = activeSession();
+    state.onRpcEvent({ type: "compaction_start", reason: "overflow" });
+    expect(controller.status).toBe("compacting");
+    state.onRpcEvent({ type: "compaction_end", willRetry: true });
+    expect(controller.status).toBe("running");
+    state.onRpcEvent({ type: "agent_settled" });
+    expect(controller.status).toBe("finished");
+  });
+});
 
 describe("work during display sleep", () => {
   it("only updates the session and sleep request after Podman succeeds", async () => {
@@ -438,6 +496,48 @@ async function disposableSession() {
   return { store, service, remove, stop, dir, paths: sessionPaths(dir, meta.id) };
 }
 
+it("shares only complete timing fits between chats and discards them on a profile switch", async () => {
+  const { service, store, paths, dir } = await disposableSession();
+  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  onTestFinished(() => clock.mockRestore());
+  const row = (i: number) =>
+    JSON.stringify({
+      type: "assistant",
+      provider: "local",
+      model: "test",
+      messageTs: i,
+      requestStart: 10,
+      firstTokenAt: 210 + 10 * i,
+      endAt: 500,
+      usage: { input: 100 * i, cacheWrite: 100, output: 1 },
+    });
+  const file = join(paths.state, "metrics.jsonl");
+  writeFileSync(file, ["bad row", row(1), row(2), row(3), row(4)].join("\n") + "\n");
+  const older = store.save({ ...newSessionMeta("older", "container"), archived: true });
+  const olderFile = join(sessionPaths(dir, older.id).state, "metrics.jsonl");
+  // The fifth sample crosses a read boundary. The last line has not been committed yet.
+  writeFileSync(olderFile, " ".repeat(256 * 1024 - 20) + row(5) + "\n" + row(6));
+  store.save(newSessionMeta("linked", "container"));
+  symlinkSync(file, join(sessionPaths(dir, "linked").state, "metrics.jsonl"));
+  const start = service.chatEstimates();
+  // Even a slow initial scan must not start a second copy when another chat opens.
+  clock.mockReturnValue(31_000);
+  const [first, second] = await Promise.all([start, service.chatEstimates()]);
+  expect(first).toEqual([["local/test", { n: 5, slope: 0.1, intercept: 190, r2: 1 }]]);
+  expect(second).toBe(first);
+  expect([...service.runningControllers()]).toHaveLength(0);
+  writeFileSync(olderFile, row(5) + "\n" + row(6) + "\n");
+  expect(await service.chatEstimates()).toBe(first);
+  clock.mockReturnValue(61_000);
+  expect((await service.chatEstimates())[0]?.[1].n).toBe(6);
+  clock.mockReturnValue(91_000);
+  const pending = service.chatEstimates();
+  await service.setProfile({ id: "other", name: "Other", folder: "other", color: "", createdAt: "" }, join(dir, "other"));
+  expect(await pending).toEqual([]);
+  expect(await service.chatEstimates()).toEqual([]);
+  await service.shutdown();
+});
+
 it.each(["switch", "shutdown"])("invalidates old controller references on %s", async (action) => {
   const { service } = await disposableSession();
   const controller = service.controller("source");
@@ -513,6 +613,38 @@ describe("cancellation during the first pi response", () => {
     gate.resolve();
     await expect(pending).rejects.toThrow("cancelled");
     expect(host.ensureContainer).not.toHaveBeenCalled();
+  });
+  it("cancels the model helper and skips a pending replan when Stop wins during startup", async () => {
+    const { controller, state, host, realStart } = activeSession();
+    state.startDriver = realStart;
+    state.driver = "none";
+    state.busy = false;
+    const entered = barrier(),
+      gate = barrier();
+    const close = vi.fn(async () => {});
+    const start = vi.fn(async () => {
+      entered.resolve();
+      await gate.promise;
+    });
+    host.plan = vi.fn(
+      async () => ({ plan: { runtime: "container", mounts: [], containerName: "worker" }, cmdInput: { container: { network: "none" } } }) as never,
+    );
+    host.writeBridgePolicy = vi.fn();
+    host.ensureContainer = vi.fn();
+    host.offlineModels = () => ({ display: () => ({}) }) as never;
+    host.podmanBin = async () => "podman";
+    host.createModelService = () => ({ start, close }) as never;
+    const pending = controller.ensureRpc();
+    await entered.promise;
+    controller.bumpConfigVersion();
+    const stop = controller.stopRuntime();
+    gate.resolve();
+    await expect(pending).rejects.toThrow("cancelled");
+    await stop;
+    expect(close).toHaveBeenCalled();
+    expect(host.plan).toHaveBeenCalledOnce();
+    expect(start).toHaveBeenCalledOnce();
+    expect(controller.status).toBe("stopped");
   });
   it("does not restore Paused after Stop", async () => {
     const { controller, host } = activeSession();

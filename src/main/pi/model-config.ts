@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { lstatSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import Ajv2020, { type ValidateFunction } from "ajv/dist/2020.js";
+import { createRequire } from "node:module";
+import type { ValidateFunction } from "ajv/dist/2020.js";
 import {
   formatted,
   isObject,
@@ -14,30 +15,21 @@ import {
   type ModelSnapshot,
 } from "@shared/model-config";
 import { writeText } from "../core/json-store";
-import { assertContainedDir, readNoFollow } from "../core/safe-fs";
+import { readConfigFile, readAgentSettings } from "./agent-settings";
 import { profileModels } from "../sessions/model-selection";
 import { modelsVersion } from "./credentials";
 import type { PiModel } from "@shared/types";
 
 const limit = 2_000_000;
 const empty = formatted({ providers: {} });
-function readFile(path: string, maxBytes = limit): string | null {
-  if (!lstatSync(path, { throwIfNoEntry: false })) return null;
-  const r = readNoFollow(path, { maxBytes });
-  if (!r || r.size !== r.data.length) throw new Error("Cannot safely read the entire configuration file. Check its size and permissions.");
-  return r.data.toString("utf8");
-}
-
 function defaultFrom(s: Fields): ModelDefault {
   return typeof s.defaultProvider === "string" && typeof s.defaultModel === "string" ? { provider: s.defaultProvider, model: s.defaultModel } : null;
 }
 
 function readCurrent(dir: string) {
-  const agent = join(dir, "agent");
-  assertContainedDir(agent, dir);
-  const original = readFile(join(agent, "models.json"));
+  const { agent, settings } = readAgentSettings(dir);
+  const original = readConfigFile(join(agent, "models.json"), limit);
   const text = original ?? empty;
-  const settings = parseObject(readFile(join(agent, "settings.json"), 8 * 1024 * 1024) ?? "{}");
   const defaultModel = defaultFrom(settings);
   const revision = createHash("sha256")
     .update(JSON.stringify([original, settings.defaultProvider, settings.defaultModel]))
@@ -67,8 +59,10 @@ export class ModelFiles {
     const path = join(root, "schemas", "models.schema.json");
     if (path === this.cached?.path) return this.cached.validate;
     try {
-      const text = readFile(path);
+      const text = readConfigFile(path, limit);
       if (!text) return;
+      // Load the schema compiler only when a model file needs validation.
+      const { default: Ajv2020 } = createRequire(import.meta.url)("ajv/dist/2020.js") as typeof import("ajv/dist/2020.js");
       const validate = new Ajv2020({ strict: false, allErrors: true, ownProperties: true }).compile(JSON.parse(text));
       this.cached = { path, validate };
       return validate;
@@ -106,7 +100,7 @@ export class ModelFiles {
   }
 
   previous(dir: string): ModelDraft {
-    const file = readFile(backupPath(dir), limit * 3);
+    const file = readConfigFile(backupPath(dir), limit * 3);
     if (!file) throw new Error("No saved backup.");
     const data = parseObject(file);
     if (typeof data.text !== "string") throw new Error("Invalid backup.");

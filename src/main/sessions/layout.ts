@@ -1,5 +1,7 @@
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
+import type { AccessMode, FileRoot } from "@shared/types";
+import { assertContainedDir } from "../core/safe-fs";
 
 export interface SessionPaths {
   dir: string;
@@ -35,6 +37,7 @@ export function ensureSessionDirs(p: SessionPaths): void {
 /** Container-side fixed locations. */
 export const AGENT = {
   workspace: "/workspace",
+  shared: "/shared",
   tools: "/pico/tools",
   attachments: "/pico/attachments",
   grants: "/grants",
@@ -46,6 +49,20 @@ export const AGENT = {
   bridge: "/pico/bridge",
   ext: "/pico/ext",
 } as const;
+
+/** The group ID survives renames. Never use a display name or a path from the renderer. */
+export function groupPath(profileDir: string, groupId: string) {
+  if (!/^[\w-]{1,100}$/.test(groupId)) throw Error("Invalid group ID.");
+  return join(profileDir, "shared", groupId);
+}
+export function groupRoot(profileDir: string, groupId: string, mode: AccessMode): FileRoot {
+  const hostPath = groupPath(profileDir, groupId);
+  for (const dir of [join(profileDir, "shared"), hostPath]) {
+    if (!existsSync(dir)) mkdirSync(dir, { mode: 0o700 });
+    assertContainedDir(dir, profileDir);
+  }
+  return { id: "shared-" + groupId, label: "Shared", agentPath: AGENT.shared, hostPath, mode };
+}
 
 export interface Mount {
   host: string;

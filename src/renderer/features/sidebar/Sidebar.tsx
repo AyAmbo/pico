@@ -25,6 +25,7 @@ import {
   X,
 } from "lucide-react";
 import type { SessionSummary } from "@shared/types";
+import { isBusyStatus } from "@shared/turns";
 import { relativeTime } from "@shared/format";
 import { call, invoke } from "../../lib/api";
 import { deleteViaTrash } from "../../lib/delete";
@@ -120,7 +121,7 @@ export function sessionMenuItems(s: SessionSummary): MenuItem[] {
 function SessionItem({ s, active, snippet }: { s: SessionSummary; active: boolean; snippet?: string }) {
   const navigate = useUi((x) => x.navigate);
   const menu = useMenu();
-  const live = s.status === "unknown" || s.status === "running" || s.status === "waiting" || s.status === "starting";
+  const live = s.status === "unknown" || isBusyStatus(s.status) || s.status === "starting";
   return (
     <div
       className={`s-item${active ? " active" : ""}${s.unread ? " unread" : ""}`}
@@ -290,7 +291,7 @@ export function Sidebar() {
             ? s.status === "waiting" || jobs[s.id] === "approval"
             : filter === "unread"
               ? s.unread
-              : !!s.workInProgress || s.status === "running" || s.status === "starting" || jobs[s.id] === "working"),
+              : !!s.workInProgress || isBusyStatus(s.status) || s.status === "starting" || jobs[s.id] === "working"),
       )
       .filter((s) => match(s) || (!!collaboration && !!groupFor(collaboration, s.id)?.name.toLowerCase().includes(q)));
     return {

@@ -12,9 +12,10 @@ import {
 import { readJsonRaw, writeJson } from "../core/json-store";
 import { signCollaboration } from "../policy/grant-approval";
 import { newId } from "../app/paths";
+import { groupRoot } from "./layout";
 
 // An unsigned import can preserve the visual layout, never its permissions.
-function importedGroups(input: Collaboration["groups"]) {
+function importedGroups(input: Collaboration["groups"]): Collaboration["groups"] {
   const ids = new Set<string>(),
     members = new Set<string>();
   const valid = (id: unknown): id is string => typeof id === "string" && /^[\w-]{1,100}$/.test(id);
@@ -30,6 +31,7 @@ function importedGroups(input: Collaboration["groups"]) {
         color: valid(g.color) ? g.color : "orange",
         collapsed: g.collapsed === true,
         pinned: g.pinned === true,
+        workspace: g.workspace ? { enabled: false, defaultMode: "off" as const, notify: false, access: {} } : undefined,
         members: g.members.filter((id) => valid(id) && !members.has(id) && members.add(id)),
       },
     ];
@@ -79,7 +81,10 @@ function validate(value: Partial<PicoSettings>) {
 export class CollaborationStore {
   private readonly path: string;
   data: Collaboration;
-  constructor(dir: string, profileId: string) {
+  constructor(
+    private readonly dir: string,
+    profileId: string,
+  ) {
     this.path = join(dir, "collaboration.json");
     const saved = readJsonRaw<{ data: Collaboration; signature: string }>(this.path);
     this.data = { profileId, groups: [], defaults: { ...PICO_DEFAULTS }, overrides: {}, audit: [] };
@@ -131,7 +136,11 @@ export class CollaborationStore {
     } else if (change.kind === "resume") {
       const id = change.sessionId;
       d.overrides = { ...d.overrides, [id]: { ...(Object.hasOwn(d.overrides, id) ? d.overrides[id] : {}), paused: false } };
-    } else d.groups = moveGroup(d.groups, change, newId());
+    } else {
+      d.groups = moveGroup(d.groups, change, newId());
+      const target = change.kind === "create" ? d.groups.at(-1) : d.groups.find((g) => g.id === change.id);
+      if (target?.workspace?.enabled && (change.kind === "create" || (change.kind === "group" && change.patch.workspace))) groupRoot(this.dir, target.id, "rw");
+    }
     this.save(d);
     return this.data;
   }
@@ -141,7 +150,10 @@ export class CollaborationStore {
   forget(id: string) {
     const d = structuredClone(this.data);
     delete d.overrides[id];
-    for (const group of d.groups) group.members = group.members.filter((m) => m !== id);
+    for (const group of d.groups) {
+      group.members = group.members.filter((m) => m !== id);
+      if (group.workspace) delete group.workspace.access[id];
+    }
     for (const p of [d.defaults, ...Object.values(d.overrides)]) if (p.rules) p.rules = p.rules.filter((r) => r.target !== "session:" + id);
     this.save(d);
   }

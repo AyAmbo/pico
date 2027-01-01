@@ -172,3 +172,30 @@ it("rechecks Stop between the ownership lookup and the removal request", async (
   await expect(runtime.ensure(plan, undefined, () => current)).rejects.toThrow(/cancelled/);
   expect(exec).not.toHaveBeenCalled();
 });
+
+it("inspects identity and limits together, then verifies a changed limit on the same ID", async () => {
+  const podman = new Podman();
+  const runtime = new ContainerRuntime(podman, "owner");
+  const plan = { containerName: "worker", configHash: "hash", limits: { cpus: 1, memoryMb: null, pidsLimit: 200 }, runArgs: [] } as unknown as LaunchPlan;
+  const calls: string[][] = [];
+  let quota = 100000;
+  vi.spyOn(podman, "exec").mockImplementation(async (args) => {
+    calls.push(args);
+    const limits = "100000 " + quota + " 0 200";
+    if (args[0] === "update") quota = 100000;
+    const stdout = args[0] !== "inspect" ? "" : "running|hash|base|owner|id||pasta|" + limits;
+    return { code: 0, stdout, stderr: "", timedOut: false };
+  });
+  vi.spyOn(podman, "waitReady").mockResolvedValue(true);
+  await runtime.ensure(plan);
+  expect(calls.map((c) => c[0])).toEqual(["inspect"]);
+  expect(calls[0]?.join(" ")).toContain("CpuQuota");
+  calls.length = 0;
+  quota = 50000;
+  await runtime.ensure(plan);
+  expect(calls.map((c) => [c[0], c.at(-1)])).toEqual([
+    ["inspect", "worker"],
+    ["update", "id"],
+    ["inspect", "id"],
+  ]);
+});

@@ -1,0 +1,23 @@
+{
+  "theme": "light",
+  "hardwareAcceleration": true,
+  "lightShade": 0,
+  "darkShade": 0,
+  "uiScale": 1,
+  "chatFontSize": 16,
+  "activeProfileId": "p1personal",
+  "sidebarCollapsed": false,
+  "sidebarWidth": 288,
+  "archivedExpanded": false,
+  "cleanupByProfile": {},
+  "allowHostSessions": false,
+  "notifyOnFinish": true,
+  "keepAwake": "ac",
+  "chatDisplay": "standard",
+  "networkBackend": "auto",
+  "customPiPath": null,
+  "window": {
+    "width": 1120,
+    "height": 800
+  }
+}

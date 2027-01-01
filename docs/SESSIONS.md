@@ -67,17 +67,36 @@ See [workspace review and drafts](WORKSPACE.md) for file links, quotes, stashing
 
 ## Reading long conversations
 
-**Standard** shows the current turn as it happens. Finished work folds into a line between your prompt and the answer. Click it to see intermediate messages and tool calls. Click a tool to inspect its output. Errors and branch choices stay visible.
+Choose a view at the top right of Chat. The preference applies across sessions. Switching keeps you on the same turn and leaves the transcript and model context intact.
+
+- **Compact** folds earlier steps while the agent works. The current step stays visible.
+- **Standard** shows each step as it happens and folds the work when the turn ends.
+- **Detailed** keeps every step visible. Click a tool to inspect its output.
+
+Click a folded line to see the intermediate messages and tool calls. Errors, unfinished tools and branch choices stay visible. Work after a summary and new requests from other agents get their own fold, so you can still see the previous answer. A steering message stays in the current turn.
 
 **Preparing** means the model is still composing a tool call. When the provider streams the input, Chat shows the tool name, path when available and a live preview of recent code or command lines. Click the header to collapse or reopen it. The preview can change before execution. Any required approval still comes before the tool runs.
 
-Open a thinking block to pause automatic scrolling. It stays expanded and keeps your place as a tool starts or the turn finishes. Use **Jump to latest** to follow new output again.
-
-Use the menu at the top right of Chat for **Compact** (also fold earlier steps during a run) or **Detailed** (show each step). The display preference applies across sessions. Changing the view leaves the transcript and model context intact.
+Open a thinking block to pause automatic scrolling. It stays expanded and keeps your place as a tool starts or the turn finishes. Closing the last open thought or tool lets the view fold those steps again. A group you expanded yourself stays open until you close it. Use **Jump to latest** to follow new output again.
 
 Chat initially shows up to 24 recent prompts since the latest compaction. Select **Load earlier messages** at the top for another page. The prompt counter opens a list that searches the full text of every prompt on the active branch. Long matches show the words around your search term. The marks on the right preview prompts on hover and jump on click. Long histories show a sample of marks. Use the list for any prompt. Chat keeps your place, draft and expanded turns when you visit Terminal.
 
 **Working** counts active time. Thinking, tools and compaction have their own timers. Pauses and input waits are shown separately. After 15 seconds of quiet, the timer shows how long ago activity was observed.
+
+## Automatic compaction
+
+Click **% ctx** below the Chat input or open **Settings → Sessions → Automatic compaction**. Pi summarizes older messages to make room for new work. The original conversation stays in your session history.
+
+The sidebar and session header show the animated working icon and **Compacting** while pi prepares the summary. If pi resumes the turn, the label changes to **Working** until the turn finishes.
+
+Automatic compaction is on by default. Under **Token settings**, adjust how much space pi leaves for new work and how much recent history stays in full.
+
+- **Reserved tokens** defaults to 16,384. On a model with a 131,072-token context, pi starts compacting above 114,688 tokens. Increase the reserve if you often work with screenshots or large tool results.
+- **Recent tokens to keep** defaults to about 20,000. A smaller value gives the summary more room. Very small values can cause even the latest request to be summarized. Keep the two settings together below the context size of the models you use.
+
+**Save compaction settings** updates the active profile and running sessions. Stopped sessions pick up changes when started. If a running session cannot update immediately, pico tells you. Model-specific token settings in the profile’s `agent/settings.json` still take priority.
+
+If a request fills the window before the next check, pi can summarize and retry the interrupted turn once. A rate limit follows the provider retry settings instead. If the summary fails or the request still does not fit, try `/compact`, send a smaller request or switch to a model with more context. Manual compaction remains available with automatic compaction off.
 
 ## Images and history
 

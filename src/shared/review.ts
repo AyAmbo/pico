@@ -1,5 +1,6 @@
 import type { FileRoot } from "./types";
 import type { RenderItem } from "./chat-model";
+import { startsTurn } from "./turns";
 
 export interface FileTarget {
   root: FileRoot;
@@ -72,7 +73,7 @@ export function reportedEdits(items: RenderItem[]) {
     paths = new Set();
   }
   for (const item of items) {
-    if (item.kind === "user" || item.kind === "compaction" || item.kind === "branchSummary") flush();
+    if (startsTurn(item)) flush();
     if (item.kind !== "assistant") continue;
     last = item.key;
     if (!Array.isArray(item.message.content)) continue;

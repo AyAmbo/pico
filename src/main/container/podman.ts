@@ -32,6 +32,7 @@ export interface PodmanState {
   id?: string;
   networkFor?: string;
   networkMode?: string;
+  limits?: [period: number, quota: number, memory: number, pids: number];
 }
 
 function containerState(state: string): ContainerState {
@@ -110,10 +111,14 @@ export class Podman {
     return r.code === 0;
   }
 
-  async state(name: string, includeStoppedAt = false): Promise<PodmanState> {
+  async state(name: string, detail?: "stoppedAt" | "limits"): Promise<PodmanState> {
     const fmt =
       '{{.State.Status}}|{{index .Config.Labels "pico.hash"}}|{{.ImageName}}|{{index .Config.Labels "pico.root"}}|{{.Id}}|{{index .Config.Labels "pico.network-for"}}|{{.HostConfig.NetworkMode}}' +
-      (includeStoppedAt ? "|{{.State.FinishedAt.Unix}}|{{.Created.Unix}}|{{.State.StartedAt.Unix}}" : "");
+      (detail === "limits"
+        ? "|{{.HostConfig.CpuPeriod}} {{.HostConfig.CpuQuota}} {{.HostConfig.Memory}} {{.HostConfig.PidsLimit}}"
+        : detail === "stoppedAt"
+          ? "|{{.State.FinishedAt.Unix}}|{{.Created.Unix}}|{{.State.StartedAt.Unix}}"
+          : "");
     const r = await this.exec(["inspect", "--type", "container", "--format", fmt, name], {
       timeoutMs: 15_000,
     });
@@ -124,6 +129,11 @@ export class Podman {
     }
     const [status = "", hash = "", image = "", owner = "", id = "", networkFor, networkMode, finished, created, started] = r.stdout.trim().split("|");
     const state = containerState(status);
+    if (detail === "limits") {
+      const values = finished?.trim().split(/\s+/).map(Number);
+      if (values?.length !== 4 || !values.every(Number.isFinite)) throw new Error("Cannot verify current resource limits.");
+      return { state, hash, image, owner, id, networkFor, networkMode, limits: values as PodmanState["limits"] };
+    }
     const stoppedAt = state === "exited" ? Number(finished) : state === "created" && Number(started) <= 0 ? Number(created) : NaN;
     return { state, hash, image, owner, id, networkFor, networkMode, stoppedAt: stoppedAt > 0 ? stoppedAt * 1000 : undefined };
   }

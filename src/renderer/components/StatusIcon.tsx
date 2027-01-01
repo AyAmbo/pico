@@ -7,6 +7,7 @@ const LABELS: Record<SessionStatus, string> = {
   starting: "Starting",
   idle: "Ready",
   running: "Working",
+  compacting: "Compacting",
   waiting: "Needs input",
   paused: "Paused",
   finished: "Finished",
@@ -22,6 +23,7 @@ export function statusLabel(s: SessionStatus): string {
 export function StatusIcon({ status, unread, size = 16 }: { status: SessionStatus; unread?: boolean; size?: number }) {
   const common = { width: size, height: size, viewBox: "0 0 16 16", "aria-label": LABELS[status], role: "img" as const };
   switch (status) {
+    case "compacting":
     case "running":
       return (
         <svg {...common} className="si si-running">

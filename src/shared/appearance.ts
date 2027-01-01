@@ -93,6 +93,7 @@ export const commands = {
   providers: ["Manage providers", ""],
   templates: ["Container templates", ""],
   skills: ["Manage skills", ""],
+  mcp: ["Manage MCP servers", ""],
   files: ["Session files", ""],
   permissions: ["Session permissions", ""],
   container: ["Session container", ""],

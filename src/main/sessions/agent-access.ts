@@ -5,17 +5,20 @@ import {
   peerDecision,
   enabledTools,
   effectivePico,
+  changesGroupAccess,
+  sharedWorkspace,
   type PeerAction,
   type PicoChange,
 } from "@shared/collaboration";
+import { selectedMcp, mcpKey } from "../pi/mcp";
 import { isTcpPort } from "@shared/ports";
 import { AgentInbox, type StopReason } from "./agent-inbox";
 import { join } from "node:path";
 import { logger } from "../core/log";
 import { guidePrompt } from "./guide";
-import { AGENT } from "./layout";
+import { AGENT, groupPath, groupRoot } from "./layout";
 import { BUILTINS, packageList, parseDraft } from "@shared/templates";
-import type { Decision, SessionSummary } from "@shared/types";
+import type { Decision, SessionMeta, SessionSummary } from "@shared/types";
 import { TemplateStore } from "../container/templates";
 import type { SessionController as Controller } from "./controller";
 import type { SessionService, SessionServiceDeps } from "./session-service";
@@ -24,7 +27,7 @@ import { scopesFor } from "../policy/grant-approval";
 
 type Args = Record<string, unknown>;
 type Job = { from: Controller; to: Controller; kind: string; run: () => Promise<unknown>; check: () => boolean };
-const ready = (c: Controller) => ["idle", "finished", "interrupted"].includes(c.status) && !c.meta.pendingMountChange && !c.activity().isCompacting;
+const ready = (c: Controller) => ["idle", "finished", "interrupted"].includes(c.status) && !c.meta.pendingMountChange;
 const text = (v: unknown, n = 256) => {
   if (typeof v !== "string" || !v.trim() || v.length > n || v.includes("\0")) throw Error("Invalid text or identifier.");
   return v.trim();
@@ -71,11 +74,23 @@ export class AgentAccess {
   snapshot() {
     return { ...this.store.data, inbox: this.inbox.snapshot() };
   }
+  sharedRoot(meta: SessionMeta) {
+    const grant = sharedWorkspace(this.store.data, meta);
+    return grant && groupRoot(this.dir, grant.id, grant.mode);
+  }
+  /** While a new mount is pending, only describe access the current worker actually has. */
+  mountedShared(meta: SessionMeta, mounts: { host: string; agent: string; mode: string }[]) {
+    const grant = sharedWorkspace(this.store.data, meta);
+    const mount = mounts.find((m) => m.agent === AGENT.shared);
+    if (!grant || mount?.host !== groupPath(this.dir, grant.id)) return;
+    return { ...grant, mode: mount.mode === "rw" ? grant.mode : ("ro" as const) };
+  }
   preview(id: string | null, reminderOnly = false) {
     const c = id ? this.sessions.controller(id) : null;
     const settings = c ? this.store.settings(c.meta.id) : this.store.data.defaults;
     const container = c?.meta.runtime !== "host";
     const template = c ? c.meta.template : new TemplateStore(this.dir).get();
+    const shared = c && sharedWorkspace(this.store.data, c.meta);
     const reminder = guidePrompt(
       settings,
       this.d.policy.containerEffective(this.dir, c?.meta ?? null),
@@ -83,6 +98,7 @@ export class AgentAccess {
       container,
       template,
       c?.meta.rememberedApt,
+      shared?.notify ? shared.mode : undefined,
     );
     if (reminderOnly) return reminder;
     return [reminder, settings.instructionsPaused ? "" : settings.instructions].filter(Boolean).join("\n");
@@ -95,25 +111,27 @@ export class AgentAccess {
       if (!entry || !undo || entry.at !== change.at || this.cfg(c).idleStopMinutes !== undo.to) throw Error("Idle settings have changed since that request.");
       this.sessions.saveIdle(c, undo.from);
       this.record(c, "idle", "User restored idle timeout to " + undo.from + " min", c);
-      return this.store.data;
+      return;
     }
-    if (change.kind === "moveMany") {
+    if (change.kind === "moveMany" || change.kind === "move" || (change.kind === "create" && change.sessionId)) {
       const known = new Set(this.sessions.list().map((x) => x.id));
-      if (!Array.isArray(change.sessionIds) || !change.sessionIds.length || change.sessionIds.some((x) => !known.has(x)))
-        throw Error("Session no longer available.");
+      const ids = change.kind === "moveMany" ? change.sessionIds : [change.sessionId!];
+      if (!Array.isArray(ids) || !ids.length || ids.some((x) => !known.has(x))) throw Error("Session no longer available.");
     }
-    const before = this.store.data,
-      data = this.store.edit(change);
+    const before = this.store.data;
+    const groupAccess = changesGroupAccess(change);
+    this.store.edit(change);
     if (change.kind === "resume") this.counts.delete(change.sessionId);
-    if (
-      change.kind === "policy" ||
-      change.kind === "resume" ||
-      change.kind === "remove" ||
-      change.kind === "move" ||
-      change.kind === "moveMany" ||
-      change.kind === "create"
-    ) {
+    if (change.kind === "policy" || change.kind === "resume" || groupAccess) {
       for (const c of this.sessions.runningControllers()) {
+        if (change.kind === "group") {
+          // Changing the default for future members or the reminder alone
+          // must not dismiss a pending permission request.
+          const previous = sharedWorkspace(before, c.meta),
+            next = sharedWorkspace(this.store.data, c.meta);
+          if (previous?.mode !== next?.mode) c.revokeDecisions();
+          continue;
+        }
         const previous = effectivePico(before, c.meta.id),
           next = this.store.settings(c.meta.id);
         if (
@@ -130,7 +148,7 @@ export class AgentAccess {
       this.recheck();
     }
     this.changed();
-    return data;
+    if (groupAccess) return this.sessions.applyWorkspaceChanges(before, this.store.data);
   }
   private live(c: Controller) {
     return this.sessions.isCurrent(c) && !c.meta.archived && this.sessions.access === this;
@@ -211,7 +229,15 @@ export class AgentAccess {
       .map((g) => [g.canonical ?? g.hostPath, g.mode])
       .sort();
     const { idleStopMinutes, cpus, pidsLimit, memoryMb, ...network } = this.cfg(c);
-    return JSON.stringify([c.meta.runtime, c.meta.modelPrimary, c.meta.modelAccess, { ...p, grants }, c.meta.runtime === "container" ? network : null]);
+    const shared = sharedWorkspace(this.store.data, c.meta);
+    return JSON.stringify([
+      c.meta.runtime,
+      c.meta.modelPrimary,
+      c.meta.modelAccess,
+      { ...p, grants, mcp: mcpKey(selectedMcp(this.dir, c.meta, p, this.d.resources.get(this.dir))) },
+      shared && [shared.id, shared.mode],
+      c.meta.runtime === "container" ? network : null,
+    ]);
   }
   private authority(id: string, peers: string[]) {
     const s = this.store.settings(id);
@@ -358,7 +384,7 @@ export class AgentAccess {
       const access = () => this.messageAccess(source, dest, steer);
       const initial = access();
       if ("denied" in initial) throw Error("Cannot send · " + initial.denied);
-      const active = () => dest.currentDriver !== "none" && ["running", "waiting", "finished", "idle", "interrupted"].includes(dest.status);
+      const active = () => dest.currentDriver !== "none" && ["running", "compacting", "waiting", "finished", "idle", "interrupted"].includes(dest.status);
       if (!active()) {
         this.record(source, "send", "Not delivered · destination inactive", dest);
         throw Error("Destination inactive. The user can start or resume it in pico.");
@@ -383,12 +409,14 @@ export class AgentAccess {
       if (!allowed()) throw Error(denied);
       const cfg = this.cfg(source),
         policy = this.d.policy.effective(this.dir, source.meta);
+      const shared = this.mountedShared(source.meta, source.appliedMounts() ?? []);
       this.record(source, "info", "Session details");
       return {
         id,
         runtime: source.meta.runtime,
         workspace: source.meta.runtime === "container" ? "/workspace" : source.paths.workspace,
         workspaceMode: policy.workspaceMode,
+        shared: shared && { path: AGENT.shared, mode: shared.mode },
         linked: this.d.policy
           .activeGrants(policy, scopesFor(this.store.data.profileId, id))
           .map((g) => ({ path: source.meta.runtime === "container" ? "/grants/" + g.name : g.hostPath, mode: g.mode })),

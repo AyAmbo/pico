@@ -1,7 +1,10 @@
 import { normalizePair } from "@shared/appearance";
 import { MAX_LINKS_PER_CHECK } from "@shared/review";
 import { SkillLibrary } from "../pi/skill-library";
+import { McpLibrary, sanitizeStatus } from "../pi/mcp";
 import { probeModels } from "../pi/model-probe";
+import { readCompaction, saveCompaction } from "../pi/agent-settings";
+import { withProfileSettingsLock } from "../pi/credentials";
 import { fields, stringValue, parseModels } from "@shared/model-config";
 import { TemplateStore, readTemplateFile } from "../container/templates";
 import { parseDraft } from "@shared/templates";
@@ -13,7 +16,7 @@ import type { WindowManager } from "../app/window-manager";
 import { existsSync, realpathSync } from "node:fs";
 import { dirname } from "node:path";
 import { isInside } from "../core/safe-fs";
-import { IPC_REQUEST_CHANNELS, type CommandResult, type IpcPayload, type IpcRequestChannel, type IpcResult } from "@shared/ipc";
+import { IPC_REQUEST_CHANNELS, type CommandResult, type FileScope, type IpcPayload, type IpcRequestChannel, type IpcResult } from "@shared/ipc";
 import type { ExtensionUiResponse, ImageContent } from "@shared/types";
 import { importWireGuard, listWireGuard } from "../container/wireguard";
 import { logger } from "../core/log";
@@ -97,11 +100,21 @@ export function registerIpc(s: Services, windows: WindowManager, ready: Promise<
     if (sess().activeProfile?.id !== id(profileId, "profileId")) throw new Error("Active profile changed.");
     return profileDir();
   };
+  const saveSettings = async <T>(profileId: string, save: (dir: string) => T) => {
+    const dir = checkedProfileDir(profileId);
+    const result = await withProfileSettingsLock(dir, () => {
+      if (checkedProfileDir(profileId) !== dir) throw new Error("Active profile changed.");
+      return save(dir);
+    });
+    checkedProfileDir(profileId);
+    return result;
+  };
   const access = (profileId?: string) => {
     const a = sess().access;
     if (!a || (profileId !== undefined && a.store.data.profileId !== profileId)) throw Error("Active profile changed.");
     return a;
   };
+  const fileScope = (p: FileScope) => ("sessionId" in p ? id(p.sessionId) : { profileId: id(p.profileId), groupId: id(p.groupId) });
   const templates = () => new TemplateStore(profileDir());
   const task = (taskId: string, title: string, fn: (log: (line: string) => void) => Promise<CommandResult>) => s.runTask(taskId, title, fn);
 
@@ -145,14 +158,24 @@ export function registerIpc(s: Services, windows: WindowManager, ready: Promise<
     "profiles:reveal": (p) => {
       void shell.openPath(s.profiles.dir(id(p.id)));
     },
+    "profiles:compaction": (p) => readCompaction(checkedProfileDir(p.profileId)),
+    "profiles:setCompaction": async (p) => {
+      const settings = await saveSettings(p.profileId, (dir) => saveCompaction(dir, p.settings));
+      // Stopped sessions read the profile at launch. Never start, resume or
+      // interrupt a session just to update a preference.
+      const active = [...sess().runningControllers()].filter((c) => c.currentDriver === "shared" || c.status === "starting");
+      const results = await Promise.allSettled(active.map((c) => c.activeCall("set_compaction_settings", { settings }, 5000)));
+      return { deferred: results.filter((r) => r.status === "rejected").length };
+    },
 
     "pico:get": () => access().snapshot(),
     "pico:delivery": (p) => access(id(p.profileId)).inbox.change(id(p.sessionId), str(p.deliveryId, "delivery ID", 64), p.change),
     "pico:reminder": (p) => access(id(p.profileId)).preview(p.sessionId ? id(p.sessionId) : null, true),
     "pico:preview": (p) => access(id(p.profileId)).preview(p.sessionId ? id(p.sessionId) : null),
-    "pico:change": (p) => {
+    "pico:change": async (p) => {
       const current = access(id(p.profileId));
-      current.edit(p.change);
+      await current.edit(p.change);
+      if (current !== access(p.profileId)) throw Error("Active profile changed.");
       return current.snapshot();
     },
     "side:activity": (p) => s.side.activity(sess().controller(id(p.sessionId)), p.sample === true),
@@ -247,6 +270,32 @@ export function registerIpc(s: Services, windows: WindowManager, ready: Promise<
       sess()
         .controller(id(p.sessionId))
         .respondUi(str(p.requestId, "requestId", 200), obj(p.response) as ExtensionUiResponse),
+    "mcp:list": (p) => new McpLibrary(checkedProfileDir(p.profileId)).list(),
+    "mcp:change": async (p) => {
+      const entries = new McpLibrary(checkedProfileDir(p.profileId)).change(p.action);
+      await sess().mcpChanged();
+      checkedProfileDir(p.profileId);
+      return entries;
+    },
+    "mcp:export": async (p) => {
+      const doc = new McpLibrary(checkedProfileDir(p.profileId)).export(id(p.id));
+      const r = await dialog.showSaveDialog({
+        title: "Export MCP server without credentials",
+        defaultPath: Object.keys(doc.mcpServers)[0] + ".json",
+        filters: [{ name: "MCP configuration", extensions: ["json"] }],
+      });
+      if (r.canceled || !r.filePath) return false;
+      checkedProfileDir(p.profileId);
+      writeJson(r.filePath, doc, 0o600);
+      return true;
+    },
+    "mcp:status": async (p) => {
+      checkedProfileDir(p.profileId);
+      const c = sess().controller(id(p.sessionId));
+      if (c.currentDriver === "none") return null;
+      const reconnect = p.reconnect ? id(p.reconnect, "server") : undefined;
+      return sanitizeStatus(await c.mcpStatus(reconnect));
+    },
     "session:mcp": async (p) => {
       const c = sess().controller(id(p.sessionId));
       if (c.currentDriver === "none") return [];
@@ -363,18 +412,18 @@ export function registerIpc(s: Services, windows: WindowManager, ready: Promise<
         .terminalInput(id(p.viewId), str(p.data, "data", 1000000)),
     "terminal:resize": (p) => sess().controller(id(p.sessionId)).terminalResize(id(p.viewId), Number(p.cols), Number(p.rows)),
 
-    "files:roots": (p) => s.fileRoots(id(p.sessionId)),
+    "files:roots": (p) => s.fileRoots(fileScope(p)),
     "files:references": async (p) => {
       const profile = checkedProfileDir(p.profileId);
       if (!Array.isArray(p.paths) || p.paths.length > MAX_LINKS_PER_CHECK) throw Error("Invalid file references.");
-      const roots = s.fileRoots(id(p.sessionId));
+      const roots = s.fileRoots(fileScope(p));
       const links = await Promise.all(p.paths.map((path) => s.files.reference(roots, str(path, "path", 4000))));
       if (profile !== checkedProfileDir(p.profileId)) throw Error("Active profile changed.");
       return links;
     },
-    "files:list": async (p) => s.files.list(await s.fileRoot(id(p.sessionId), id(p.rootId, "rootId")), str(p.rel, "rel", 4000)),
+    "files:list": async (p) => s.files.list(await s.fileRoot(fileScope(p), id(p.rootId, "rootId")), str(p.rel, "rel", 4000)),
     "files:edit": async (p) => {
-      const sid = id(p.sessionId),
+      const sid = fileScope(p),
         rid = id(p.rootId),
         root = await s.fileRoot(sid, rid),
         text = str(p.text, "text", 524288);
@@ -384,7 +433,7 @@ export function registerIpc(s: Services, windows: WindowManager, ready: Promise<
       });
     },
     "files:checkout": async (p) => {
-      const sid = id(p.sessionId),
+      const sid = fileScope(p),
         root = await s.fileRoot(sid, id(p.rootId));
       const writers: string[] = [];
       if (root.mode === "rw" && root.id !== "workspace")
@@ -407,11 +456,11 @@ export function registerIpc(s: Services, windows: WindowManager, ready: Promise<
         }
       return { git: root.file ? null : await checkout(s.files, root), writers };
     },
-    "files:read": async (p) => s.files.read(await s.fileRoot(id(p.sessionId), id(p.rootId, "rootId")), str(p.rel, "rel", 4000), { previewImages: true }),
+    "files:read": async (p) => s.files.read(await s.fileRoot(fileScope(p), id(p.rootId, "rootId")), str(p.rel, "rel", 4000), { previewImages: true }),
     "files:upload": async (p) => {
       if (!Array.isArray(p.sources)) throw new Error("Invalid sources");
       const names = await s.files.upload(
-        await s.fileRoot(id(p.sessionId), id(p.rootId, "rootId")),
+        await s.fileRoot(fileScope(p), id(p.rootId, "rootId")),
         str(p.rel, "rel", 4000),
         p.sources.map((x) => s.validateUploadSource(str(x, "source", 4000))),
         [s.dataDirReal()],
@@ -419,21 +468,21 @@ export function registerIpc(s: Services, windows: WindowManager, ready: Promise<
       return { ok: true, names };
     },
     "files:delete": async (p) => {
-      await s.files.remove(await s.fileRoot(id(p.sessionId), id(p.rootId, "rootId")), str(p.rel, "rel", 4000));
+      await s.files.remove(await s.fileRoot(fileScope(p), id(p.rootId, "rootId")), str(p.rel, "rel", 4000));
       return { ok: true };
     },
     "files:mkdir": async (p) => {
-      await s.files.mkdir(await s.fileRoot(id(p.sessionId), id(p.rootId, "rootId")), str(p.rel, "rel", 4000));
+      await s.files.mkdir(await s.fileRoot(fileScope(p), id(p.rootId, "rootId")), str(p.rel, "rel", 4000));
       return { ok: true };
     },
     "files:saveAs": async (p) =>
       s.saveFileAs(
-        await s.fileRoot(id(p.sessionId), id(p.rootId, "rootId")),
+        await s.fileRoot(fileScope(p), id(p.rootId, "rootId")),
         str(p.rel, "rel", 4000),
         p.draft === undefined ? undefined : str(p.draft, "draft", 2_000_000),
       ),
     "files:reveal": async (p) => {
-      const root = await s.fileRoot(id(p.sessionId), id(p.rootId, "rootId"));
+      const root = await s.fileRoot(fileScope(p), id(p.rootId, "rootId"));
       shell.showItemInFolder(await s.files.resolveInside(root, str(p.rel, "rel", 4000)));
     },
     "files:complete": async (p) => s.files.complete(s.fileRoots(id(p.sessionId)), str(p.prefix, "prefix", 500)),
@@ -519,6 +568,7 @@ export function registerIpc(s: Services, windows: WindowManager, ready: Promise<
       return sessionId ? sess().setOverride(sessionId, { ...next.override, skills }) : sess().setDefaults({ skills });
     },
     "policy:get": (p) => sess().permissionTree(p.sessionId ? id(p.sessionId) : null),
+    "policy:edit": (p) => sess().editPermission(p.sessionId === null ? null : id(p.sessionId), p.edit),
     "policy:setDefault": (p) => sess().setDefaults(obj(p.patch)),
     "policy:setOverride": (p) => sess().setOverride(id(p.sessionId), obj(p.override)),
     "policy:rescan": async () => {
@@ -645,11 +695,8 @@ export function registerIpc(s: Services, windows: WindowManager, ready: Promise<
       const dir = checkedProfileDir(p.profileId);
       const selection = p.defaultModel;
       const defaultModel = selection === null ? null : { provider: token(selection.provider, "provider"), model: str(selection.model, "model", 300) };
-      const changed = s.providers.files.save(
-        dir,
-        str(p.revision, "revision"),
-        { text: str(p.text, "models.json", 2_000_000), defaultModel },
-        p.reformat === true,
+      const changed = await saveSettings(p.profileId, (dir) =>
+        s.providers.files.save(dir, str(p.revision, "revision"), { text: str(p.text, "models.json", 2_000_000), defaultModel }, p.reformat === true),
       );
       await s.sessions.applyContainerConfigToRunning();
       checkedProfileDir(p.profileId);
@@ -678,11 +725,12 @@ export function registerIpc(s: Services, windows: WindowManager, ready: Promise<
       return result;
     },
 
-    "metrics:query": (p) => ({
-      records: sess()
-        .allMetrics(p?.sessionId ? id(p.sessionId) : undefined)
-        .filter((r) => !p?.sinceMs || (r.type === "assistant" ? r.endAt : r.at) >= (p.sinceMs ?? 0)),
-    }),
+    "metrics:estimates": () => sess().chatEstimates(),
+    "metrics:query": (p) =>
+      sess().metricsReport({
+        provider: typeof p?.provider === "string" ? p.provider : undefined,
+        sinceMs: Number.isFinite(p?.sinceMs) ? p.sinceMs : undefined,
+      }),
 
     "login:write": (p) => s.loginWrite(str(p.data, "data", 100_000)),
     "login:resize": (p) => s.loginResize(Number(p.cols), Number(p.rows)),

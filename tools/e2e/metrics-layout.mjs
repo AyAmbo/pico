@@ -1,11 +1,11 @@
 // Exercise both metrics views with real, on-disk records. No model requests are sent.
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { launch, prepareDataDir, sleep, testInstallation } from "./harness.mjs";
+import { checkBehavior, launch, prepareDataDir, sleep, testInstallation } from "./harness.mjs";
 
 const installation = testInstallation();
-prepareDataDir(installation.data, { mockUrl: process.env.MOCK_URL });
+prepareDataDir(installation.data, { mockUrl: process.env.MOCK_URL, extraProfiles: ["Empty"] });
 const dir = join(installation.data, "profiles/personal/sessions/metricsdemo");
 mkdirSync(join(dir, "state"), { recursive: true });
 writeFileSync(join(dir, "session.json"), JSON.stringify({ id: "metricsdemo", title: "Image analysis", runtime: "host" }));
@@ -120,6 +120,59 @@ try {
   await check("provider");
   await view(1280, 920, 2, "dark");
   await check("provider-zoom");
+
+  // A large profile keeps every answer and tooltip without thousands of DOM nodes.
+  const dense = Array.from({ length: 4000 }, (_, i) =>
+    JSON.stringify({
+      ...rows[0],
+      provider: "dense",
+      model: "timing",
+      requestStart: now - 1000 - i,
+      firstTokenAt: now - 800 - i + 200 * (i % 3),
+      endAt: now - 50 - i,
+      usage: { input: 100 + 100 * (i % 3), output: 50 },
+    }),
+  );
+  appendFileSync(join(dir, "state/metrics.jsonl"), dense.join("\n") + "\n");
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await page.waitForFunction(() => [...document.querySelectorAll('select[aria-label="Provider"] option')].some((option) => option.value === "dense"));
+  await page.getByLabel("Provider", { exact: true }).selectOption("dense");
+  const table = page.locator(".model-comparison tbody");
+  await table.getByText("dense/timing").waitFor();
+  assert.equal(await table.locator("td").nth(1).innerText(), "4000");
+  const chart = page.locator(".metrics-charts .viz").first();
+  await chart.scrollIntoViewIfNeeded();
+  await sleep(250);
+  checkBehavior("metrics-dense", (await chart.locator("*").count()) < 1000, true);
+  const mark = chart.locator(".viz-dot").first();
+  await mark.hover({ timeout: 3000 });
+  await chart.locator(".viz-tip").getByText("dense/timing").waitFor({ timeout: 3000 });
+  assert.match(await chart.locator(".viz-tip").innerText(), /TTFT: 400 ms/);
+  await sleep(100);
+  await shot("dense-series");
+  await page.getByRole("radio", { name: "Read", exact: true }).click();
+  await page.getByRole("heading", { name: "Read speed per answer" }).waitFor();
+  assert.equal(await table.locator("td").nth(1).innerText(), "4000");
+  // The chosen provider disappears after replacing and truncating its log.
+  const log = join(dir, "state/metrics.jsonl");
+  const replace = async (name) => {
+    writeFileSync(log, JSON.stringify({ ...rows[0], model: name }) + "\n");
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await table.getByText("studio/" + name).waitFor({ timeout: 3000 });
+  };
+  await replace("model-a");
+  await replace("model-b");
+  assert.equal(await page.getByLabel("Provider", { exact: true }).inputValue(), "");
+  // Reuse the same desktop process. The second profile must have a fresh worker.
+  const profileCount = (id) =>
+    page.evaluate(async (id) => {
+      await window.pico.invoke("profiles:activate", { id });
+      const result = await window.pico.invoke("metrics:query", {});
+      return result.count ?? result.records.length;
+    }, id);
+  assert.equal(await profileCount("p2empty"), 0);
+  assert.equal(await profileCount("p1personal"), 3);
+  console.log("Metrics refreshed after same-size changes and profile switches.");
 } finally {
   await installation.cleanup(app);
 }

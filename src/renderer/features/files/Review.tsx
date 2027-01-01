@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { editedText, type FileTarget } from "@shared/review";
-import { discardDrafts, fileKey, updateDraft, useDraftSession, useFileDrafts } from "./file-drafts";
+import { discardDrafts, fileKey, fileScopeKey, updateDraft, useDraftSession, useFileDrafts } from "./file-drafts";
 import { ChatImage, ChatImageScope } from "../chat/ChatImage";
 import type { FileRoot } from "@shared/types";
-import type { IpcResult } from "@shared/ipc";
+import type { FileScope, IpcResult } from "@shared/ipc";
 import { invoke } from "../../lib/api";
 import { useChat } from "../../stores/chat";
 import { toast, useUi } from "../../stores/ui";
@@ -25,7 +25,7 @@ export function clearTarget(id: string) {
 export function openInFiles(id: string, target: FileTarget) {
   targets.set(id, target);
   window.dispatchEvent(new Event("pico-open-file"));
-  useUi.getState().setSessionTab(id, "files");
+  if (!id.startsWith("group:")) useUi.getState().setSessionTab(id, "files");
 }
 export function FileDialog({ id }: { id: string }) {
   const [target, set] = useState<FileTarget>();
@@ -60,7 +60,7 @@ export function FileDialog({ id }: { id: string }) {
       }
     >
       <div className="review-modal">
-        <Reader id={id} {...target} key={JSON.stringify([target.root.id, target.rel, target.line])} close={() => set(undefined)} />
+        <Reader source={{ sessionId: id }} {...target} key={JSON.stringify([target.root.id, target.rel, target.line])} close={() => set(undefined)} />
       </div>
     </Modal>
   );
@@ -107,7 +107,7 @@ export function SelectionQuote({ id }: { id: string }) {
 }
 
 export function Reader({
-  id,
+  source,
   root,
   rel,
   line = 1,
@@ -116,7 +116,7 @@ export function Reader({
   refresh = 0,
   onSaved,
 }: {
-  id: string;
+  source: FileScope;
   root: FileRoot;
   rel: string;
   line?: number;
@@ -126,6 +126,8 @@ export function Reader({
   onSaved?: () => void;
 }) {
   const [data, set] = useState<IpcResult<"files:read">>();
+  const id = fileScopeKey(source);
+  const canQuote = "sessionId" in source;
   const session = useDraftSession(id);
   const writable = editable && root.mode === "rw" && !root.file;
   const draft = useFileDrafts((m) => (writable ? m.get(fileKey(session, root, rel)) : undefined));
@@ -142,7 +144,7 @@ export function Reader({
   const name = root.agentPath + (rel ? "/" + rel : "");
   useEffect(() => {
     let active = true;
-    const req = { sessionId: id, rootId: root.id, rel };
+    const req = { ...source, rootId: root.id, rel };
     void invoke("files:read", req).then(
       (res) => {
         if (active) {
@@ -159,7 +161,7 @@ export function Reader({
     );
     const timer = setInterval(
       () =>
-        void invoke("files:roots", { sessionId: id })
+        void invoke("files:roots", source)
           .then((rs) => {
             if (active && !rs.some((r) => r.id === root.id && r.hostPath === root.hostPath && r.mode === root.mode)) close();
           })
@@ -215,7 +217,7 @@ export function Reader({
     if (!draft) return;
     save(true);
     try {
-      await invoke("files:edit", { sessionId: id, rootId: root.id, rel, previous: draft.original, text: draft.text });
+      await invoke("files:edit", { ...source, rootId: root.id, rel, previous: draft.original, text: draft.text });
       discardDrafts([draft]);
       setEditing(false);
       reload((n) => n + 1);
@@ -342,7 +344,7 @@ export function Reader({
                   {render ? "Source" : "Markdown preview"}
                 </button>
               )}
-              {selection && !render && (
+              {canQuote && selection && !render && (
                 <button
                   className="btn xs"
                   onMouseDown={(e) => e.preventDefault()}
@@ -389,13 +391,13 @@ export function Reader({
                       e.preventDefault();
                       go(Math.max(1, Math.min(lines.length, current + (e.key === "ArrowDown" ? 1 : -1))));
                     }
-                    if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && lines[current - 1]) {
+                    if (canQuote && e.key === "Enter" && (e.ctrlKey || e.metaKey) && lines[current - 1]) {
                       e.preventDefault();
                       quote(id, name + ":" + current, lines[current - 1]!);
                       close();
                     }
                   }}
-                  title="Up or Down selects a line. Ctrl+Enter quotes it."
+                  title={canQuote ? "Up or Down selects a line. Ctrl+Enter quotes it." : "Up or Down selects a line."}
                   onMouseUp={() => {
                     const s = window.getSelection();
                     if (!s?.rangeCount || s.isCollapsed) return select(undefined);
@@ -425,11 +427,11 @@ export function Reader({
   );
 }
 
-export function Checkout({ id, rootId, tick }: { id: string; rootId: string; tick: number }) {
+export function Checkout({ source, rootId, tick }: { source: FileScope; rootId: string; tick: number }) {
   const [data, set] = useState<IpcResult<"files:checkout">>();
   useEffect(() => {
     let active = true;
-    void invoke("files:checkout", { sessionId: id, rootId })
+    void invoke("files:checkout", { ...source, rootId })
       .then((res) => {
         if (active) set(res);
       })
@@ -439,7 +441,7 @@ export function Checkout({ id, rootId, tick }: { id: string; rootId: string; tic
     return () => {
       active = false;
     };
-  }, [id, rootId, tick]);
+  }, [source, rootId, tick]);
   const git = data?.git;
   return (
     <>

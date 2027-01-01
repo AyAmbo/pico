@@ -1087,6 +1087,13 @@ button.marker:hover {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  background: transparent;
+  border: none;
+  padding: 0;
+  border-radius: 3px;
+}
+.ctx:hover {
+  color: var(--accent-text);
 }
 .ctx-bar {
   width: 48px;

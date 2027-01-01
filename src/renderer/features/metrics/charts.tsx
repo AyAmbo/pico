@@ -192,13 +192,63 @@ export function Scatter({
   fmtY: (n: number) => string;
 }) {
   const { wrap, width: W, tip, setTip } = useChart();
-  const all = series.flatMap((s) => s.points);
-  const xMax = niceMax(Math.max(1, ...all.map((p) => p.x)));
-  const yMax = niceMax(Math.max(1, ...all.map((p) => p.y)));
   const iw = W - PAD.l - PAD.r;
-  const ih = H - PAD.t - PAD.b;
-  const sx = (v: number) => PAD.l + (v / xMax) * iw;
-  const sy = (v: number) => PAD.t + ih - (v / yMax) * ih;
+  const { xMax, yMax, sx, sy, paths } = useMemo(() => {
+    let x = 1,
+      y = 1,
+      count = 0;
+    for (const { points } of series) {
+      count += points.length;
+      for (const p of points) {
+        x = Math.max(x, p.x);
+        y = Math.max(y, p.y);
+      }
+    }
+    const xMax = niceMax(x),
+      yMax = niceMax(y);
+    const ih = H - PAD.t - PAD.b;
+    const sx = (v: number) => PAD.l + (v / xMax) * iw;
+    const sy = (v: number) => PAD.t + ih - (v / yMax) * ih;
+    // In a dense plot, draw one round-ended subpath per answer in a single
+    // SVG node per series. The original points remain available for hover.
+    const paths = count > 1000 ? series.map(({ points }) => points.map((p) => `M${sx(p.x).toFixed(1)} ${sy(p.y).toFixed(1)}h.01`).join("")) : null;
+    return { xMax, yMax, sx, sy, paths };
+  }, [series, iw]);
+  function hover(e: React.MouseEvent<SVGGraphicsElement>, s: ScatterSeries, point?: ScatterSeries["points"][number]) {
+    const r = wrap.current?.getBoundingClientRect();
+    if (!r) return;
+    if (!point) {
+      const bounds = e.currentTarget.ownerSVGElement?.getBoundingClientRect();
+      if (!bounds) return;
+      const x = ((e.clientX - bounds.left) * W) / bounds.width;
+      const y = ((e.clientY - bounds.top) * H) / bounds.height;
+      let nearest = Infinity;
+      for (const p of s.points) {
+        const d = (sx(p.x) - x) ** 2 + (sy(p.y) - y) ** 2;
+        if (d < nearest) {
+          nearest = d;
+          point = p;
+        }
+      }
+      if (!point) return;
+    }
+    setTip({
+      x: e.clientX - r.left + 12,
+      y: e.clientY - r.top - 10,
+      content: (
+        <>
+          <b>{s.label}</b>
+          <div>
+            {xLabel}: {fmtX(point.x)}
+          </div>
+          <div>
+            {yLabel}: {fmtY(point.y)}
+          </div>
+          {point.meta && <div className="muted">{point.meta}</div>}
+        </>
+      ),
+    });
+  }
   const ticks = iw < 255 ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1];
   return (
     <div className="viz" ref={wrap}>
@@ -229,37 +279,22 @@ export function Scatter({
               />
             ),
         )}
-        {series.map((s) =>
-          s.points.map((p, i) => (
-            <circle
-              key={`${s.label}${i}`}
-              cx={sx(p.x)}
-              cy={sy(p.y)}
-              r={4.5}
-              fill={s.color}
+        {series.map((s, j) =>
+          paths ? (
+            <path
+              key={s.label}
+              d={paths[j]}
+              fill="none"
+              style={{ stroke: s.color, strokeWidth: 7 }}
+              strokeLinecap="round"
               className="viz-dot"
-              onMouseMove={(e) => {
-                const r = wrap.current?.getBoundingClientRect();
-                if (!r) return;
-                setTip({
-                  x: e.clientX - r.left + 12,
-                  y: e.clientY - r.top - 10,
-                  content: (
-                    <>
-                      <b>{s.label}</b>
-                      <div>
-                        {xLabel}: {fmtX(p.x)}
-                      </div>
-                      <div>
-                        {yLabel}: {fmtY(p.y)}
-                      </div>
-                      {p.meta && <div className="muted">{p.meta}</div>}
-                    </>
-                  ),
-                });
-              }}
+              onMouseMove={(e) => hover(e, s)}
             />
-          )),
+          ) : (
+            s.points.map((p, i) => (
+              <circle key={`${s.label}${i}`} cx={sx(p.x)} cy={sy(p.y)} r={4.5} fill={s.color} className="viz-dot" onMouseMove={(e) => hover(e, s, p)} />
+            ))
+          ),
         )}
         <line x1={PAD.l} x2={W - PAD.r} y1={sy(0)} y2={sy(0)} className="viz-base" />
       </svg>

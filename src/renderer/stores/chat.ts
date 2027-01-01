@@ -2,6 +2,7 @@
 import { create } from "zustand";
 import type { SessionEvent, SessionEventPayload, SessionSnapshot, StreamState } from "@shared/ipc";
 import type { ExtensionUiRequest, LiveState, MetricRecord, PiMessage, SessionEntry } from "@shared/types";
+import { unpackHistory } from "@shared/history-transfer";
 import { mergeEntries } from "@shared/chat-model";
 import { invoke } from "../lib/api";
 import { openSide } from "../features/session/side";
@@ -84,8 +85,10 @@ let noticeSeq = 0;
 
 function reduce(s: ChatSession, ev: SessionEventPayload): ChatSession {
   switch (ev.kind) {
-    case "entries":
-      return { ...s, historyToken: undefined, entries: ev.reset ? ev.entries : mergeEntries(s.entries, ev.entries) };
+    case "entries": {
+      const entries = unpackHistory(ev.entries);
+      return { ...s, historyToken: ev.historyToken, entries: ev.reset ? entries : mergeEntries(s.entries, entries) };
+    }
     case "stream":
       return { ...s, stream: ev.stream, pending: ev.pending };
     case "live":
@@ -166,7 +169,7 @@ export const useChat = create<ChatStore>((set, get) => ({
             historyToken: snap.historyToken,
             loaded: true,
             draft: snap.draft,
-            entries: snap.entries,
+            entries: unpackHistory(snap.entries),
             transcripts: snap.transcripts,
             activeTranscript: snap.summary.activeTranscript ?? snap.transcripts[0] ?? null,
             live: { ...EMPTY_LIVE, ...snap.live },

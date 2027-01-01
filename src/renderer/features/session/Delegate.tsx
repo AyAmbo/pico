@@ -27,7 +27,7 @@ export function Delegate({ source, onClose }: { source: SessionSummary; onClose:
   const [roots, setRoots] = useState<FileRoot[]>([]);
   const [models, setModels] = useState<PiModel[]>([]);
   useEffect(() => {
-    void call("files:roots", { sessionId }).then((r) => setRoots(r?.filter((f) => f.id !== "workspace") ?? []));
+    void call("files:roots", { sessionId }).then((r) => setRoots(r?.filter((f) => f.id !== "workspace" && !f.id.startsWith("shared-")) ?? []));
     void call("session:models", { sessionId }).then((r) => setModels(r ?? []));
   }, [sessionId]);
   useEffect(() => {

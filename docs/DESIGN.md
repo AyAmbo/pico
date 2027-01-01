@@ -13,6 +13,7 @@ pico (Electron main)                                     session container (podm
  │    └─ Terminal  ◀─────────────────────────────────▶  pi InteractiveMode
  ├─ pico-bridge (pi extension, loaded into every pi) ◀──  permissions · approvals · inventory · metrics
  ├─ policy files (read-only mount)                        /workspace       ← session workspace
+ ├─ group files (optional mount)                          /shared          ← group workspace (ro/rw)
  ├─ transcript tailer                                     /grants/<name>   ← granted folders (ro/rw)
  └─ podman image + network rules                          /pico/{agent,session,state,runtime,policy}
 ```
@@ -68,6 +69,8 @@ The [session bridge](../resources/bridge/session.mjs) assembles instruction over
 ## Agent access and side conversations
 
 A profile owns its groups, scopes and activity log. The host signs the profile ID, layout and authorization data together with a machine-local key. An unverified import keeps the group layout and starts with Pico access disabled. The main process binds a request to its controller, checks the active profile and resolves the most specific rule. Approval decisions live in the host. Pending messages are held in memory and checked again at delivery. Agent messages use a labeled pi custom message so a leading command cannot become a user slash command.
+
+The [group store](../src/main/sessions/collaboration-store.ts) records each member’s folder access when it joins. A group owns its files independently of its members. Only the chosen folder is mounted into a container. While a change is pending, the bridge uses the intersection of the current mount and the saved grant. Group file browsing uses the active profile and group ID directly, so the owner can manage files without starting a worker.
 
 The guide uses the existing read-only policy mount. The file tool accepts only exact published guide paths with matching canonical destinations. Turning it on leaves the worker mount set unchanged. The prompt preview uses the same generator as the bridge.
 

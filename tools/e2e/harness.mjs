@@ -1,5 +1,7 @@
 // Launches the built pico app with Playwright for E2E checks and README screenshots.
 // Requires `npm run build`, a display (use xvfb-run) and the mock LLM server.
+import assert from "node:assert/strict";
+import { isDeepStrictEqual } from "node:util";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -102,6 +104,7 @@ export function prepareDataDir(dir, { mockUrl, profileName = "Personal", extraPr
 export async function launch({ data, env, dir }, appImage, switches = []) {
   const executablePath = appImage ? join(dir, "pico.AppImage") : undefined;
   if (executablePath) copyFileSync(appImage, executablePath);
+  const started = performance.now();
   const app = await electron.launch({
     executablePath,
     args: [...(executablePath ? (process.getuid() === 0 ? ["--no-sandbox"] : []) : [join(root, "out/main/index.js"), "--no-sandbox"]), ...switches],
@@ -112,7 +115,15 @@ export async function launch({ data, env, dir }, appImage, switches = []) {
   const page = await app.firstWindow();
   await page.waitForLoadState("domcontentloaded");
   await page.waitForSelector(".app", { timeout: 60_000 });
-  return { app, page };
+  return { app, page, started };
 }
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// A proof compares one named assertion. Never confuse setup failures with the bug.
+export function checkBehavior(id, actual, expected) {
+  const passed = isDeepStrictEqual(actual, expected);
+  console.log("PICO_ASSERT", id, passed ? "pass" : "fail");
+  if (!passed) console.log(id, "expected", JSON.stringify(expected), "observed", JSON.stringify(actual));
+  assert.deepStrictEqual(actual, expected, id);
+}

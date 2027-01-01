@@ -115,6 +115,9 @@ function siblingsOf(index: TreeIndex, entry: SessionEntry, role: string): Siblin
   // when grouping variants, keeping the real transcript tree intact for navigation.
   const system = (e?: SessionEntry) => e?.type === "message" && e.message?.role === "system";
   let parent = entry.parentId;
+  // Most rows are on a linear path. No sibling search is needed unless
+  // a hidden system entry might connect this turn to another branch.
+  if (parent && !system(index.byId.get(parent)) && index.children.get(parent)?.length === 1) return null;
   const visited = new Set<string>();
   while (parent && system(index.byId.get(parent))) {
     if (visited.has(parent)) return null;

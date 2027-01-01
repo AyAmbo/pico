@@ -1,13 +1,16 @@
 // One SDK process per session serves chat and the live terminal. Lifecycle
 // changes are serialized and stale callbacks are ignored after a restart.
+import { packHistory } from "@shared/history-transfer";
 import { activeTime, changeClock, parseBreaks } from "@shared/turns";
 import type { ModelService } from "./model-service";
+import { mcpKey, runtimeServers, type McpSelection } from "../pi/mcp";
 import type { ModelAccess } from "@shared/types";
 import type { Activity, Watch, SideProgress } from "@shared/collaboration";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { sanitizeUiRequest, sanitizeWidgetLines } from "@shared/ui-request";
 import { MAX_PORT_FORWARDS } from "@shared/ports";
 import type { SessionEventPayload, SessionSnapshot, StreamState } from "@shared/ipc";
@@ -44,6 +47,7 @@ import { branchSelection, nextSelection, type ModelChange, type ProfileModels } 
 import { driverCommand, type LaunchInput, type LaunchPlan } from "./launch";
 import type { ContainerTemplate } from "@shared/templates";
 import type { StopReason } from "./agent-inbox";
+import { isMetric } from "./metrics";
 import { SessionLifecycle } from "./lifecycle";
 import type { SessionPaths } from "./layout";
 import { listTranscripts, readTranscript, trimTranscript, TranscriptHistory, transcriptMetadata } from "./transcript";
@@ -105,24 +109,6 @@ export interface EffectiveNet {
 }
 
 const num = (v: unknown) => typeof v === "number" && Number.isFinite(v);
-/** Metric lines are written inside the container: validate their shape. */
-function isMetric(r: unknown): r is MetricRecord {
-  if (!r || typeof r !== "object") return false;
-  const m = r as Record<string, unknown>;
-  if (m.type === "tool") return typeof m.toolName === "string" && num(m.durationMs) && num(m.at);
-  if (m.type !== "assistant") return false;
-  const u = m.usage as Record<string, unknown> | undefined;
-  return (
-    num(m.messageTs) &&
-    num(m.requestStart) &&
-    num(m.endAt) &&
-    (m.firstTokenAt === null || num(m.firstTokenAt)) &&
-    !!u &&
-    typeof u === "object" &&
-    num(u.input) &&
-    num(u.output)
-  );
-}
 
 export class SessionController {
   meta: SessionMeta;
@@ -156,6 +142,7 @@ export class SessionController {
   private stream: StreamState | null = null;
   private pending: PiMessage[] = [];
   private readonly history = new TranscriptHistory((entries, reset, replay) => this.onEntries(entries, reset, replay));
+  private branchModel?: { version: number; leafId: SessionMeta["leafId"]; selection: SessionMeta["initialSelection"] };
   private metrics: MetricRecord[] = [];
   private modelsRestartRequired = false;
   private metricsOffset = 0;
@@ -168,7 +155,7 @@ export class SessionController {
   readonly epoch = randomUUID();
   private bridgeWatch: NodeJS.Timeout | null = null;
   private bridgeStamp = "";
-  private inventoryMtime = 0;
+  private inventoryStamp = "";
   private seq = 0;
   private outbox: SessionEventPayload[] = [];
   private flushTimer: NodeJS.Timeout | null = null;
@@ -230,6 +217,8 @@ export class SessionController {
     if (this.starting || this.restarting) return "starting";
     if (this.paused) return "paused";
     if (this.pendingUi.size > 0 || this.live.terminalDialog) return "waiting";
+    // Compaction can also run between turns, while the last outcome is still "finished".
+    if (this.live.isCompacting) return "compacting";
     if (this.busy) return "running";
     if (this.outcome === "error" && this.driver === "none") return "error";
     if (this.outcome === "interrupted") return "interrupted";
@@ -280,7 +269,7 @@ export class SessionController {
       Date.now(),
     );
     if (clock !== this.live.clock) this.pushLive({ clock });
-    if (this.status !== "running" || this.live.isCompacting) this.clearWakeCheck();
+    if (this.status !== "running") this.clearWakeCheck();
     this.suspendWatchers();
     this.host.summaryChanged();
     const ready = !active && !this.workInProgress() && !this.disposed && !this.stopFailed && this.driver === "shared";
@@ -316,7 +305,7 @@ export class SessionController {
   /** Silence is not proof of failure. Never cancel work or resubmit a prompt on resume. */
   afterWake() {
     const rpc = this.rpc;
-    if (!rpc || rpc.isClosed || this.closingDriver || this.status !== "running" || this.live.isCompacting) return;
+    if (!rpc || rpc.isClosed || this.closingDriver || this.status !== "running") return;
     this.clearWakeCheck();
     this.changed();
     this.history.tail?.check();
@@ -353,6 +342,7 @@ export class SessionController {
     this.flushTimer = null;
     if (!this.outbox.length) return;
     const events = this.outbox;
+    for (const ev of events) if (ev.kind === "entries" && Array.isArray(ev.entries)) ev.entries = packHistory(ev.entries);
     this.outbox = [];
     this.seq += 1;
     this.host.emit(this.meta.id, this.epoch, this.seq, events);
@@ -437,10 +427,12 @@ export class SessionController {
       this.pending = this.pending.filter((m) => !(typeof m.timestamp === "number" && ts.has(m.timestamp)));
       if (this.pending.length !== before) this.pushStream();
     }
-    this.push({ kind: "entries", entries, reset });
+    this.push({ kind: "entries", entries, reset, historyToken: this.epoch + ":" + this.history.version });
     if (entries.length) {
-      this.meta = transcriptMetadata(this.meta, entries, replay);
+      const previous = this.meta;
+      this.meta = transcriptMetadata(previous, entries, replay);
       if (replay && this.opened && this.driver === "none" && !this.starting) this.showSavedModel();
+      if (replay && isDeepStrictEqual(previous, this.meta)) return;
       if (!replay && !this.starting && this.meta.initialSelection && entries.some((e) => e.message?.role === "user" || e.message?.role === "assistant")) {
         this.meta = { ...this.meta, initialSelection: undefined };
       }
@@ -531,14 +523,19 @@ export class SessionController {
   }
 
   private readInventory(): void {
-    if (!this.plan) return;
+    if (this.driver === "none" || !this.driverId || !this.plan) return;
     const f = join(this.paths.state, "inventory.json");
     try {
       const st = lstatSync(f);
-      if (!st.isFile() || st.mtimeMs === this.inventoryMtime) return;
-      this.inventoryMtime = st.mtimeMs;
+      const stamp = `${st.ino}:${st.mtimeMs}`;
+      if (!st.isFile() || stamp === this.inventoryStamp) return;
       const text = readTextNoFollow(f, 4 * 1024 * 1024);
-      if (text) this.host.recordInventory(this.plan, JSON.parse(text));
+      if (!text) return;
+      const report = JSON.parse(text);
+      this.inventoryStamp = stamp;
+      // Offline listings belong to the session. A previous driver may have
+      // used a local server with the same name as a profile server in this plan.
+      if (report?.driverId === this.driverId) this.host.recordInventory(this.plan, report);
     } catch {
       /* not yet written */
     }
@@ -605,7 +602,7 @@ export class SessionController {
     this.meta = { ...this.meta, unread: false };
     this.recordActivity("lastViewedAt");
     if (this.driver === "none" && !this.starting) {
-      this.live = { ...this.live, ...this.host.offlineModels().display(branchSelection(this.history.entries, this.meta)) };
+      this.live = { ...this.live, ...this.host.offlineModels().display(this.savedSelection()) };
     }
     if (unread) this.changed();
     // The snapshot includes the entire transcript. Don't send the same entries
@@ -619,7 +616,7 @@ export class SessionController {
       draft: this.draft,
       historyToken,
       reusedHistory: cached === historyToken,
-      entries: cached === historyToken ? [] : this.history.entries,
+      entries: cached === historyToken ? [] : packHistory(this.history.entries),
       transcripts: listTranscripts(this.paths.pi),
       live: this.live,
       stream: this.stream,
@@ -822,67 +819,80 @@ export class SessionController {
    * Plan and make the container match the desired config. If the config changes while this runs,
    * plan again — the pending flag is cleared only when the applied config is the latest one.
    */
-  private async prepare(): Promise<LaunchPlan> {
+  private async prepare() {
     const stops = this.stopRequests;
     const valid = () => this.canStart(stops);
     const check = () => this.lifecycle.check(stops, valid());
-    for (let attempt = 0; ; attempt++) {
-      check();
-      const version = this.configVersion;
-      const { plan, cmdInput } = await this.host.plan(this.meta);
-      check();
-      if (version !== this.configVersion && attempt < 4) continue;
-      this.plan = plan;
-      this.cmdInput = cmdInput;
-      this.modelsRestartRequired = false;
-      this.host.writeBridgePolicy(this.meta, plan);
-      if (plan.runtime === "container") {
+    check();
+    const version = this.configVersion;
+    const start = performance.now();
+    const { plan, cmdInput } = await this.host.plan(this.meta);
+    const planned = performance.now();
+    check();
+    if (version !== this.configVersion) return null;
+    this.plan = plan;
+    this.cmdInput = cmdInput;
+    this.modelsRestartRequired = false;
+    this.host.writeBridgePolicy(this.meta, plan);
+    let ready = planned;
+    if (plan.runtime === "container") {
+      try {
         await this.host.ensureContainer(
           plan,
           (s) => log.debug(s),
           () => valid() && version === this.configVersion,
         );
-        this.resetIdleTimer();
+      } catch (error) {
         check();
-        // Only now is this what the container really has.
-        this.applied = {
-          mounts: plan.mounts,
-          container: cmdInput.container,
-          net: {
-            mode: cmdInput.container.network,
-            wireGuardProfileId: cmdInput.wireGuard ? cmdInput.container.wireGuardProfileId : undefined,
-            wireGuardRoutes: cmdInput.wireGuard ? cmdInput.container.wireGuardRoutes : undefined,
-            wireGuardDns: cmdInput.wireGuard ? cmdInput.container.wireGuardDns : undefined,
-            wireGuardHostPorts: cmdInput.wireGuard ? cmdInput.container.wireGuardHostPorts : undefined,
-            subnets: cmdInput.lanSubnets,
-            hosts: cmdInput.allowHosts,
-            dns: !cmdInput.wireGuard && cmdInput.container.lanDns,
-          },
-        };
+        if (version !== this.configVersion && error instanceof Error && error.message === "Session start cancelled.") return null;
+        throw error;
       }
-      if (attempt >= 4 && version !== this.configVersion) throw new Error("The session configuration keeps changing; try starting again.");
-      if (version === this.configVersion) {
-        if (plan.runtime === "container") {
-          if (plan.legacyModels && JSON.stringify(this.meta.legacyModels) !== JSON.stringify(plan.legacyModels)) {
-            this.meta = { ...this.meta, legacyModels: plan.legacyModels };
-            this.host.saveMeta(this.meta);
-          }
-          if (this.meta.template || this.meta.rememberedApt?.length) await this.provision(plan, cmdInput.execUser);
-          check();
-          if (version !== this.configVersion) continue;
-        }
-        if (this.meta.pendingMountChange && version === this.configVersion) {
-          this.pendingSinceStops = null;
-          this.meta = { ...this.meta, pendingMountChange: false };
-          this.host.saveMeta(this.meta);
-        }
-        if (plan.runtime === "container" && this.meta.portForwards.length) {
-          await this.host.syncPorts(plan.containerName, this.meta.portForwards).catch((err) => log.warn("could not restore port forwards", err));
-        }
-        this.startStateWatch();
-        return plan;
-      }
+      ready = performance.now();
+      this.resetIdleTimer();
+      check();
+      // Only now is this what the container really has.
+      this.applied = {
+        mounts: plan.mounts,
+        container: cmdInput.container,
+        net: {
+          mode: cmdInput.container.network,
+          wireGuardProfileId: cmdInput.wireGuard ? cmdInput.container.wireGuardProfileId : undefined,
+          wireGuardRoutes: cmdInput.wireGuard ? cmdInput.container.wireGuardRoutes : undefined,
+          wireGuardDns: cmdInput.wireGuard ? cmdInput.container.wireGuardDns : undefined,
+          wireGuardHostPorts: cmdInput.wireGuard ? cmdInput.container.wireGuardHostPorts : undefined,
+          subnets: cmdInput.lanSubnets,
+          hosts: cmdInput.allowHosts,
+          dns: !cmdInput.wireGuard && cmdInput.container.lanDns,
+        },
+      };
     }
+    if (version !== this.configVersion) return null;
+    if (plan.runtime === "container") {
+      if (plan.legacyModels && JSON.stringify(this.meta.legacyModels) !== JSON.stringify(plan.legacyModels)) {
+        this.meta = { ...this.meta, legacyModels: plan.legacyModels };
+        this.host.saveMeta(this.meta);
+      }
+      if (this.meta.template || this.meta.rememberedApt?.length) await this.provision(plan, cmdInput.execUser);
+      check();
+      if (version !== this.configVersion) return null;
+    }
+    if (this.meta.pendingMountChange) {
+      this.pendingSinceStops = null;
+      this.meta = { ...this.meta, pendingMountChange: false };
+      this.host.saveMeta(this.meta);
+    }
+    if (plan.runtime === "container" && this.meta.portForwards.length) {
+      await this.host.syncPorts(plan.containerName, this.meta.portForwards).catch((err) => log.warn("could not restore port forwards", err));
+    }
+    check();
+    if (version !== this.configVersion) return null;
+    this.startStateWatch();
+    return {
+      plan,
+      cmdInput,
+      version,
+      timings: { planMs: Math.round(planned - start), containerMs: Math.round(ready - planned), setupMs: Math.round(performance.now() - ready) },
+    };
   }
 
   private provisioning = false;
@@ -911,65 +921,73 @@ export class SessionController {
     this.lastError = null;
     if (this.outcome === "error") this.outcome = "none";
     this.cancelStart = false;
-    let plan: LaunchPlan;
-    try {
-      plan = await this.prepare();
-    } catch (err) {
-      if (this.cancelStart) {
-        this.outcome = "interrupted";
-        return;
-      }
-      this.fail(err);
-      return;
-    }
-    if (this.cancelStart) {
-      this.cancelStart = false;
-      this.outcome = "interrupted";
-      return;
-    }
+    const stops = this.stopRequests;
     const gen = ++this.generation;
-    const podmanBin = await this.host.podmanBin();
-    if (this.cancelStart) {
-      // Stop was pressed while the container was being prepared.
-      this.cancelStart = false;
-      this.outcome = "interrupted";
-      return;
-    }
-    this.restoringLeaf = true;
-    this.driverId = randomUUID();
-    this.bridgeReport = null;
-    this.bridgeStamp = "";
+    const valid = () => this.canStart(stops) && gen === this.generation && !this.cancelStart;
     try {
-      if (plan.runtime === "container" && this.host.createModelService) {
-        await this.modelService?.close();
-        const service = (this.modelService = this.host.createModelService());
-        const initial = this.selectionForCopy();
-        const current = this.meta.modelPrimary ?? (initial ? initial.provider + "/" + initial.modelId : this.meta.model);
-        await service.start(podmanBin, plan, this.cmdInput!, current, this.meta.modelAccess);
-        if (this.cancelStart || this.disposed || gen !== this.generation) {
-          await service.close();
-          return;
-        }
-        if (service.primary) {
-          plan.env.PICO_CURRENT_MODEL = service.primary;
-          if (this.meta.modelPrimary !== service.primary) {
-            this.meta = { ...this.meta, modelPrimary: service.primary };
-            this.host.saveMeta(this.meta);
+      // A settings change may arrive after the container is ready but before
+      // pi exists. Retire obsolete helpers before retrying with a fresh plan.
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const prepared = await this.prepare();
+        if (!prepared) continue;
+        const { plan, cmdInput, version, timings } = prepared;
+        const serviceStart = performance.now();
+        const current = () => valid() && version === this.configVersion;
+        this.lifecycle.check(stops, valid());
+        const podmanBin = await this.host.podmanBin();
+        this.lifecycle.check(stops, valid());
+        if (!current()) continue;
+        if (plan.runtime === "container" && this.host.createModelService) {
+          await this.modelService?.close();
+          this.lifecycle.check(stops, valid());
+          if (!current()) continue;
+          const service = (this.modelService = this.host.createModelService());
+          const initial = this.selectionForCopy();
+          const primary = this.meta.modelPrimary ?? (initial ? initial.provider + "/" + initial.modelId : this.meta.model);
+          await service.start(podmanBin, plan, cmdInput, primary, this.meta.modelAccess, current, (name) => {
+            if (gen === this.generation && this.modelService === service) void this.rpc?.call("mcp_unavailable", { name }, 5000).catch(() => {});
+          });
+          if (!current()) {
+            await service.close();
+            this.lifecycle.check(stops, valid());
+            continue;
+          }
+          if (service.primary) {
+            plan.env.PICO_CURRENT_MODEL = service.primary;
+            if (this.meta.modelPrimary !== service.primary) {
+              this.meta = { ...this.meta, modelPrimary: service.primary };
+              this.host.saveMeta(this.meta);
+            }
           }
         }
+        this.restoringLeaf = true;
+        this.driverId = randomUUID();
+        this.bridgeReport = null;
+        this.bridgeStamp = "";
+        this.inventoryStamp = "";
+        const cmd = driverCommand(
+          { ...plan, env: { ...plan.env, PICO_DRIVER_ID: this.driverId, PICO_INITIAL_MODEL: JSON.stringify(this.meta.initialSelection ?? null) } },
+          cmdInput,
+          this.driverSession(plan),
+          podmanBin,
+        );
+        log.info(`start shared pi session ${this.meta.id} (gen ${gen})`);
+        const driverStart = performance.now();
+        await this.startRpc(gen, cmd, plan, openLatest);
+        if (valid())
+          log.info("Session startup", {
+            ...timings,
+            servicesMs: Math.round(driverStart - serviceStart),
+            driverMs: Math.round(performance.now() - driverStart),
+          });
+        return;
       }
-      const cmd = driverCommand(
-        { ...plan, env: { ...plan.env, PICO_DRIVER_ID: this.driverId, PICO_INITIAL_MODEL: JSON.stringify(this.meta.initialSelection ?? null) } },
-        this.cmdInput as NonNullable<typeof this.cmdInput>,
-        this.driverSession(plan),
-        podmanBin,
-      );
-      log.info(`start shared pi session ${this.meta.id} (gen ${gen})`);
-      await this.startRpc(gen, cmd, plan, openLatest);
+      throw Error("The session configuration keeps changing. Try starting again.");
     } catch (err) {
       if (gen === this.generation) {
         await this.modelService?.close();
-        this.fail(err);
+        if (!valid()) this.outcome = "interrupted";
+        else this.fail(err);
       }
     } finally {
       this.restoringLeaf = false;
@@ -983,6 +1001,9 @@ export class SessionController {
       stdio: ["pipe", "pipe", "pipe"],
     });
     const rpc = new RpcClient(child);
+    const mcp = this.cmdInput?.mcp;
+    if (mcp?.invalid) this.notice("MCP disabled because pico-mcp.json is unreadable. Check Settings → MCP.");
+    if (mcp && plan.env.PICO_MCP_INPUT === "1") child.stdin.write(JSON.stringify({ entries: runtimeServers(mcp.entries), inactive: mcp.inactive }) + "\n");
     this.child = child;
     this.rpc = rpc;
     this.driver = "shared";
@@ -1288,6 +1309,38 @@ export class SessionController {
       throw Error("This session is not ready. Start or resume it first.");
     return this.rpc.call<T>(type, params, ms);
   }
+  async mcpStatus(reconnect?: string) {
+    const read = () => this.activeCall<import("@shared/mcp").McpStatus>("mcp_status", { reconnect }, reconnect ? 60000 : 15000);
+    if (!reconnect) return read();
+    const rpc = this.rpc,
+      stops = this.stopRequests;
+    const check = () => {
+      if (!rpc || rpc !== this.rpc || !this.canStart(stops) || this.workInProgress() || this.paused || this.meta.pendingMountChange)
+        throw Error("Wait for this session to finish applying changes.");
+    };
+    check();
+    return this.serial(async () => {
+      check();
+      if (this.plan?.runtime === "container") await this.modelService?.ensureMcp(reconnect);
+      check();
+      return read();
+    });
+  }
+
+  async updateMcp(next: McpSelection) {
+    const plan = this.plan;
+    if (!plan || this.driver === "none") return;
+    if (plan.mcpKey === mcpKey(next)) {
+      // Only a collision with a local or extension-provided name needs a
+      // restart. Reserve other names live so a later /reload still hides them.
+      if (plan.env.PICO_MCP_DISABLED === "1") return;
+      const updated = await this.activeCall<boolean>("mcp_reserve", { inactive: next.inactive }, 3000).catch(() => false);
+      if (updated === true || plan !== this.plan || this.currentDriver === "none") return;
+    }
+    this.markConfigChanged();
+    await this.applyRuntimeChanges(false);
+  }
+
   async cancelSide(requestId: string) {
     if (!this.sideRequests.get(requestId)) return;
     if (this.paused) throw Error("Resume this session before cancelling side work.");
@@ -1349,9 +1402,22 @@ export class SessionController {
   }
   // ------------------------------------------------------------------ RPC events
 
+  /** Opening the picker and choosing an item can reuse the branch resolved on open.
+   * Only cache the preference, so edits to the profile's model catalog still apply. */
+  private savedSelection() {
+    const { initialSelection, leafId } = this.meta;
+    if (initialSelection) return initialSelection;
+    const { version } = this.history;
+    if (this.branchModel?.version !== version || this.branchModel.leafId !== leafId) {
+      this.branchModel = { version, leafId, selection: branchSelection(this.history.entries, this.meta) };
+    }
+    return this.branchModel.selection;
+  }
+
   private showSavedModel(catalog = this.host.offlineModels()) {
-    const selection = branchSelection(this.history.entries, this.meta);
-    this.pushLive(catalog.display(selection));
+    const display = catalog.display(this.savedSelection());
+    const { model, thinkingLevel, availableThinkingLevels } = this.live;
+    if (!isDeepStrictEqual(display, { model, thinkingLevel, availableThinkingLevels })) this.pushLive(display);
   }
 
   async models(approvedOnly = false) {
@@ -1425,7 +1491,7 @@ export class SessionController {
     }
     if (this.disposed || this.starting || this.restarting || this.meta.archived || this.status === "unknown") throw Error("Session is not ready.");
     const catalog = this.host.offlineModels();
-    const initialSelection = nextSelection(catalog, branchSelection(this.history.entries, this.meta), change);
+    const initialSelection = nextSelection(catalog, this.savedSelection(), change);
     const next = {
       ...this.meta,
       initialSelection,
@@ -1435,8 +1501,9 @@ export class SessionController {
     };
     this.host.saveMeta(next);
     this.meta = next;
+    // The sidebar shows the last answer's model. Staging a choice changes only
+    // this chat's controls, so avoid rebuilding the profile and probing containers.
     this.showSavedModel(catalog);
-    this.changed();
   }
 
   selectionForCopy() {
@@ -1516,6 +1583,9 @@ export class SessionController {
         }
         break;
       }
+      case "mcp_stopped":
+        this.notice("Stopped after three identical failed MCP calls or batches. Check the connection in Permissions → MCP before continuing.");
+        break;
       case "pico_steer_delivered":
         if (typeof rec.deliveryId === "string") this.host.steerDelivered?.(this, rec.deliveryId);
         break;
@@ -1685,7 +1755,8 @@ export class SessionController {
         this.changed();
         const err = rec.errorMessage as string | undefined;
         if (err) this.push({ kind: "notice", level: "error", message: `Compaction failed: ${err}` });
-        else if (!rec.aborted) this.push({ kind: "notice", level: "info", message: "Context compacted." });
+        else if (!rec.aborted)
+          this.push({ kind: "notice", level: "info", message: rec.willRetry ? "Context compacted. Retrying the interrupted turn…" : "Context compacted." });
         this.history.tail?.check();
         void this.refreshStats();
         break;

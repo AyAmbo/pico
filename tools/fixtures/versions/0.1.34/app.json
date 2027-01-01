@@ -1,0 +1,40 @@
+{
+  "theme": "dark",
+  "appearance": {
+    "light": "Pico",
+    "dark": "Pico",
+    "custom": [],
+    "uiFont": "Default",
+    "chatFont": "Default",
+    "codeFont": "Default",
+    "terminalFont": "Default",
+    "terminalSize": 13.5,
+    "codeSize": 14,
+    "motion": "system",
+    "math": true
+  },
+  "bindings": {},
+  "delivery": "steer",
+  "persistStashes": false,
+  "hardwareAcceleration": true,
+  "lightShade": 0,
+  "darkShade": 0,
+  "uiScale": 1,
+  "chatFontSize": 16,
+  "activeProfileId": "p1personal",
+  "sidebarCollapsed": false,
+  "sidebarWidth": 288,
+  "archivedExpanded": false,
+  "sessionStartup": "on-demand",
+  "cleanupByProfile": {},
+  "allowHostSessions": false,
+  "notifyOnFinish": true,
+  "keepAwake": "ac",
+  "chatDisplay": "standard",
+  "networkBackend": "auto",
+  "customPiPath": null,
+  "window": {
+    "width": 1120,
+    "height": 800
+  }
+}

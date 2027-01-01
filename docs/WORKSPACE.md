@@ -10,7 +10,7 @@ Pico checks the current files, even for an old conversation. If a file was delet
 
 In a Markdown preview, relative links start in the document’s own folder. For example, a link to `notes.md` in `docs/guide.md` opens `docs/notes.md`. This also works inside a shared folder. In **Reported edits**, pico uses the literal filename from the tool, so `landing%20page.md` and `landing page.md` open different files.
 
-- Click `/workspace`, a subfolder or a shared folder to browse it in **Files**.
+- Click `/workspace`, a subfolder or a shared folder to browse it in **Files**. [Group workspaces](COLLABORATION.md#shared-group-workspace) appear at `/shared` for members with access.
 - Open a PNG, JPEG, GIF or WebP file up to 16 MiB. Click the preview to zoom and pan. Press **Esc** to return.
 - Search text or preview Markdown. Select lines and choose **Quote to draft** to add the source and an editable excerpt to your message. You can also quote from chat.
 - Choose **Open in Files → Edit file** to edit a complete UTF-8 text file up to 512 KiB in a writable folder. Single-file grants, read-only folders and truncated previews allow viewing only.

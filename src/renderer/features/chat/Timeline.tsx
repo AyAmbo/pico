@@ -2,13 +2,19 @@ import { reportedEdits } from "@shared/review";
 import { FileLink } from "../files/FileLink";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, ChevronDown, ChevronRight, ChevronUp, List } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode, type RefObject } from "react";
 import { activePath, buildIndex, buildRenderItems, type RenderItem } from "@shared/chat-model";
-import { elapsed, foldTurns, PAGE_TURNS, promptIndex, type ChatDisplay, type PromptMark, type TurnBreaks } from "@shared/turns";
+import { elapsed, foldTurns, PAGE_TURNS, promptIndex, turnStartKey, type ChatDisplay, type PromptMark, type TurnBreaks } from "@shared/turns";
 import type { AssistantMetric, SessionEntry } from "@shared/types";
 import { Modal } from "../../components/primitives";
 import { useApp } from "../../stores/app";
 import "./timeline.css";
+
+const displays = [
+  { value: "compact", label: "Compact", description: "Fold earlier steps as the agent works." },
+  { value: "standard", label: "Standard", description: "Show live steps, then fold them when the turn ends." },
+  { value: "detailed", label: "Detailed", description: "Keep every step visible. Open a tool to see its output." },
+] as const;
 
 type Anchor = { key: string; offset: number };
 type View = { first?: string; anchor?: Anchor; expanded: Set<string>; details: Map<string, number> };
@@ -23,8 +29,27 @@ function remember(id: string) {
 }
 export function useHistoryWindow(id: string, entries: SessionEntry[] | undefined, leaf: string | null | undefined) {
   const view = useMemo(() => remember(id), [id]);
-  const [range, setRange] = useState({ view, first: view.first });
-  const first = range.view === view ? range.first : view.first;
+  const [, refresh] = useReducer((n: number) => n + 1, 0);
+  const { first } = view;
+  const disclosures = useMemo(
+    () => ({
+      positions: view.details,
+      setOpen(key: string, open: boolean, children?: string[]) {
+        const next = new Set(view.expanded);
+        if (open) next.add(key);
+        else next.delete(key);
+        if (children) {
+          // A manual collapse wins over automatic expansion, but reopening
+          // the group should restore its children and their scroll positions.
+          if (!open) for (const child of children) next.delete(child);
+        } else if (open) view.details.set(key, 0);
+        else view.details.delete(key);
+        view.expanded = next;
+        refresh();
+      },
+    }),
+    [view],
+  );
   const { index, path, prompts, start } = useMemo(() => {
     const index = buildIndex(entries ?? []);
     const path = activePath(index, leaf, entries ?? []);
@@ -36,11 +61,11 @@ export function useHistoryWindow(id: string, entries: SessionEntry[] | undefined
   const load = useCallback(
     (pos: number) => {
       view.first = path[pos]?.id;
-      setRange({ view, first: view.first });
+      refresh();
     },
     [path, view],
   );
-  return { items, path, prompts, view, startAt, load };
+  return { items, path, prompts, view, startAt, load, disclosures };
 }
 
 function PromptList({ prompts, go, close }: { prompts: PromptMark[]; go: (p: PromptMark) => void; close: () => void }) {
@@ -106,7 +131,7 @@ export function Timeline({
 }) {
   const { items, prompts, view, startAt, load } = history;
   const mode = useApp((s) => s.state?.settings.chatDisplay ?? "standard");
-  const [expanded, setExpanded] = useState(view.expanded);
+  const { expanded } = view;
   const [picker, setPicker] = useState(false);
   const [atBottom, setAtBottom] = useState(!view.anchor);
   const [current, setCurrent] = useState(Math.max(0, prompts.length - 1));
@@ -175,7 +200,8 @@ export function Timeline({
       release();
       const i = offsets.get(target.key);
       if (i == null) {
-        setTarget(undefined);
+        const key = turnStartKey(items, target.key);
+        setTarget(key && offsets.has(key) ? { key, offset: 8 } : undefined);
         return;
       }
       stick.current = false;
@@ -188,15 +214,24 @@ export function Timeline({
         else if (virtual) el.scrollTop = list.getOffsetForIndex(i, "start")?.[0] ?? el.scrollTop;
       };
       align();
-      const frame = requestAnimationFrame(() => {
+      const finish = () => {
         align();
         setTarget(undefined);
-      });
+      };
+      // The first frame can still use estimated heights. Let ResizeObserver
+      // measure the new set of virtual rows before releasing the anchor.
+      let frame = requestAnimationFrame(
+        virtual
+          ? () => {
+              frame = requestAnimationFrame(finish);
+            }
+          : finish,
+      );
       return () => cancelAnimationFrame(frame);
     }
     restore();
     track();
-  }, [target, offsets, virtual, list, height, restore, track, stick, view, list.range?.startIndex, list.range?.endIndex]);
+  }, [target, items, offsets, virtual, list, height, restore, track, stick, view, list.range?.startIndex, list.range?.endIndex]);
   useLayoutEffect(() => {
     const el = scroll.current!;
     const observer = new ResizeObserver(restore);
@@ -218,12 +253,6 @@ export function Timeline({
     reading.current = { key, offset: Math.min(offset, Math.max(0, el.clientHeight - 200)) };
     stick.current = false;
     setAtBottom(false);
-    const prompt = prompts.at(-1);
-    const row = node.closest<HTMLElement>("[data-row]")?.dataset.row;
-    if (busy && prompt && (!row || (offsets.get(row) ?? -1) > (offsets.get(prompt.key) ?? -1))) {
-      view.expanded = new Set(expanded).add("fold-" + prompt.key);
-      setExpanded(view.expanded);
-    }
   };
   const go = useCallback(
     (p?: PromptMark) => {
@@ -287,11 +316,7 @@ export function Timeline({
             aria-expanded={item.expanded}
             onClick={(e) => {
               setTarget({ key: item.key, offset: e.currentTarget.getBoundingClientRect().top - scroll.current!.getBoundingClientRect().top });
-              const next = new Set(expanded);
-              if (item.expanded) next.delete(item.key);
-              else next.add(item.key);
-              view.expanded = next;
-              setExpanded(next);
+              history.disclosures.setOpen(item.key, !item.expanded, item.openDetails);
             }}
           >
             {item.expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
@@ -318,41 +343,48 @@ export function Timeline({
         });
   return (
     <div className="chat-scroll-wrap">
-      {!!prompts.length && (
+      {(items.length > 0 || busy) && (
         <div className="chat-navigator">
-          <button
-            className="icon-btn sm"
-            aria-label="Previous prompt"
-            title="Previous prompt (Alt+↑)"
-            disabled={current <= 0}
-            onClick={() => go(prompts[current - 1])}
-          >
-            <ChevronUp size={15} />
-          </button>
-          <button className="prompt-jump" aria-label="Jump to prompt" title="Jump to prompt (Ctrl+Shift+F)" onClick={() => setPicker(true)}>
-            <List size={14} />
-            {Math.min(current + 1, prompts.length)} / {prompts.length}
-          </button>
-          <button
-            className="icon-btn sm"
-            aria-label="Next prompt"
-            title="Next prompt (Alt+↓)"
-            disabled={current >= prompts.length - 1}
-            onClick={() => go(prompts[current + 1])}
-          >
-            <ChevronDown size={15} />
-          </button>
+          {!!prompts.length && (
+            <>
+              <button
+                className="icon-btn sm"
+                aria-label="Previous prompt"
+                title="Previous prompt (Alt+↑)"
+                disabled={current <= 0}
+                onClick={() => go(prompts[current - 1])}
+              >
+                <ChevronUp size={15} />
+              </button>
+              <button className="prompt-jump" aria-label="Jump to prompt" title="Jump to prompt (Ctrl+Shift+F)" onClick={() => setPicker(true)}>
+                <List size={14} />
+                {Math.min(current + 1, prompts.length)} / {prompts.length}
+              </button>
+              <button
+                className="icon-btn sm"
+                aria-label="Next prompt"
+                title="Next prompt (Alt+↓)"
+                disabled={current >= prompts.length - 1}
+                onClick={() => go(prompts[current + 1])}
+              >
+                <ChevronDown size={15} />
+              </button>
+            </>
+          )}
           <select
             value={mode}
             aria-label="Conversation display"
+            title={displays.find((d) => d.value === mode)?.description}
             onChange={(e) => {
               if (!stick.current) preserve();
               void useApp.getState().updateSettings({ chatDisplay: e.target.value as ChatDisplay });
             }}
           >
-            <option value="compact">Compact</option>
-            <option value="standard">Standard</option>
-            <option value="detailed">Detailed</option>
+            {displays.map(({ value, label, description }) => (
+              <option key={value} value={value} aria-description={description}>
+                {label}
+              </option>
+            ))}
           </select>
         </div>
       )}

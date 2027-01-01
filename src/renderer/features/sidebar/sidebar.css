@@ -401,3 +401,52 @@
 .group-color {
   padding: 0;
 }
+.group-workspace {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+}
+.group-workspace p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.group-workspace .grow {
+  flex-basis: 110px;
+}
+.group-members {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  border-block: 1px solid var(--border);
+  padding-block: 10px;
+  gap: 8px;
+  font-size: 13px;
+}
+.group-members .btn {
+  white-space: normal;
+  height: auto;
+  padding-block: 4px;
+}
+.group-workspace code,
+.shared-files-btn {
+  color: var(--accent-text);
+}
+.modal-head h2 > span.ellipsis {
+  display: block;
+}
+.modal.group-files {
+  width: min(1120px, 100%);
+}
+.group-files .modal-body {
+  display: flex;
+  padding: 0;
+  height: min(76vh, 780px);
+}
+.group-files .files {
+  min-width: 0;
+}

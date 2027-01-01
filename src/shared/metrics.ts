@@ -1,5 +1,7 @@
 import type { AssistantMetric, DerivedMetric, MetricRecord, ToolMetric } from "./types";
 
+export const CHAT_ESTIMATE_REFRESH_MS = 30_000;
+
 export function deriveMetric(m: AssistantMetric): DerivedMetric {
   const ttftMs = m.firstTokenAt != null ? Math.max(0, m.firstTokenAt - m.requestStart) : null;
   const streamMs = m.firstTokenAt != null ? m.endAt - m.firstTokenAt : null;
@@ -51,14 +53,20 @@ export function linearFit(points: { x: number; y: number }[], minSamples = 5): L
   return { intercept, slope, n, r2 };
 }
 
+export function ttftPoint(r: AssistantMetric) {
+  if (r.firstTokenAt == null) return null;
+  const y = r.firstTokenAt - r.requestStart;
+  return y >= 0 && y < 600_000 ? { x: (r.usage.input ?? 0) + (r.usage.cacheWrite ?? 0), y } : null;
+}
+
 export function ttftPoints(records: MetricRecord[], provider?: string, model?: string): { x: number; y: number }[] {
-  return records
-    .filter(
-      (r): r is AssistantMetric =>
-        r.type === "assistant" && r.firstTokenAt != null && (provider == null || r.provider === provider) && (model == null || r.model === model),
-    )
-    .map((r) => ({ x: (r.usage.input ?? 0) + (r.usage.cacheWrite ?? 0), y: (r.firstTokenAt as number) - r.requestStart }))
-    .filter((p) => p.y >= 0 && p.y < 600_000);
+  const points = [];
+  for (const r of records) {
+    if (r.type !== "assistant" || (provider != null && r.provider !== provider) || (model != null && r.model !== model)) continue;
+    const point = ttftPoint(r);
+    if (point) points.push(point);
+  }
+  return points;
 }
 
 /** TTFT model per provider/model, based on uncached input tokens. */

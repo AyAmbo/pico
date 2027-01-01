@@ -426,13 +426,14 @@ try {
   await shot("host-approval");
   await inv("session:delete", { sessionId: hostId, permanent: true });
   await inv("app:setSettings", { allowHostSessions: false });
-  await inv("session:abort", { sessionId: s4.id });
-  await waitStatus(s4.id, ["interrupted", "finished"], 20_000);
-  for (let i = 0; i < 40 && (await status(s4.id)).pendingMountChange; i++) await sleep(500);
+  // The slow reply can finish while we visit other sessions. Stop would
+  // cancel the restart that applies the new grant.
+  const deadline = Date.now() + 60_000;
+  while ((await status(s4.id)).pendingMountChange && Date.now() < deadline) await sleep(300);
   const ci4 = await inv("session:containerInfo", { sessionId: s4.id });
   check(
     "pending access change applied after the run",
-    !(await status(s4.id)).pendingMountChange && ci4.mounts.some((m) => m.destination === "/grants/demo-project"),
+    !(await status(s4.id)).pendingMountChange && ci4.mounts.some((m) => m.destination === "/grants/demo-project" && m.mode === "ro"),
     ci4.state,
   );
 

@@ -1,7 +1,11 @@
 // Single source of truth for renderer <-> main communication.
+import type { HistoryBatch } from "./history-transfer";
 import type { RemovedSkill, SkillAction, SkillReview } from "./skills";
+import type { CompactionSettings, CompactionSnapshot } from "./compaction";
 import type { CatalogModel, ModelDraft, ModelSnapshot, ProbeRequest, ProbeResult } from "./model-config";
+import type { LinearFit } from "./metrics";
 import type { TemplateDraft, ContainerTemplate, TemplateCatalog, SoftwareInfo } from "./templates";
+import type { McpServer, McpStatus, McpChange } from "./mcp";
 import type {
   AppSettings,
   ChatImageContent,
@@ -30,7 +34,6 @@ import type {
   Policy,
   PolicyOverride,
   Profile,
-  SessionEntry,
   SessionSummary,
   TaskProgress,
   Toast,
@@ -71,7 +74,7 @@ export interface SessionSnapshot {
   reusedHistory?: boolean;
   summary: SessionSummary;
   draft?: string;
-  entries: SessionEntry[];
+  entries: HistoryBatch;
   /** Transcript files in the session (newest first) */
   transcripts: string[];
   live: LiveState;
@@ -108,7 +111,7 @@ export type StreamBlock =
   { type: "text"; text: string } | { type: "thinking"; thinking: string } | { type: "toolCall"; id: string; name: string; argsText: string; draft?: ToolDraft };
 
 export type SessionEventPayload =
-  | { kind: "entries"; entries: SessionEntry[]; reset: boolean }
+  | { kind: "entries"; entries: HistoryBatch; reset: boolean; historyToken?: string }
   | { kind: "stream"; stream: StreamState | null; pending: PiMessage[] }
   | { kind: "live"; live: Partial<LiveState> }
   | { kind: "ui"; request: ExtensionUiRequest }
@@ -146,12 +149,8 @@ export interface PermissionTree {
 }
 
 export interface MetricsQuery {
-  sessionId?: string;
+  provider?: string;
   sinceMs?: number;
-}
-
-export interface MetricsBundle {
-  records: (MetricRecord & { sessionId: string; sessionTitle: string })[];
 }
 
 export interface CommandResult {
@@ -160,6 +159,9 @@ export interface CommandResult {
 }
 
 /** request channel -> [payload, result] */
+export type GroupFileScope = { profileId: string; groupId: string };
+export type FileScope = { sessionId: string } | GroupFileScope;
+
 export interface IpcRequests {
   "pico:get": [void, import("./collaboration").CollaborationSnapshot];
   "pico:delivery": [{ profileId: string; sessionId: string; deliveryId: string; change: import("./collaboration").DeliveryChange }, void];
@@ -187,6 +189,8 @@ export interface IpcRequests {
   "profiles:activate": [{ id: string }, AppState];
   "profiles:import": [{ path: string }, Profile];
   "profiles:reveal": [{ id: string }, void];
+  "profiles:compaction": [{ profileId: string }, CompactionSnapshot];
+  "profiles:setCompaction": [{ profileId: string; settings: CompactionSettings }, { deferred: number }];
 
   "sessions:list": [void, SessionSummary[]];
   "tasks:list": [{ sessionId: string }, TaskReport[]];
@@ -215,6 +219,10 @@ export interface IpcRequests {
   "session:bash": [{ sessionId: string; command: string; excludeFromContext: boolean; requestId: string }, { exitCode: number | null; output: string }];
   "session:uiResponse": [{ sessionId: string; requestId: string; response: ExtensionUiResponse }, void];
   "session:mcp": [{ sessionId: string }, string[]];
+  "mcp:list": [{ profileId: string }, McpServer[]];
+  "mcp:change": [{ profileId: string; action: McpChange }, McpServer[]];
+  "mcp:export": [{ profileId: string; id: string }, boolean];
+  "mcp:status": [{ profileId: string; sessionId: string; reconnect?: string }, McpStatus | null];
   "session:instructions": [{ sessionId: string; draft: { basePrompt: string; instructions: string } }, { text?: string; last?: string; layers?: string[] }];
   "session:modelAccess": [{ sessionId: string; access: ModelAccess }, void];
   "session:models": [{ sessionId: string; approvedOnly?: boolean }, PiModel[]];
@@ -251,23 +259,20 @@ export interface IpcRequests {
   "sessions:restartRunning": [void, void];
   "terminal:resize": [{ sessionId: string; viewId: string; cols: number; rows: number }, void];
 
-  "files:roots": [{ sessionId: string }, FileRoot[]];
-  "files:references": [{ profileId: string; sessionId: string; paths: string[] }, (Omit<import("./review").FileTarget, "line"> | null)[]];
-  "files:list": [{ sessionId: string; rootId: string; rel: string }, FileNode[]];
-  "files:edit": [{ sessionId: string; rootId: string; rel: string; previous: string; text: string }, void];
+  "files:roots": [FileScope, FileRoot[]];
+  "files:references": [FileScope & { profileId: string; paths: string[] }, (Omit<import("./review").FileTarget, "line"> | null)[]];
+  "files:list": [FileScope & { rootId: string; rel: string }, FileNode[]];
+  "files:edit": [FileScope & { rootId: string; rel: string; previous: string; text: string }, void];
   "files:checkout": [
-    { sessionId: string; rootId: string },
+    FileScope & { rootId: string },
     { git: { branch: string; changed: string[]; checked: number; partial: boolean } | null; writers: string[] },
   ];
-  "files:read": [
-    { sessionId: string; rootId: string; rel: string },
-    { text: string | null; size: number; binary: boolean; truncated: boolean; image?: string },
-  ];
-  "files:upload": [{ sessionId: string; rootId: string; rel: string; sources: string[] }, CommandResult & { names?: string[] }];
-  "files:delete": [{ sessionId: string; rootId: string; rel: string }, CommandResult];
-  "files:mkdir": [{ sessionId: string; rootId: string; rel: string }, CommandResult];
-  "files:reveal": [{ sessionId: string; rootId: string; rel: string }, void];
-  "files:saveAs": [{ sessionId: string; rootId: string; rel: string; draft?: string }, string];
+  "files:read": [FileScope & { rootId: string; rel: string }, { text: string | null; size: number; binary: boolean; truncated: boolean; image?: string }];
+  "files:upload": [FileScope & { rootId: string; rel: string; sources: string[] }, CommandResult & { names?: string[] }];
+  "files:delete": [FileScope & { rootId: string; rel: string }, CommandResult];
+  "files:mkdir": [FileScope & { rootId: string; rel: string }, CommandResult];
+  "files:reveal": [FileScope & { rootId: string; rel: string }, void];
+  "files:saveAs": [FileScope & { rootId: string; rel: string; draft?: string }, string];
   "files:complete": [{ sessionId: string; prefix: string }, string[]];
 
   "grants:add": [{ sessionId: string | null; hostPath: string; mode: "ro" | "rw" }, PermissionTree];
@@ -281,6 +286,7 @@ export interface IpcRequests {
   "skills:change": [{ profileId: string; sessionId: string | null; action: SkillAction }, PermissionTree & { undoGroup?: string; removedKeys?: string[] }];
   "skills:discard": [void, void];
   "policy:get": [{ sessionId: string | null }, PermissionTree];
+  "policy:edit": [{ sessionId: string | null; edit: import("./policy").PermissionEdit }, PermissionTree];
   "policy:setDefault": [{ patch: Partial<Policy> }, PermissionTree];
   "policy:setOverride": [{ sessionId: string; override: PolicyOverride }, PermissionTree];
   "policy:rescan": [void, Inventory];
@@ -328,7 +334,8 @@ export interface IpcRequests {
   "providers:save": [{ profileId: string; revision: string; restart: boolean; reformat: boolean } & ModelDraft, ModelSnapshot];
   "providers:probe": [ProbeRequest, ProbeResult];
 
-  "metrics:query": [MetricsQuery, MetricsBundle];
+  "metrics:estimates": [void, [string, LinearFit][]];
+  "metrics:query": [MetricsQuery, import("./metrics-report").MetricsReport];
 
   "login:write": [{ data: string }, void];
   "login:resize": [{ cols: number; rows: number }, void];
@@ -406,6 +413,8 @@ export const IPC_REQUEST_CHANNELS = [
   "profiles:activate",
   "profiles:import",
   "profiles:reveal",
+  "profiles:compaction",
+  "profiles:setCompaction",
   "sessions:list",
   "tasks:list",
   "tasks:start",
@@ -429,6 +438,10 @@ export const IPC_REQUEST_CHANNELS = [
   "session:bash",
   "session:uiResponse",
   "session:mcp",
+  "mcp:list",
+  "mcp:change",
+  "mcp:export",
+  "mcp:status",
   "session:instructions",
   "session:modelAccess",
   "session:models",
@@ -485,6 +498,7 @@ export const IPC_REQUEST_CHANNELS = [
   "skills:change",
   "skills:discard",
   "policy:get",
+  "policy:edit",
   "policy:setDefault",
   "policy:setOverride",
   "policy:rescan",
@@ -527,6 +541,7 @@ export const IPC_REQUEST_CHANNELS = [
   "providers:validate",
   "providers:save",
   "providers:probe",
+  "metrics:estimates",
   "metrics:query",
   "login:write",
   "login:resize",

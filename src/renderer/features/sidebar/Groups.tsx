@@ -1,55 +1,100 @@
 import { useState } from "react";
-import { ChevronRight, ChevronDown, Folder, Code2, FlaskConical, Layers3, Pin, Plus, MoreHorizontal, ArrowUp, ArrowDown } from "lucide-react";
+import {
+  ChevronRight,
+  ChevronDown,
+  Folder,
+  FolderOpen,
+  FolderSync,
+  Code2,
+  FlaskConical,
+  Layers3,
+  Pin,
+  Plus,
+  MoreHorizontal,
+  ArrowUp,
+  ArrowDown,
+} from "lucide-react";
 import { groupFor, type SessionGroup } from "@shared/collaboration";
 import type { SessionSummary } from "@shared/types";
-import { changePico, organize, useCollaboration, SESSION_MIME, GROUP_MIME } from "../../stores/collaboration";
+import { changePico, organize, workspaceSettings, useCollaboration, SESSION_MIME, GROUP_MIME } from "../../stores/collaboration";
 import { Menu, Modal, useMenu } from "../../components/primitives";
-import { StatusIcon } from "../../components/StatusIcon";
+import { StatusIcon, statusLabel } from "../../components/StatusIcon";
 import { useUi } from "../../stores/ui";
-import { createSession } from "../../lib/session-setup";
+import { createSession, useSessionAction } from "../../lib/session-setup";
+import { WorkspaceFields } from "./SharedWorkspace";
+import { GroupFileLinks } from "../files/FileLink";
+import { openInFiles } from "../files/Review";
+import { FilesView } from "../files/FilesView";
 const colors = { orange: "var(--accent-text)", green: "var(--ok)", blue: "var(--info)", violet: "#9b77db", pink: "#ce6084" };
 const icons = { folder: Folder, code: Code2, lab: FlaskConical, stack: Layers3 };
 export function GroupDialog() {
   const data = useCollaboration((s) => s.data),
     req = useCollaboration((s) => s.organize);
   if (!req || !data) return null;
+  const group = data.groups.find((g) => g.id === req.groupId);
+  if (req.groupId && !group) return null;
+  if (req.view === "files" && group?.workspace)
+    return (
+      <Modal
+        wide
+        title={<span className="ellipsis">Shared files · {group.name}</span>}
+        icon={<FolderOpen size={18} />}
+        className="group-files"
+        onClose={() => useCollaboration.setState({ organize: undefined })}
+      >
+        <GroupFileLinks key={group.id} profileId={data.profileId} groupId={group.id} open={openInFiles}>
+          <FilesView group={{ profileId: data.profileId, groupId: group.id }} />
+        </GroupFileLinks>
+      </Modal>
+    );
   return (
-    <GroupForm
-      key={req.groupId ?? req.sessionId ?? "create"}
-      groups={data.groups}
-      group={data.groups.find((g) => g.id === req.groupId)}
-      sessionId={req.sessionId}
-    />
+    <GroupForm key={req.groupId ?? req.sessionId ?? "create"} groups={data.groups} group={group} sharing={req.view === "workspace"} sessionId={req.sessionId} />
   );
 }
-function GroupForm({ groups, group, sessionId }: { groups: SessionGroup[]; group?: SessionGroup; sessionId?: string }) {
+function GroupForm({ groups, group, sessionId, sharing }: { groups: SessionGroup[]; group?: SessionGroup; sessionId?: string; sharing: boolean }) {
   const initial = sessionId ? groupFor({ groups }, sessionId)?.id : undefined;
   const [choice, choose] = useState(initial ?? "new");
   const [name, setName] = useState(group?.name ?? "");
+  const [workspace, setWorkspace] = useState(group?.workspace);
+  const [saving, save] = useState(false);
   const [icon, setIcon] = useState(group?.icon ?? "folder"),
     [color, setColor] = useState(group?.color ?? "orange");
   const close = () => useCollaboration.setState({ organize: undefined });
   const edit = !sessionId || choice === "new";
   const apply = async () => {
+    if (sharing && (JSON.stringify(group?.workspace) === JSON.stringify(workspace) || (!group?.workspace && !workspace?.enabled))) {
+      close();
+      return;
+    }
     if (!edit && sessionId) {
       if (await changePico({ kind: "move", sessionId, id: choice || null })) close();
       return;
     }
-    const data = group ? null : await changePico({ kind: "create", name, sessionId });
-    const id = group?.id ?? data?.groups.at(-1)?.id;
-    if (id && (await changePico({ kind: "group", id, patch: { name, icon, color } }))) close();
+    const result = group
+      ? await changePico({ kind: "group", id: group.id, patch: sharing ? { workspace } : { name, icon, color } })
+      : await changePico({ kind: "create", name, icon, color, sessionId, workspace: workspace?.enabled ? workspace : undefined });
+    if (result) close();
+  };
+  const submit = async () => {
+    if (saving || (edit && !name.trim())) return;
+    save(true);
+    try {
+      await apply();
+    } finally {
+      save(false);
+    }
   };
   return (
     <Modal
-      title={group ? "Edit group" : sessionId ? "Move to group" : "New group"}
-      onClose={close}
+      title={sharing ? <span className="ellipsis">{group?.name}</span> : group ? "Edit group" : sessionId ? "Move to group" : "New group"}
+      onClose={() => !saving && close()}
       footer={
         <>
-          <button className="btn" onClick={close}>
+          <button className="btn" disabled={saving} onClick={close}>
             Cancel
           </button>
-          <button className="btn primary" disabled={edit && !name.trim()} onClick={() => void apply()}>
-            {group ? "Save" : edit ? "Create group" : "Move"}
+          <button className="btn primary" disabled={saving || (edit && !name.trim())} onClick={() => void submit()}>
+            {saving ? "Applying…" : group ? "Save" : edit ? "Create group" : "Move"}
           </button>
         </>
       }
@@ -66,7 +111,7 @@ function GroupForm({ groups, group, sessionId }: { groups: SessionGroup[]; group
             {initial && <option value="">Remove from group</option>}
           </select>
         )}
-        {edit && (
+        {edit && !sharing && (
           <>
             <input
               autoFocus
@@ -78,7 +123,7 @@ function GroupForm({ groups, group, sessionId }: { groups: SessionGroup[]; group
               value={name}
               onChange={(e) => setName(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && name.trim()) void apply();
+                if (e.key === "Enter" && (group || !workspace?.enabled)) void submit();
               }}
             />
             <div className="row wrap">
@@ -94,6 +139,7 @@ function GroupForm({ groups, group, sessionId }: { groups: SessionGroup[]; group
             </div>
           </>
         )}
+        {edit && (sharing || !group) && <WorkspaceFields value={workspace} onChange={setWorkspace} members={group?.members ?? []} />}
       </div>
     </Modal>
   );
@@ -111,6 +157,7 @@ export function GroupRow({
   searching: boolean;
   children: (s: SessionSummary) => React.ReactNode;
 }) {
+  const action = useSessionAction();
   const menu = useMenu(),
     groups = useCollaboration((s) => s.data?.groups) ?? [];
   const icon = Object.hasOwn(icons, g.icon) ? g.icon : "folder",
@@ -119,13 +166,14 @@ export function GroupRow({
   const status =
     members.find((x) => x.status === "waiting") ??
     members.find((x) => x.status === "error") ??
-    members.find((x) => x.status === "running" || x.status === "starting") ??
+    members.find((x) => x.status === "running" || x.status === "compacting" || x.status === "starting") ??
     members.find((x) => x.unread);
   const [hover, setHover] = useState(false);
+  const browse = () => useCollaboration.setState({ organize: { groupId: g.id, view: "files" } });
   const create = async () => {
     const s = await createSession();
     if (s) {
-      await changePico({ kind: "move", id: g.id, sessionId: s.id }, s);
+      await changePico({ kind: "move", id: g.id, sessionId: s.id }, s, true);
       useUi.getState().navigate({ kind: "session", id: s.id });
     }
   };
@@ -176,7 +224,7 @@ export function GroupRow({
           </span>
           {g.pinned && <Pin size={11} />}{" "}
           {!open && status ? (
-            <span className="row sb-count" title={status.status}>
+            <span className="row sb-count" title={statusLabel(status.status)}>
               <StatusIcon status={status.status} unread={status.unread} />
               {members.filter((s) => s.status === status.status).length}
             </span>
@@ -184,7 +232,18 @@ export function GroupRow({
             <span className="sb-count">{members.length}</span>
           )}
         </button>
-        <button className="icon-btn sm" title="New session in group" aria-label="New session in group" onClick={() => void create()}>
+        {g.workspace?.enabled && (
+          <button className="icon-btn sm shared-files-btn" title="Browse shared files" aria-label="Browse shared files" onClick={browse}>
+            <FolderSync size={14} />
+          </button>
+        )}
+        <button
+          className="icon-btn sm"
+          disabled={action.checking}
+          title={action.label === "New session" ? "New session in group" : action.label}
+          aria-label="New session in group"
+          onClick={() => void create()}
+        >
           <Plus size={14} />
         </button>
         <button className="icon-btn sm" aria-label="Group actions" onClick={(e) => menu.openAt(e.currentTarget)}>
@@ -198,6 +257,8 @@ export function GroupRow({
           align="end"
           items={[
             { label: "Edit group…", onClick: () => organize(undefined, g.id) },
+            { label: "Shared workspace…", icon: <FolderSync size={14} />, onClick: () => workspaceSettings(g.id) },
+            ...(g.workspace ? [{ label: "Browse shared files", icon: <FolderOpen size={14} />, onClick: browse }] : []),
             { label: g.pinned ? "Unpin group" : "Pin group", onClick: () => void changePico({ kind: "group", id: g.id, patch: { pinned: !g.pinned } }) },
             {
               label: "Move up",

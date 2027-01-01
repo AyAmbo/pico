@@ -1,4 +1,5 @@
 // Benchmark a real terminal-to-chat switch against the same large transcript on any build.
+import { longChat } from "../fixtures/long-chat.mjs";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -11,39 +12,52 @@ const { app, page } = await launch(installation, process.argv[2]);
 const call = (key, v) => page.evaluate(([k, v]) => window.pico.invoke(k, v), [key, v]);
 try {
   const { id } = await call("sessions:create", { title: "Long conversation" });
+  const { id: other } = await call("sessions:create", { title: "Other conversation" });
   const dir = join(data, "profiles/personal/sessions", id);
-  const history = [{ type: "session", version: 3, id, cwd: "/workspace", timestamp: new Date().toISOString() }];
-  let parentId = null;
-  const append = (fields) => {
-    const id = "e" + history.length;
-    const timestamp = new Date(1760000000000 + history.length * 1000).toISOString();
-    history.push({ id, parentId, timestamp, ...fields });
-    parentId = id;
-  };
-  const msg = (role, content, extra = {}) =>
-    append({ type: "message", message: { timestamp: 1760000000000 + history.length * 1000, role, content, ...extra } });
-  append({ type: "model_change", provider: "lan", modelId: "qwen3-coder-30b" });
-  append({ type: "thinking_level_change", thinkingLevel: "medium" });
-  for (let i = 1; i <= 300; i++) {
-    if (i === 251) append({ type: "compaction", summary: "Reviewed 250 prompts.", tokensBefore: 76000, firstKeptEntryId: parentId });
-    msg("user", i === 215 ? "Please review. ".repeat(30) + "Neptune" : "Inspect module " + i);
-    for (let j = 1; j <= 3; j++) {
-      const key = "t" + i + "_" + j;
-      msg("assistant", [
-        { type: "thinking", thinking: "Checking the module." },
-        { type: "toolCall", id: key, name: "read", arguments: { path: "src/module" + i + ".ts" } },
-      ]);
-      msg("toolResult", [{ type: "text", text: "export const ok = true;\n".repeat(12) }], { toolCallId: key, toolName: "read", isError: false });
-    }
-    msg("assistant", [{ type: "text", text: "**Module " + i + "** is ready. Verified exports and type checks." }], {
-      provider: "lan",
-      model: "qwen3-coder-30b",
-      stopReason: "stop",
-    });
-  }
+  const history = longChat(id);
+  history.at(-1).message.content[0].text += "\n\n$z^2$\n\n~~~js\nconst answer = 42;\n~~~";
   writeFileSync(join(dir, "pi", "history.jsonl"), history.map((x) => JSON.stringify(x)).join("\n") + "\n");
+  // Only the combined profile has enough samples for a time-to-first-token estimate.
+  const rows = [1, 2, 3, 4, 5].map(
+    (n) =>
+      JSON.stringify({
+        type: "assistant",
+        provider: "lan",
+        model: "qwen3-coder-30b",
+        messageTs: history.at(-1).message.timestamp - (5 - n) * 1000,
+        requestStart: 10,
+        firstTokenAt: 110 + 100 * n,
+        endAt: 1000,
+        usage: { input: n * 1000, output: 100 },
+      }) + "\n",
+  );
+  writeFileSync(join(dir, "state/metrics.jsonl"), rows.pop());
+  writeFileSync(join(dir, "..", other, "state/metrics.jsonl"), rows.join(""));
   await page.locator(".s-item").filter({ hasText: "Long conversation" }).first().click();
   await page.getByText("Module 300", { exact: true }).last().waitFor({ timeout: 60000 });
+  await page.locator(".md .katex").last().waitFor({ timeout: 3000 });
+  await page.locator(".md .hljs-keyword").filter({ hasText: "const" }).first().waitFor({ timeout: 3000 });
+  const estimate = page.locator(".metrics-line .est").filter({ hasText: "600 ms" });
+  await estimate.waitFor();
+  const pill = page.locator(".s-head .model-pill");
+  const composer = page.locator(".composer textarea");
+  const sidebar = (sid) => page.locator('[data-session="' + sid + '"] .s-open');
+  await composer.fill("Draft before switching");
+  await pill.click();
+  await page.getByRole("menuitem", { name: "lan/devstral-small", exact: true }).click();
+  await sidebar(other).click();
+  await pill.filter({ hasText: "Qwen" }).waitFor();
+  assert.equal(await composer.inputValue(), "");
+  await sidebar(id).click();
+  await pill.filter({ hasText: "Devstral" }).waitFor();
+  await estimate.waitFor();
+  assert.equal(await composer.inputValue(), "Draft before switching");
+  assert.ok((await call("sessions:list")).every((s) => s.driver === "none"));
+  await composer.fill("");
+  await pill.click();
+  await page.getByRole("menuitem", { name: "lan/qwen3-coder-30b", exact: true }).click();
+  await pill.filter({ hasText: "Qwen" }).waitFor();
+  console.log("Switched immediately after a stopped model change. Model, timing estimate and draft restored offline.");
   const mode = (name) => page.locator(".segmented button").filter({ hasText: name }).first();
   const trials = [];
   for (let i = 0; i < 3; i++) {
@@ -93,7 +107,8 @@ try {
   await visible(240);
   await page.keyboard.press("Alt+ArrowDown");
   await visible(241);
-  const group = page.locator("[data-row='fold-" + history.find((e) => e.message?.content === "Inspect module 241").id + "'] button");
+  const prompt = history.findIndex((e) => e.message?.content === "Inspect module 241");
+  const group = page.locator("[data-row='fold-" + history[prompt].id + "'] button");
   await group.click();
   await page.locator(".tool-head").first().click();
   await mode("Terminal").click();
@@ -105,11 +120,33 @@ try {
   assert.equal(await page.locator(".tool-head").first().getAttribute("aria-expanded"), "true");
   await page.locator(".tool-head").first().click();
   assert.equal(await page.locator(".composer textarea").inputValue(), "Keep this draft");
-  await page.getByLabel("Conversation display").selectOption("detailed");
+  const display = page.getByLabel("Conversation display");
+  await display.click();
+  await page.locator(".chat-navigator select:open").waitFor();
+  assert.ok(await display.evaluate((select) => [...select.options].every((o) => o.getAttribute("aria-description") && o.scrollWidth <= o.clientWidth + 1)));
+  await page.keyboard.press("Escape");
+  await display.selectOption("detailed");
   await visible(241);
   assert.equal(await page.locator(".turn-fold").count(), 0);
-  await page.getByLabel("Conversation display").selectOption("compact");
+  await display.selectOption("compact");
   await visible(241);
+  assert.equal(await group.getAttribute("aria-expanded"), "true");
+  await group.click();
+  const switchAt = async (node, next) => {
+    // The top row itself disappears during these mode switches.
+    await node.evaluate((el) => {
+      const scroller = el.closest(".chat-scroll");
+      scroller.scrollTop += el.closest("[data-row]").getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    });
+    await sleep(150);
+    await display.selectOption(next);
+    await visible(241);
+    assert.equal(await page.locator(".prompt-jump").innerText(), "241 / 300");
+  };
+  await switchAt(group, "detailed");
+  await switchAt(page.locator('[data-row="' + history[prompt + 3].id + '"]'), "standard");
+  assert.equal(await group.getAttribute("aria-expanded"), "false");
+  console.log("Switching from summaries and individual tool steps kept the same prompt in view.");
   const scroll = page.locator(".chat-scroll");
   await scroll.evaluate((el) => (el.scrollTop = 0));
   await page.getByText("Load earlier messages").click();
@@ -117,6 +154,38 @@ try {
   await page.getByLabel("Jump to latest").click();
   await visible(300);
   assert.ok(await scroll.evaluate((el) => el.scrollWidth === el.clientWidth));
+  await call("app:setSettings", { uiScale: 2, sidebarCollapsed: true });
+  await page.waitForFunction(() => innerWidth <= 720);
+  await display.focus();
+  await page.keyboard.press("Space");
+  await page.locator(".chat-navigator select:open").waitFor();
+  assert.ok(
+    await display.evaluate((select) =>
+      [...select.options].every((option) => {
+        const box = option.getBoundingClientRect();
+        return (
+          box.width > 0 &&
+          box.height > 0 &&
+          box.top >= 0 &&
+          box.left >= 0 &&
+          box.bottom <= innerHeight + 1 &&
+          box.right <= innerWidth + 1 &&
+          option.scrollWidth <= option.clientWidth + 1
+        );
+      }),
+    ),
+    "All three view descriptions should fit at 200% zoom",
+  );
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Escape");
+  assert.equal(await display.inputValue(), "standard");
+  assert.ok(await display.evaluate((el) => document.activeElement === el));
+  await page.keyboard.press("Space");
+  await page.locator(".chat-navigator select:open").waitFor();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelector(".chat-navigator select")?.value === "detailed");
+  assert.equal(await page.locator(".turn-fold").count(), 0);
   console.log("Older pages, jumps, folds, view modes, scroll and draft retained.");
 } finally {
   await installation.cleanup(app);

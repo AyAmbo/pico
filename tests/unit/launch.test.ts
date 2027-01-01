@@ -7,6 +7,7 @@ import { buildLaunchPlan, driverCommand, toolArgs, type LaunchInput } from "../.
 import { PathMap, sessionPaths } from "../../src/main/sessions/layout";
 import { DEFAULT_CONTAINER } from "../../src/main/policy/policy-service";
 import { PiRuntime } from "../../src/main/pi/runtime";
+import { companionArgs } from "../../src/main/sessions/mcp-services";
 import type { ProfileResources } from "../../src/main/pi/resources";
 
 const resources: ProfileResources = {
@@ -75,6 +76,16 @@ function input(over: Partial<LaunchInput> = {}): LaunchInput {
 }
 
 describe("launch plan", () => {
+  it("binds only the selected shared folder alongside the session workspace and tracks mode changes", () => {
+    const shared = { hostPath: "/data/profiles/p/shared/team", mode: "ro" as const };
+    const plan = buildLaunchPlan(input({ shared }), []);
+    expect(plan.runArgs).toContain(shared.hostPath + ":/shared:ro");
+    expect(plan.map.toHost("/shared/test")).toBe(shared.hostPath + "/test");
+    expect(plan.cwd).toBe("/workspace");
+    expect(plan.configHash).not.toEqual(buildLaunchPlan(input({ shared: { ...shared, mode: "rw" } }), []).configHash);
+    expect(buildLaunchPlan(input(), []).map.toHost("/shared/test")).toBeNull();
+    expect(buildLaunchPlan(input({ shared, runtime: "host" }), []).mounts).toEqual([]);
+  });
   it("maps tool decisions to pi flags", () => {
     expect(toolArgs(input().policy, ["studio_tool", "other"])).toEqual(["--tools", "-bash,+grep", "--exclude-tools", "studio_tool"]);
   });
@@ -119,6 +130,29 @@ describe("launch plan", () => {
     expect(a.configHash).not.toBe(b.configHash);
   });
 
+  it("uses the worker network and filtered host mappings for a separate MCP container", () => {
+    const setup = input({
+      container: { ...DEFAULT_CONTAINER, network: "lan", cpus: 2 },
+      endpointNames: ["private-model.example"],
+      hostEntries: [{ host: "private-model.example", ip: "192.0.2.9" }],
+    });
+    const plan = buildLaunchPlan(setup, []);
+    const args = companionArgs(plan, setup, ["-v", "/private-models:/etc/hosts:ro", "-v", "/dev/null:/etc/resolv.conf:ro"], "/only-this-server");
+    expect(args).toEqual(
+      expect.arrayContaining([
+        "--read-only",
+        "--cap-drop=ALL",
+        "container:" + plan.containerName,
+        plan.network!.workerHosts!.path + ":/etc/hosts:ro",
+        "/dev/null:/etc/resolv.conf:ro",
+        "/only-this-server:/channel:rw",
+        "--cpus",
+        "2",
+      ]),
+    );
+    expect(args.join(" ")).not.toMatch(/credentials|private-models|workspace|:.*\/grants|\.agent-view/);
+  });
+
   it("reuses the container across AppImage mounts and refreshes the bundled bridge", () => {
     const root = mkdtempSync(join(tmpdir(), "pico-appimage-"));
     vi.stubEnv("APPIMAGE", join(root, "pico.AppImage"));
@@ -127,34 +161,27 @@ describe("launch plan", () => {
         const resourcesDir = join(root, version);
         const bundled = join(resourcesDir, "bridge");
         mkdirSync(bundled, { recursive: true });
-        for (const file of [
+        const files = [
           "pico-bridge.js",
           "session.mjs",
+          "mcp.mjs",
+          "mcp-client.mjs",
+          "mcp-service.mjs",
           "session-ui.mjs",
           "queue.mjs",
           "app-tools.mjs",
           "side-agent.mjs",
           "model-provider.js",
+          "model-errors.mjs",
           "model-service.mjs",
           "child-provider.js",
-        ])
-          writeFileSync(join(bundled, file), version);
+        ];
+        for (const file of files) writeFileSync(join(bundled, file), version);
         const runtimeDir = join(root, "data", "runtime");
         const runtime = new PiRuntime({ runtimeDir, resourcesDir, binDir: join(runtimeDir, "bin"), execPath: "/app/pico", customPiPath: () => null });
         expect(runtime.bridgeDir(false)).toBe(bundled);
         const bridgeDirHost = runtime.bridgeDir(true);
-        for (const file of [
-          "pico-bridge.js",
-          "session.mjs",
-          "session-ui.mjs",
-          "queue.mjs",
-          "app-tools.mjs",
-          "side-agent.mjs",
-          "model-provider.js",
-          "model-service.mjs",
-          "child-provider.js",
-        ])
-          expect(readFileSync(join(bridgeDirHost, file), "utf8")).toBe(version);
+        for (const file of files) expect(readFileSync(join(bridgeDirHost, file), "utf8")).toBe(version);
         return buildLaunchPlan(input({ bridgeDirHost }), []).configHash;
       };
       expect(mount("first")).toBe(mount("second"));

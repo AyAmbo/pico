@@ -63,6 +63,14 @@ export function Composer(p: ComposerProps) {
   const [dragOver, setDragOver] = useState(false);
   const ta = useRef<HTMLTextAreaElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
+  const completion = useRef<{ value: string; caret: number } | null>(null);
+  // Place the caret when React commits the completion. Waiting until the
+  // next frame can overwrite a selection the user has already made.
+  useLayoutEffect(() => {
+    const pending = completion.current;
+    completion.current = null;
+    if (pending && ta.current?.value === pending.value) ta.current.setSelectionRange(pending.caret, pending.caret);
+  }, [text, popup]);
   // Keyboard selection in the completion popup stays visible.
   useEffect(() => {
     popupRef.current?.querySelector(".popup-item.active")?.scrollIntoView({ block: "nearest" });
@@ -149,6 +157,11 @@ export function Composer(p: ComposerProps) {
     setPopup(null);
   };
 
+  const applyCompletion = (value: string, caret: number) => {
+    completion.current = { value, caret };
+    setText(value);
+    setPopup(null);
+  };
   const accept = (i: number) => {
     if (!popup) return;
     if (popup.kind === "slash") {
@@ -156,11 +169,7 @@ export function Composer(p: ComposerProps) {
       if (!item) return;
       const command = `/${item.name} `;
       const next = command + (text.startsWith("/") ? text.slice(popup.query.length + 1).replace(/^ /, "") : text);
-      setText(next);
-      setPopup(null);
-      requestAnimationFrame(() => {
-        if (ta.current?.value === next) ta.current.setSelectionRange(command.length, command.length);
-      });
+      applyCompletion(next, command.length);
     } else {
       const item = popup.items[i];
       if (!item) return;
@@ -168,12 +177,7 @@ export function Composer(p: ComposerProps) {
       const isRef = item.startsWith("@[") && item.includes("](pico://session/");
       const inserted = (isRef ? item : fileMention(item)) + (item.endsWith("/") ? "" : " ");
       const next = text.slice(0, popup.start) + inserted + text.slice(caret);
-      setText(next);
-      setPopup(null);
-      const pos = popup.start + inserted.length;
-      requestAnimationFrame(() => {
-        if (ta.current?.value === next) ta.current.setSelectionRange(pos, pos);
-      });
+      applyCompletion(next, popup.start + inserted.length);
     }
   };
 
@@ -455,7 +459,7 @@ export function Composer(p: ComposerProps) {
             void addFiles(files);
           }
         }}
-        onBlur={() => setTimeout(() => setPopup(null), 120)}
+        onBlur={() => setPopup(null)}
       />
       {review && <DraftPanel sessionId={p.sessionId} text={text} update={setText} images={images} remove={removeImage} close={() => showReview(false)} />}
       {paste && (

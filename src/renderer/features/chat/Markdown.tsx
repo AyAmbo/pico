@@ -2,14 +2,11 @@ import { FileLink } from "../files/FileLink";
 import { markdownGlobs } from "./markdown-globs";
 import type { PluggableList } from "unified";
 import { ChatImage } from "./ChatImage";
-import { memo, useState, type ReactNode } from "react";
+import { lazy, Suspense, memo, useState, type ReactNode } from "react";
 import { useUi } from "../../stores/ui";
 import { useApp } from "../../stores/app";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
-import rehypeKatex from "rehype-katex";
-import rehypeHighlight from "rehype-highlight";
 import { Check, Copy } from "lucide-react";
 import { clickWebLink } from "../../lib/web-links";
 
@@ -157,22 +154,30 @@ const components: Components = {
   },
 };
 
-const rehype = [rehypeKatex, [rehypeHighlight, { detect: false, ignoreMissing: true }]] as never;
+const RichMarkdown = lazy(() => import("./RichMarkdown"));
 
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
   const math = useApp((s) => s.state?.settings.appearance.math !== false);
   const remark: PluggableList = [remarkGfm, [markdownGlobs, text]];
-  if (math) remark.push(remarkMath);
+  const base = (
+    <ReactMarkdown urlTransform={urlTransform} remarkPlugins={remark} components={components}>
+      {text}
+    </ReactMarkdown>
+  );
+  // Only fenced code has a language for highlighting. Ordinary prose and
+  // inline code can render immediately without loading the math engine.
+  const rich = (math && text.includes("$")) || text.includes("```") || text.includes("~~~");
   return (
     <div className="md">
-      <ReactMarkdown
-        urlTransform={urlTransform}
-        remarkPlugins={remark}
-        rehypePlugins={math ? rehype : ([[rehypeHighlight, { detect: false, ignoreMissing: true }]] as never)}
-        components={components}
-      >
-        {text}
-      </ReactMarkdown>
+      {rich ? (
+        <Suspense fallback={base}>
+          <RichMarkdown math={math} urlTransform={urlTransform} remarkPlugins={remark} components={components}>
+            {text}
+          </RichMarkdown>
+        </Suspense>
+      ) : (
+        base
+      )}
     </div>
   );
 });

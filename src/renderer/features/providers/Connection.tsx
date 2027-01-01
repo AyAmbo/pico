@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { deferredTerminal } from "../terminal/deferredTerminal";
 import { Copy, KeyRound, LogIn, Radio, Trash2 } from "lucide-react";
 import { fields, stringValue, type ProbeResult, type ProviderConfig } from "@shared/model-config";
 import type { ProviderInfo } from "@shared/ipc";
@@ -6,9 +7,10 @@ import { confirmDialog } from "../../components/dialogs";
 import { Spinner } from "../../components/primitives";
 import { call, invoke } from "../../lib/api";
 import { useApp } from "../../stores/app";
-import { LoginTerminal } from "./LoginTerminal";
 import { apiNames } from "./editor";
 import { Compatibility, Field, Flag, MapFields, group } from "./Fields";
+
+const LoginTerminal = deferredTerminal(async () => (await import("./LoginTerminal")).LoginTerminal);
 
 type Props = {
   profileId: string;

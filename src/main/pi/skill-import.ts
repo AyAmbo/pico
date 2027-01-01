@@ -1,11 +1,12 @@
 import { lstatSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { crc32 } from "node:zlib";
-import { parse } from "yaml";
-import { fromBufferPromise } from "yauzl";
+import { createRequire } from "node:module";
+
 import { groupPath, type SkillPreview } from "@shared/skills";
 import { readNoFollow } from "../core/safe-fs";
 
+const load = createRequire(import.meta.url);
 export const SKILL_MANIFEST = "pico-skill-groups.json";
 export const MAX_BYTES = 32 * 1024 * 1024;
 export const MAX_ENTRIES = 1500;
@@ -15,6 +16,7 @@ export const skillName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export function describe(text: string) {
   const match = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
   if (!match || Buffer.byteLength(text) > MAX_TEXT || text.includes("\0")) throw Error("Use a UTF-8 SKILL.md under 512 KB with a YAML header.");
+  const { parse } = load("yaml") as typeof import("yaml");
   const meta = parse(match[1]!, { maxAliasCount: 0, schema: "core" }) as Record<string, unknown> | null;
   const name = meta?.name,
     description = meta?.description;
@@ -74,6 +76,7 @@ export async function inspectSkills(source: string): Promise<SkillBundle[]> {
   if (lstatSync(source).isDirectory()) folder(source);
   else if (basename(source) === "SKILL.md") add({ path: "SKILL.md", data: read(source, MAX_TEXT), executable: false });
   else {
+    const { fromBufferPromise } = await import("yauzl");
     const zip = await fromBufferPromise(read(source, MAX_BYTES), { strictFileNames: true });
     try {
       if (zip.entryCount > MAX_ENTRIES) throw Error("The ZIP has too many files.");

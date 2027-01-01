@@ -3,12 +3,24 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { toolPathResolver } from "../../src/bridge/tool-paths";
 import { describe, expect, it } from "vitest";
-import { defaultPolicy, evaluateToolCall, mergePolicy, normalizeOverride, pathAccess, resolvePosix, toolDecision } from "@shared/policy";
+import { defaultPolicy, permissionPatch, evaluateToolCall, mergePolicy, normalizeOverride, pathAccess, resolvePosix, toolDecision } from "@shared/policy";
 import type { BridgePolicyFile, Grant } from "@shared/types";
 
 const grant = (id: string, mode: "ro" | "rw" = "rw"): Grant => ({ id, hostPath: `/fixtures/${id}`, mode, name: id, addedAt: "" });
 
 describe("policy merge", () => {
+  it("preserves overlapping edits and reset removes only the chosen override", () => {
+    const defaults = defaultPolicy();
+    let current: import("@shared/types").PolicyOverride = { mcp: { one: false, two: true }, grantsAdded: [grant("a")] };
+    for (const change of [
+      { key: "tools", name: "read", value: "ask" },
+      { key: "mcp", name: "three", value: false },
+      { key: "mcp", name: "one", value: null },
+    ] as const)
+      current = normalizeOverride(defaults, { ...current, ...permissionPatch(current, change) });
+    expect(current).toEqual({ tools: { read: "ask" }, mcp: { two: true, three: false }, grantsAdded: [grant("a")] });
+    expect(() => permissionPatch(current, { key: "mcp", name: "one", value: "ask" })).toThrow();
+  });
   it("applies session overrides on top of defaults", () => {
     const d = { ...defaultPolicy(), grants: [grant("a"), grant("b")] };
     const eff = mergePolicy(d, { tools: { bash: "ask" }, grantsRemoved: ["a"], grantsAdded: [grant("c", "ro")], workspaceMode: "ro" });

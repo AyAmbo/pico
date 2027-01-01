@@ -2,17 +2,19 @@
 // workers can only request inference through the socket in their own session.
 import { createServer } from "node:net";
 import { once } from "node:events";
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
+import { modelErrors } from "./model-errors.mjs";
 
 const control = createInterface({ input: process.stdin });
 const socket = "/channel/model.sock";
 const send = (record) => process.stdout.write(JSON.stringify(record) + "\n");
 const key = (m) => m.provider + "/" + m.id;
 let runtime,
+  failureFor,
   catalog = [],
   primary;
 const permitted = new Map();
@@ -96,13 +98,7 @@ async function handle(client, line, abort) {
   for await (const event of stream) {
     if (abort.signal.aborted) break;
     if (event.type === "error") {
-      const status = event.error?.errorMessage?.match(/\b(401|403|404|408|429|5\d\d)\b/)?.[0];
-      const msg = event.error?.errorMessage ?? "";
-      const failure = /authentica|sign.?in|expired|invalid.*key|unauthorized|token.*refresh/i.test(msg)
-        ? "Provider sign-in failed. Check Providers & models."
-        : /context.*(length|exceed|limit|window)|too many tokens/i.test(msg)
-          ? "Model context limit reached. Compact the session or choose a larger model."
-          : "Model request failed" + (status ? " (HTTP " + status + ")" : "") + ". Check the provider and session network.";
+      const failure = failureFor(event.error);
       client.end(JSON.stringify({ failure }) + "\n");
       return;
     }
@@ -111,7 +107,12 @@ async function handle(client, line, abort) {
   client.end();
 }
 async function boot(command) {
-  const { ModelRuntime } = await import(pathToFileURL(join(process.argv[2], "dist/index.js")).href);
+  // This helper only serves models. Loading the full SDK also initializes the
+  // interactive editor and CLI. Keep the public entry for other pi layouts.
+  const dist = join(process.argv[2], "dist");
+  const core = join(dist, "core/model-runtime.js");
+  const { ModelRuntime } = await import(pathToFileURL(existsSync(core) ? core : join(dist, "index.js")).href);
+  failureFor = await modelErrors(process.argv[2]);
   mkdirSync("/tmp/agent", { recursive: true, mode: 0o700 });
   writeFileSync("/tmp/agent/models.json", command.config, { mode: 0o600 });
   const env = command.variables ?? {};

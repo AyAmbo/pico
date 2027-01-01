@@ -61,7 +61,10 @@ export function profileModels(known: PiModel[], doc: ModelConfig, settings: Reco
 export function branchSelection(entries: SessionEntry[], meta: SessionMeta): Selection | undefined {
   if (meta.initialSelection) return meta.initialSelection;
   let provider, modelId, thinkingLevel;
-  for (const e of activePath(buildIndex(entries), meta.leafId, entries)) {
+  // A transcript without forks is already in branch order. Side branches,
+  // edited leaves and malformed parent links still use the full tree.
+  const linear = meta.leafId === undefined && entries.every((e, i) => e.parentId === (entries[i - 1]?.id ?? null));
+  for (const e of linear ? entries : activePath(buildIndex(entries), meta.leafId, entries)) {
     if (e.type === "model_change" && typeof e.provider === "string" && typeof e.modelId === "string") {
       provider = e.provider;
       modelId = e.modelId;

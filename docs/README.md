@@ -22,7 +22,9 @@
 | Check a long-running job without interrupting it | [Side chat and diagnostics](SESSIONS.md#side-chat) |
 | Import, edit or group skills for one session or a profile | [Skill library](PERMISSIONS.md#import-and-manage-skills) |
 | Install my own extension or limit its tools | [Extensions](PERMISSIONS.md#extensions) · [Permission defaults](PERMISSIONS.md#choose-tool-permissions) |
+| Connect an MCP server and keep it across restarts | [MCP setup, access and recovery](MCP.md) |
 | Group sessions and let agents talk to each other | [Session groups](COLLABORATION.md) · [Messaging](COLLABORATION.md#messaging) |
+| Give a group a shared folder in the profile | [Shared group workspace](COLLABORATION.md#shared-group-workspace) |
 | Let an agent request a change to pico | [Pico permissions](COLLABORATION.md#pico-permissions) |
 
 ## Run containers
@@ -35,4 +37,4 @@
 ## Troubleshooting and development
 
 - [Frequently asked questions](FAQ.md) · [Window recovery](FAQ.md#window-recovery) · [Session recovery](FAQ.md#session-recovery)
-- [Security and private reporting](../SECURITY.md) · [Architecture](DESIGN.md) · [Build and test](BUILD.md) · [Desktop tests](TESTING.md) · [Release checklist](RELEASE.md)
+- [Security and private reporting](../SECURITY.md) · [Architecture](DESIGN.md) · [Build and test](BUILD.md) · [Desktop tests](TESTING.md) · [Regression checklist](REGRESSIONS.md) · [Release checklist](RELEASE.md)

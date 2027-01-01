@@ -37,6 +37,7 @@ import {
 import type { StreamState, ToolDraft } from "@shared/ipc";
 import type { AssistantMetric, ChatImageContent, ContentBlock, PiMessage, SessionEntry } from "@shared/types";
 import { rawMessageText, textOf, type Siblings } from "@shared/chat-model";
+import { thoughtKey, toolKey } from "@shared/turns";
 import { deriveMetric } from "@shared/metrics";
 import { formatCost, formatDuration, formatRate, formatTokens } from "@shared/format";
 import { Spinner } from "../../components/primitives";
@@ -147,17 +148,14 @@ function DiffView({ edits }: { edits: { oldText: string; newText: string }[] }) 
 
 // Virtual rows can unmount when scrolling. Remember explicit disclosures
 // per transcript without keeping their bodies or decoded images mounted.
-export const OpenDetails = createContext<Map<string, number> | null>(null);
+export const OpenDetails = createContext<{ positions: Map<string, number>; setOpen: (key: string, open: boolean) => void } | null>(null);
 function useDisclosure(key?: string) {
-  const keys = useContext(OpenDetails);
-  const [open, setOpen] = useState(() => !!key && !!keys?.has(key));
+  const details = useContext(OpenDetails);
+  const [open, setOpen] = useState(() => !!key && !!details?.positions.has(key));
   return [
     open,
     (value: boolean) => {
-      if (keys && key) {
-        if (value) keys.set(key, 0);
-        else keys.delete(key);
-      }
+      if (key) details?.setOpen(key, value);
       setOpen(value);
     },
   ] as const;
@@ -194,6 +192,7 @@ function Delivery({ target, result }: { target: string; result?: PiMessage }) {
 }
 export function ToolCard({
   startedAt,
+  messageId,
   toolId,
   name,
   args: rawArgs,
@@ -204,6 +203,7 @@ export function ToolCard({
 }: {
   name: string;
   startedAt?: number;
+  messageId?: string | number;
   toolId?: string;
   args: Record<string, unknown> | null | undefined;
   result?: PiMessage;
@@ -211,7 +211,7 @@ export function ToolCard({
   partial?: string;
   draft?: ToolDraft & { argsText: string };
 }) {
-  const [open, setOpen] = useDisclosure(toolId ? "tool:" + toolId : undefined);
+  const [open, setOpen] = useDisclosure(toolId ? toolKey(messageId, toolId) : undefined);
   const [showPreview, setShowPreview] = useState<boolean>();
   const expanded = draft ? (showPreview ?? !!draft.preview) : open;
   const isError = !!result?.isError;
@@ -280,7 +280,7 @@ export function ToolCard({
 
 export function ThinkingBlock({ text, live, detail }: { text: string; live?: boolean; detail?: string }) {
   const [open, setOpen] = useDisclosure(detail);
-  const positions = useContext(OpenDetails);
+  const positions = useContext(OpenDetails)?.positions;
   const restoreScroll = useCallback(
     (el: HTMLDivElement | null) => {
       if (el && detail) el.scrollTop = positions?.get(detail) ?? 0;
@@ -563,8 +563,8 @@ function AssistantBody({
       {content.map((c, i) => {
         if (c.type === "text") return c.text ? <Markdown key={i} text={c.text} /> : null;
         if (c.type === "thinking") {
-          const key = "thinking:" + messageId + ":" + thought++;
-          return <ThinkingBlock key={key} detail={messageId != null ? key : undefined} text={c.thinking} live={live && i === content.length - 1} />;
+          const key = messageId != null ? thoughtKey(messageId, thought++) : undefined;
+          return <ThinkingBlock key={key ?? i} detail={key} text={c.thinking} live={live && i === content.length - 1} />;
         }
         if (c.type === "toolCall") {
           const id = c.id;
@@ -574,6 +574,7 @@ function AssistantBody({
           return (
             <ToolCard
               key={draft ? `draft-${i}` : id || i}
+              messageId={messageId}
               toolId={id}
               startedAt={running?.activeStart ?? running?.startedAt}
               name={c.name}
@@ -701,6 +702,7 @@ export function StreamingMessage({ stream }: { stream: StreamState }) {
         stream.runningTools.map((t) => (
           <ToolCard
             key={t.id}
+            messageId={stream.messageTs}
             toolId={t.id}
             startedAt={t.activeStart ?? t.startedAt}
             name={t.name}

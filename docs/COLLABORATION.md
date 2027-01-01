@@ -6,7 +6,20 @@
 
 Open the arrow beside **New session** and choose **New group**. Drag sessions into a group, reorder them, or use **Move to group**. The plus on a group creates a session there. Forks follow their parent’s group when you accept any resulting access changes. Ungrouping keeps the sessions. Use `@`, drag a session into the composer, or paste a copied session link to mention another conversation.
 
-Grouping and mentioning sessions grant no access by themselves. If you only want to check progress yourself, open [Side chat](SESSIONS.md#side-chat). No agent-to-agent permissions are required.
+Groups start with file sharing off. Mentions do not grant access. If you only want to check progress yourself, open [Side chat](SESSIONS.md#side-chat). No agent-to-agent permissions are required.
+
+## Shared group workspace
+
+Turn on **Shared workspace** when creating a group or open **Group actions → Shared workspace**. Each container keeps its private `/workspace`. Members with access see the same persistent folder at `/shared`. For example, give an implementer **Read & write** and a reviewer **Read-only** so they can work from the same files without sharing drafts or conversations.
+
+- Set **New members** to **Off**, **Read-only** or **Read & write**. The first time you enable sharing, pico suggests read-only access. Changing the default affects future joins. Use the bulk button to apply it to everyone, or change individual rows. You can also change one member from its **Access** tab.
+- **Tell agents about /shared** adds a brief note about the folder and access mode. It works independently of the session guide and respects **Pause all Pico access**. Messaging permissions stay separate.
+- Click the shared folder icon on the group to browse, add or edit files yourself, even with no running sessions. Members with access also have **Files → Shared**. Writes and deletions affect everyone. Coordinate simultaneous edits. Relative Markdown links also work in the group browser when the group has no members.
+- Adding access can wait for current work to finish. Reducing access or moving out of the group can interrupt running work. A mount change can recreate the container. Host sessions have no group mounts and their shells run directly on the host.
+
+Before you make a change that would cut off an unsaved shared edit, pico offers **Save file**, **Save a copy**, **Discard edits** or **Cancel**. If another writer has changed the file, the original stays on disk and your edits stay open for recovery.
+
+Leaving a group removes that session’s group access. Rejoining uses the current default. Turning off sharing clears member grants and keeps the files under `shared/<group-id>` inside the profile. Use **Group actions → Browse shared files** to open them. Ungrouping also keeps that folder, accessible from the profile in your file manager. Review permissions again after importing a profile on a different computer.
 
 ## Delegate a task
 
@@ -45,7 +58,7 @@ Agents use `pico_send` for both. The optional `delivery` field accepts `followUp
 
 Open an incoming message above the recipient’s composer to read it, change its timing, **Postpone** until you choose **Resume delivery**, or **Cancel message**. Choosing **Steer** yourself applies only to that message. The message keeps its sender and never becomes a user prompt or approval.
 
-While the profile stays open, queued messages survive automatic restarts and idle stops. The sender can go idle. A stopped recipient waits for you to start it. When permissions change, Pico checks access again. Open **Review** in the recipient’s chat to approve a message once or cancel it. Revoking the required permission, pausing messaging, explicitly stopping or interrupting either session, switching profiles or quitting Pico cancels pending delivery. Pico keeps pending text in memory and records delivery status in **Show activity**.
+While the profile stays open, queued messages survive automatic restarts and idle stops. The sender can go idle. A stopped recipient waits for you to start it. When permissions change, Pico checks access again. This includes changes to the MCP servers available to either session, including template-specific servers. Open **Review** in the recipient’s chat to approve a message once or cancel it. Revoking the required permission, pausing messaging, explicitly stopping or interrupting either session, switching profiles or quitting Pico cancels pending delivery. Pico keeps pending text in memory and records delivery status in **Show activity**.
 
 Messaging warns every 12 outgoing messages by default. Choose **Off** for unlimited exchanges or **Pause** to require approval before continuing beyond the threshold. Optional token and cost budgets use reported session usage since the first outgoing message in this app run or the last reset. They check at send time. They are not hard billing caps. Pause messaging manually at any time.
 

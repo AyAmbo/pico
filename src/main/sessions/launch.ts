@@ -3,15 +3,17 @@
 import { createHash } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import { isInside } from "../core/safe-fs";
-import type { ContainerConfig, Grant, Policy, RuntimeKind } from "@shared/types";
+import type { ContainerConfig, FileRoot, Grant, Policy, RuntimeKind } from "@shared/types";
 import type { ContainerTemplate } from "@shared/templates";
 import { BUILTIN_TOOLS, DEFAULT_ACTIVE_TOOLS, OPTIONAL_BUILTIN_TOOLS, toolDecision } from "@shared/policy";
 import type { ResourceEntry, ProfileResources } from "../pi/resources";
 import type { WireGuardLaunch } from "../container/wireguard";
 import { agentView, modelChannel, resourceKey, sessionResources, subagentPackage } from "./session-files";
 import { AGENT, type Mount, PathMap, type SessionPaths } from "./layout";
+import { mcpKey, type McpSelection } from "../pi/mcp";
 
 export interface LaunchInput {
+  mcp?: McpSelection;
   runtime: RuntimeKind;
   sessionId: string;
   profileId: string;
@@ -30,6 +32,7 @@ export interface LaunchInput {
   hostAgentDir?: string;
   policy: Policy;
   activeGrants: Grant[];
+  shared?: Pick<FileRoot, "hostPath" | "mode">;
   container: ContainerConfig;
   resources: ProfileResources;
   /** pi runtime mount spec */
@@ -49,6 +52,8 @@ export interface LaunchInput {
 }
 
 export interface LaunchPlan {
+  mcpKey?: string;
+  profileServers?: { id: string; name: string; revision: number }[];
   runtime: RuntimeKind;
   containerName: string;
   runArgs: string[];
@@ -161,6 +166,7 @@ export function buildLaunchPlan(input: LaunchInput, knownExtensionTools: string[
     if (input.template) mounts.push({ host: p.tools, agent: AGENT.tools, mode: "rw" });
     mounts.push({ host: p.attachments, agent: AGENT.attachments, mode: "ro" });
     mounts.push({ host: p.workspace, agent: AGENT.workspace, mode: input.policy.workspaceMode });
+    if (input.shared) mounts.push({ host: input.shared.hostPath, agent: AGENT.shared, mode: input.shared.mode });
     mounts.push({ host: p.pi, agent: AGENT.session, mode: "rw" });
     mounts.push({ host: p.state, agent: AGENT.state, mode: "rw" });
     mounts.push({ host: agentView(p), agent: AGENT.agentDir, mode: "rw" });
@@ -234,8 +240,10 @@ export function buildLaunchPlan(input: LaunchInput, knownExtensionTools: string[
     PI_SKIP_VERSION_CHECK: "1",
     ...(container && input.container.network !== "full" ? { HOME: "/tmp/pico-home" } : {}),
   };
+  if (input.policy.extensions["builtin:mcp"] === false || input.mcp?.invalid) env.PICO_MCP_DISABLED = "1";
 
   if (container) {
+    if (input.mcp && !env.PICO_MCP_DISABLED) env.PICO_MCP_INPUT = "1";
     piArgs.push("--extension", AGENT.bridge + "/model-provider.js");
     if (resources.extensions.some(subagentPackage)) env.PI_SUBAGENTS_PI_CODING_AGENT_PACKAGE_ROOT = join(AGENT.runtime, input.piPackageRel);
   }
@@ -325,6 +333,8 @@ export function buildLaunchPlan(input: LaunchInput, knownExtensionTools: string[
 
   return {
     runtime: input.runtime,
+    mcpKey: mcpKey(input.mcp),
+    profileServers: input.mcp?.entries.map(({ id, name, revision }) => ({ id, name, revision })),
     containerName: name,
     runArgs,
     network,

@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { MAX_LINKS_PER_CHECK, fileReference, type FileTarget, type DocumentPath } from "@shared/review";
+import type { FileScope } from "@shared/ipc";
 import { useApp } from "../../stores/app";
 import { toast } from "../../stores/ui";
 import { invoke } from "../../lib/api";
@@ -8,10 +9,10 @@ type Candidate = { path: string; visible: boolean; update: (kind: FileTarget["ki
 
 // Only check paths near the viewport. A long transcript can contain thousands
 // of references, including repeated paths in collapsed tool output.
-function linkChecks(profileId: string, sessionId: string) {
+function linkChecks(profileId: string, scope: FileScope, openTarget: (target: FileTarget) => void) {
   const elements = new Map<Element, Candidate>();
   const pending = new Set<string>();
-  const check = (paths: string[]) => invoke("files:references", { profileId, sessionId, paths });
+  const check = (paths: string[]) => invoke("files:references", { profileId, ...scope, paths });
   let timer: ReturnType<typeof setTimeout> | undefined;
   let checking = false;
   function schedule() {
@@ -87,7 +88,7 @@ function linkChecks(profileId: string, sessionId: string) {
       const seq = ++request;
       const [target] = await check([path]).catch(() => []);
       if (seq !== request) return;
-      if (target) window.dispatchEvent(new CustomEvent("pico-file", { detail: { sessionId, target: { ...target, line } } }));
+      if (target) openTarget({ ...target, line });
       else {
         for (const c of elements.values()) if (c.path === path) c.update(null);
         toast("warning", "Path no longer available", "The file or folder moved, was deleted or is no longer shared.");
@@ -100,8 +101,30 @@ export const DocumentSource = createContext<DocumentPath | undefined>(undefined)
 const Links = createContext<ReturnType<typeof linkChecks> | null>(null);
 export function FileLinks({ sessionId, children }: { sessionId?: string; children: ReactNode }) {
   const profileId = useApp((s) => s.state?.activeProfile?.id);
-  const checks = useMemo(() => (profileId && sessionId ? linkChecks(profileId, sessionId) : null), [profileId, sessionId]);
+  const checks = useMemo(
+    () =>
+      profileId && sessionId
+        ? linkChecks(profileId, { sessionId }, (target) => window.dispatchEvent(new CustomEvent("pico-file", { detail: { sessionId, target } })))
+        : null,
+    [profileId, sessionId],
+  );
   useEffect(() => checks?.start(), [checks]);
+  return <Links.Provider value={checks}>{children}</Links.Provider>;
+}
+
+export function GroupFileLinks({
+  profileId,
+  groupId,
+  open,
+  children,
+}: {
+  profileId: string;
+  groupId: string;
+  open: (id: string, target: FileTarget) => void;
+  children: ReactNode;
+}) {
+  const checks = useMemo(() => linkChecks(profileId, { profileId, groupId }, (target) => open("group:" + groupId, target)), [profileId, groupId, open]);
+  useEffect(() => checks.start(), [checks]);
   return <Links.Provider value={checks}>{children}</Links.Provider>;
 }
 

@@ -1,7 +1,12 @@
 import { ModelService } from "./model-service";
+import { selectedMcp, mcpKey } from "../pi/mcp";
 import { TaskBoard } from "./tasks";
 import { prepareSessionFiles, resourceKey, sessionResources } from "./session-files";
 import { modelEndpoints } from "@shared/model-config";
+import { MetricsService } from "./metrics-service";
+import { CHAT_ESTIMATE_REFRESH_MS } from "@shared/metrics";
+import { isBusyStatus } from "@shared/turns";
+import { sharedWorkspace, type Collaboration } from "@shared/collaboration";
 import type { CleanupSettings } from "@shared/cleanup";
 import { cleanupDue, stoppedPair } from "./cleanup";
 import type { ProfileModels } from "./model-selection";
@@ -13,7 +18,7 @@ import { packageList, type ContainerTemplate, type SoftwareInfo } from "@shared/
 import { cp, rm } from "node:fs/promises";
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
-import type { PermissionTree, SessionEventPayload } from "@shared/ipc";
+import type { MetricsQuery, PermissionTree, SessionEventPayload } from "@shared/ipc";
 import type {
   AppSettings,
   ContainerConfig,
@@ -28,7 +33,7 @@ import type {
   TaskProgress,
 } from "@shared/types";
 import { autoTitle } from "@shared/format";
-import { mergePolicy, normalizeOverride } from "@shared/policy";
+import { mergePolicy, normalizeOverride, permissionPatch, type PermissionEdit } from "@shared/policy";
 import { isPrivateLanSubnet } from "@shared/wireguard";
 import { newId } from "../app/paths";
 import { logger } from "../core/log";
@@ -57,8 +62,9 @@ import { assertContainedDir, copyPrivateFile } from "../core/safe-fs";
 import { modelsVersion, configuredProviders, ensureCredentials, prepareHostAgentDir, syncHostAuth } from "../pi/credentials";
 import { SessionController, type ControllerHost, type EffectiveNet } from "./controller";
 import { buildLaunchPlan, containerName, type LaunchPlan } from "./launch";
-import { AGENT, ensureSessionDirs, sessionPaths } from "./layout";
+import { AGENT, ensureSessionDirs, groupPath, sessionPaths } from "./layout";
 import { newSessionMeta, SessionStore } from "./session-store";
+import { profileFits } from "./metrics";
 import { trashOrExplain } from "../profiles/profile-service";
 import { completeTranscript, listTranscripts, searchTranscript } from "./transcript";
 
@@ -147,6 +153,7 @@ export class SessionService {
   private profile: Profile | null = null;
   private profileDir = "";
   private store: SessionStore | null = null;
+  private estimates?: { expires?: number; fits: ReturnType<typeof profileFits> };
   private controllers = new Map<string, SessionController>();
   private visible: string | null = null;
   private changeTimer: NodeJS.Timeout | null = null;
@@ -184,6 +191,7 @@ export class SessionService {
       this.profile = profile;
       this.profileDir = profileDir;
       this.store = profile ? new SessionStore(profileDir) : null;
+      this.estimates = undefined;
       this.access = profile ? new AgentAccess(this, this.d, profileDir, profile.id, () => this.notifyChanged()) : undefined;
       this.visible = null;
       this.recent = [];
@@ -216,6 +224,7 @@ export class SessionService {
   }
 
   async disposeAll(): Promise<void> {
+    this.metrics.close();
     const all = [...this.controllers.values()];
     const results = await Promise.allSettled(all.map((c) => c.dispose()));
     const failures: unknown[] = [];
@@ -418,7 +427,7 @@ export class SessionService {
       killPiInContainer: (name) => this.d.containers.killPi(name),
       podmanBin: async () => (await this.d.podman.locate()) ?? "podman",
       writeBridgePolicy: (meta, plan) => this.writeBridgePolicy(meta, plan, ctx),
-      recordInventory: (plan, report) => this.d.resources.recordReport(ctx.profileDir, report as never, plan.loadedExtensionIds, plan.map),
+      recordInventory: (plan, report) => this.d.resources.recordReport(ctx.profileDir, report as never, plan.loadedExtensionIds, plan.map, plan.profileServers),
       saveMeta: (meta) => {
         ctx.store.save(meta);
       },
@@ -519,10 +528,11 @@ export class SessionService {
       );
       if (missing.length) throw Error("Cannot resolve allowed hosts to IPv4. Check DNS or the allowlist and retry. " + missing.join(", "));
     }
-    const inventory = this.d.resources.inventory(profileDir);
+    const inventory = this.d.resources.inventory(profileDir, paths.state);
     const knownExtensionTools = inventory.tools.filter((t) => t.extensionId !== CORE_EXTENSION_ID).map((t) => t.name);
     const input = {
       runtime: meta.runtime,
+      mcp: selectedMcp(profileDir, meta, policy, resources),
       sessionId: meta.id,
       profileId: ctx.profileId,
       ownerTag: this.d.ownerTag,
@@ -540,6 +550,7 @@ export class SessionService {
       hostAgentDir,
       policy,
       activeGrants: this.d.policy.activeGrants(policy, scopesFor(ctx.profileId, meta.id)),
+      shared: this.store === ctx.store ? this.access?.sharedRoot(meta) : undefined,
       container,
       resources,
       piRoot: mount.hostRoot,
@@ -583,8 +594,18 @@ export class SessionService {
         resourceReads: plan.resourceReads.filter(({ kind, id }) => (kind === "skills" ? activeSkills : policy[kind])[id] !== false).map(({ path }) => path),
       },
     );
-    if (this.store === ctx.store && this.access)
-      updateGuide(paths, meta, this.access.store.settings(meta.id), bp, this.d.policy.containerEffective(profileDir, meta));
+    if (this.store === ctx.store && this.access) {
+      const shared = this.access.mountedShared(meta, plan.mounts);
+      if (shared) bp.paths.push({ path: AGENT.shared, mode: shared.mode });
+      updateGuide(
+        paths,
+        meta,
+        this.access.store.settings(meta.id),
+        bp,
+        this.d.policy.containerEffective(profileDir, meta),
+        shared?.notify ? shared.mode : undefined,
+      );
+    }
     this.d.policy.writeBridgePolicy(paths.policyFile, bp);
   }
 
@@ -696,6 +717,7 @@ export class SessionService {
       const dir = sessionPaths(ctx.profileDir, id).dir;
       if (permanent) await rm(dir, { recursive: true, force: true });
       else await trashOrExplain(this.d.trash, dir);
+      this.estimates = undefined;
       this.drafts.delete(ctx.profileId + ":" + id);
       if (this.store === ctx.store) this.access?.store.forget(id);
       if (!permanent && meta.runtime === "container")
@@ -877,11 +899,21 @@ export class SessionService {
     const meta = sessionId ? this.controller(sessionId).meta : null;
     const effective = mergePolicy(defaults, meta?.policyOverride ?? null);
     return {
-      inventory: this.d.resources.inventory(profileDir),
+      inventory: this.d.resources.inventory(profileDir, meta ? sessionPaths(profileDir, meta.id).state : undefined),
       defaults: { ...defaults, grants: annotate(defaults.grants, scopesFor(profileId, null)) },
       override: meta?.policyOverride ?? null,
       effective: { ...effective, grants: annotate(effective.grants, scopesFor(profileId, sessionId)) },
     };
+  }
+
+  editPermission(sessionId: string | null, edit: PermissionEdit) {
+    // Both setters persist synchronously before awaiting runtime reconciliation.
+    if (sessionId) {
+      const current = this.controller(sessionId).meta.policyOverride ?? {};
+      return this.setOverride(sessionId, { ...current, ...permissionPatch(current, edit) });
+    }
+    if (edit.key === "restoreGrant" || edit.value === null) throw Error("Choose a profile default.");
+    return this.setDefaults(permissionPatch(this.d.policy.defaults(this.ctx().profileDir), edit));
   }
 
   /** Persist a session override. */
@@ -902,6 +934,48 @@ export class SessionService {
     return this.permissionTree(null);
   }
 
+  async mcpChanged() {
+    const { profileDir } = this.ctx();
+    this.access?.inbox.recheck();
+    const resources = this.d.resources.get(profileDir);
+    const ops = [];
+    for (const c of this.controllers.values()) {
+      if (c.meta.runtime !== "container") continue;
+      // Invalidate plans synchronously, even while the pi driver is absent.
+      if (c.currentDriver === "none") {
+        c.bumpConfigVersion();
+        continue;
+      }
+      const selected = selectedMcp(profileDir, c.meta, this.d.policy.effective(profileDir, c.meta), resources);
+      if (selected) ops.push({ c, op: c.updateMcp(selected) });
+    }
+    await settleRevocations(ops);
+  }
+
+  async applyWorkspaceChanges(before: Collaboration, after: Collaboration) {
+    const ctx = this.ctx();
+    const changed: SessionController[] = [],
+      reminders: SessionController[] = [];
+    for (const c of this.controllers.values()) {
+      const previous = sharedWorkspace(before, c.meta),
+        next = sharedWorkspace(after, c.meta);
+      if (previous?.id !== next?.id || previous?.mode !== next?.mode) changed.push(c);
+      else if (previous?.notify !== next?.notify) reminders.push(c);
+    }
+    await this.afterPolicyChange(ctx, changed);
+    for (const c of reminders) if (this.isCurrent(c)) c.refreshPolicy();
+    // A worker left by a previous process might not have a controller yet.
+    for (const g of before.groups) {
+      if (!g.workspace?.enabled) continue;
+      for (const [id, mode] of Object.entries(g.workspace.access)) {
+        const next = sharedWorkspace(after, { id, runtime: "container" });
+        if (next?.id === g.id && (mode === "ro" || next.mode === "rw")) continue;
+        if (this.d.unverified?.(containerName(this.d.ownerTag, ctx.profileId, id)))
+          throw Error("The change is saved, but an earlier container may still have access to /shared. Retry the container check.");
+      }
+    }
+  }
+
   /**
    * Apply a policy change to running sessions. Tool rules apply instantly through the bridge.
    * Mount changes recreate the container: immediately (interrupting) when access was taken away,
@@ -909,22 +983,31 @@ export class SessionService {
    * rejects (the change itself stays saved) when a session could not be confirmed stopped.
    */
   private async afterPolicyChange(ctx: ProfileCtx, ctrls: SessionController[]): Promise<void> {
-    const revocations: { c: SessionController; op: Promise<void> }[] = [];
-    for (const c of ctrls) {
+    this.access?.inbox.recheck();
+    const ops = ctrls.map((c) => ({ c, op: this.reconcilePolicy(ctx, c) }));
+    this.notifyChanged();
+    await settleRevocations(ops);
+  }
+
+  private async reconcilePolicy(ctx: ProfileCtx, c: SessionController): Promise<void> {
+    // One damaged session must not prevent revocations in other group members.
+    c.bumpConfigVersion();
+    try {
       c.refreshPolicy();
-      if (c.meta.runtime !== "container") continue;
-      c.bumpConfigVersion();
+      if (c.meta.runtime !== "container") return;
       // Compare what should be mounted with what the container was actually created with.
       const after = this.d.policy.effective(ctx.profileDir, c.meta);
-      const desired = new Map<string, Grant>(
+      const desired = new Map<string, Pick<Grant, "hostPath" | "mode">>(
         this.d.policy.activeGrants(after, scopesFor(ctx.profileId, c.meta.id)).map((g) => [`${AGENT.grants}/${g.name}`, g]),
       );
+      const shared = this.access && sharedWorkspace(this.access.store.data, c.meta);
+      if (shared) desired.set(AGENT.shared, { hostPath: groupPath(ctx.profileDir, shared.id), mode: shared.mode });
       const applied = c.appliedMounts();
       let narrowed = false;
       let changed = false;
       if (applied) {
         for (const m of applied) {
-          if (m.agent.startsWith(`${AGENT.grants}/`)) {
+          if (m.agent === AGENT.shared || m.agent.startsWith(`${AGENT.grants}/`)) {
             const want = desired.get(m.agent);
             if (!want || want.hostPath !== m.host || (m.mode === "rw" && want.mode === "ro")) narrowed = true;
             else if (want.mode !== m.mode) changed = true;
@@ -936,17 +1019,20 @@ export class SessionService {
         for (const agent of desired.keys()) if (!applied.some((m) => m.agent === agent)) changed = true;
       }
       // No container applied yet: the next start plans from the current policy anyway.
-      const key = c.currentDriver !== "none" && c.launchPlan()?.resourceKey;
-      const resourcesChanged = key && key !== resourceKey(this.d.resources.get(ctx.profileDir), after);
-      if (narrowed || changed || resourcesChanged) {
-        c.markConfigChanged();
-        revocations.push({ c, op: c.applyRuntimeChanges(narrowed) });
-      } else {
-        c.bumpConfigVersion(); // a start in progress must re-plan with the new policy
+      const current = c.currentDriver !== "none" && c.launchPlan();
+      if (current) {
+        const resources = this.d.resources.get(ctx.profileDir);
+        if (current.resourceKey && current.resourceKey !== resourceKey(resources, after)) changed = true;
+        if (current.mcpKey && current.mcpKey !== mcpKey(selectedMcp(ctx.profileDir, c.meta, after, resources))) changed = true;
       }
+      if (!narrowed && !changed) return;
+      c.markConfigChanged();
+      return c.applyRuntimeChanges(narrowed);
+    } catch (error) {
+      // If the policy cannot be written, do not leave a worker using old access.
+      if (c.appliedMounts()) await c.stopRuntime();
+      throw error;
     }
-    this.notifyChanged();
-    await settleRevocations(revocations);
   }
 
   private uniqueGrantName(existing: Grant[], hostPath: string): string {
@@ -1104,7 +1190,7 @@ export class SessionService {
   async clearToolCache(id: string) {
     const c = this.worker(id);
     const w = c.toolWorker();
-    if (!w || c.status === "running" || c.status === "waiting") throw new Error("Wait for the session to be idle.");
+    if (!w || isBusyStatus(c.status)) throw new Error("Wait for the session to be idle.");
     await this.d.software.clearCache(w);
   }
 
@@ -1180,14 +1266,28 @@ export class SessionService {
     await settleRevocations(ops);
   }
 
-  /** All metric records of the active profile. */
-  allMetrics(sessionId?: string) {
-    const out = [];
-    for (const m of this.store?.list() ?? []) {
-      if (sessionId && m.id !== sessionId) continue;
-      const recs = this.controller(m.id).allMetrics();
-      for (const r of recs) out.push({ ...r, sessionId: m.id, sessionTitle: m.title });
+  /** Share the background scan across chat switches, including while it is in flight. */
+  async chatEstimates() {
+    const store = this.store;
+    if (!store || this.switching) return [];
+    const current = () => store === this.store && !this.switching;
+    if (!this.estimates || (this.estimates.expires !== undefined && performance.now() >= this.estimates.expires)) {
+      this.estimates = { fits: profileFits(store, current) };
     }
-    return out;
+    const request = this.estimates;
+    try {
+      const fits = await request.fits;
+      request.expires ??= performance.now() + CHAT_ESTIMATE_REFRESH_MS;
+      return current() && request === this.estimates ? fits : [];
+    } catch (error) {
+      if (request === this.estimates) this.estimates = undefined;
+      throw error;
+    }
+  }
+
+  private readonly metrics = new MetricsService();
+  metricsReport(query: MetricsQuery) {
+    if (this.switching || !this.store) throw Error("Profile unavailable.");
+    return this.metrics.query(this.profileDir, query);
   }
 }

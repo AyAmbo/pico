@@ -61,6 +61,7 @@ function run(id: Command) {
     case "shortcuts":
     case "providers":
     case "skills":
+    case "mcp":
     case "templates":
       ui.navigate({ kind: "page", page: "settings", section: id === "settings" ? "appearance" : id });
       break;

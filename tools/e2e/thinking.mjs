@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { launch, prepareDataDir, testInstallation, sleep } from "./harness.mjs";
+import { launch, prepareDataDir, testInstallation, sleep, checkBehavior } from "./harness.mjs";
 
 const installation = testInstallation();
 prepareDataDir(installation.data, { mockUrl: process.env.MOCK_URL });
@@ -50,6 +50,30 @@ try {
   assert.ok(await page.locator(".chat-scroll").evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 3));
   await page.locator(".turn-fold").first().click();
   assert.equal(await page.locator(".turn-fold").first().getAttribute("aria-expanded"), "false");
+  await page.locator(".turn-fold").first().click();
+  assert.equal(await page.locator(".thinking.open").count(), 2, "Reopening a turn restores the reader's choices");
+  await page.locator(".thinking-head").first().click();
+  assert.equal(await page.locator(".turn-fold").first().getAttribute("aria-expanded"), "true", "An explicitly opened turn stays open");
+  await page.locator(".turn-fold").first().click();
+
+  const display = page.getByLabel("Conversation display");
+  await display.selectOption("detailed");
+  await call("session:prompt", { sessionId, text: "Check the conversation views" });
+  await live.click();
+  await live.click();
+  assert.equal(await live.getAttribute("aria-expanded"), "false");
+  await page.locator(".tool-card.running .tool-sum").filter({ hasText: "release-view" }).waitFor();
+  const tools = () => page.locator(".tool-name").allTextContents();
+  assert.deepEqual(await tools(), ["read", "read", "bash"]);
+  await display.selectOption("standard");
+  assert.deepEqual(await tools(), ["read", "bash"]);
+  await display.selectOption("compact");
+  checkBehavior("compact-live", await tools(), ["bash"]);
+  writeFileSync(join(installation.data, "profiles/personal/sessions", sessionId, "workspace/release-view"), "go");
+  await page.locator(".timeline-row").getByText("Finished the view check.", { exact: true }).waitFor();
+  await page.locator(".tool-card").first().waitFor({ state: "detached" });
+  assert.deepEqual(await page.locator(".turn-fold").evaluateAll((buttons) => buttons.map((b) => b.getAttribute("aria-expanded"))), ["false", "false"]);
+  console.log("A closed live thought did not override Compact or Standard. Both completed turns folded.");
 } finally {
   await installation.cleanup(app);
 }

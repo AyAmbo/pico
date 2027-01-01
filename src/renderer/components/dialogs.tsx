@@ -5,7 +5,7 @@ import { Modal } from "./primitives";
 
 interface DialogReq {
   id: number;
-  kind: "confirm" | "prompt";
+  kind: "confirm" | "prompt" | "draft";
   title: string;
   message?: string;
   confirmLabel?: string;
@@ -25,6 +25,18 @@ let seq = 0;
 
 export function confirmDialog(opts: { title: string; message?: string; confirmLabel?: string; danger?: boolean }): Promise<boolean> {
   return new Promise((resolve) => useDialogs.getState().push({ id: ++seq, kind: "confirm", ...opts, resolve: (v) => resolve(v === true) }));
+}
+
+export function sharedDraftDialog(message: string): Promise<"save" | "copy" | "discard" | null> {
+  return new Promise((resolve) =>
+    useDialogs.getState().push({
+      id: ++seq,
+      kind: "draft",
+      title: "Unsaved shared file",
+      message,
+      resolve: (v) => resolve(v === "save" || v === "copy" || v === "discard" ? v : null),
+    }),
+  );
 }
 
 export function promptDialog(opts: {
@@ -62,14 +74,28 @@ function DialogView({ d }: { d: DialogReq }) {
           <button ref={cancelBtn} className="btn" onClick={() => close(d.kind === "confirm" ? false : null)}>
             Cancel
           </button>
-          <button className={`btn ${d.danger ? "danger solid" : "primary"}`} onClick={() => close(d.kind === "confirm" ? true : value)}>
-            {d.confirmLabel ?? (d.kind === "confirm" ? "Confirm" : "Save")}
-          </button>
+          {d.kind === "draft" ? (
+            <>
+              <button className="btn danger" onClick={() => close("discard")}>
+                Discard edits
+              </button>
+              <button className="btn" onClick={() => close("copy")}>
+                Save a copy
+              </button>
+              <button className="btn primary" onClick={() => close("save")}>
+                Save file
+              </button>
+            </>
+          ) : (
+            <button className={`btn ${d.danger ? "danger solid" : "primary"}`} onClick={() => close(d.kind === "confirm" ? true : value)}>
+              {d.confirmLabel ?? (d.kind === "confirm" ? "Confirm" : "Save")}
+            </button>
+          )}
         </>
       }
     >
       {d.message && (
-        <p id={descriptionId} style={{ marginTop: 0, color: "var(--text-2)", whiteSpace: "pre-wrap" }}>
+        <p id={descriptionId} style={{ marginTop: 0, color: "var(--text-2)", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
           {d.message}
         </p>
       )}

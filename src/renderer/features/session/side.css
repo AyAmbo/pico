@@ -187,16 +187,6 @@
     z-index: 20;
   }
 }
-@container session (max-width:470px) {
-  .s-head-actions {
-    flex-wrap: wrap;
-    min-width: 0;
-    max-width: 100%;
-  }
-  .s-head-actions .model-pill {
-    max-width: 120px;
-  }
-}
 @media (max-height: 500px) {
   .side-title,
   .side-footer,

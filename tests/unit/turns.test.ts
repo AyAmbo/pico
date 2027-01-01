@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { activeTime, changeClock, elapsed, foldTurns, promptIndex, parseBreaks, PAGE_TURNS } from "@shared/turns";
+import { activeTime, changeClock, elapsed, foldTurns, promptIndex, parseBreaks, PAGE_TURNS, thoughtKey, toolKey, turnStartKey } from "@shared/turns";
 import { buildIndex, buildRenderItems } from "@shared/chat-model";
+import { reportedEdits } from "@shared/review";
 import type { PiMessage, SessionEntry } from "@shared/types";
 
 function entry(i: number, message: PiMessage): SessionEntry {
@@ -45,6 +46,70 @@ describe("chat timeline", () => {
     request.toolResults.t!.isError = false;
     request.siblings = { ids: ["m2", "other"], index: 0, total: 2 };
     expect(foldTurns(bad, "standard", false, new Set(), new Map())).toEqual(bad);
+  });
+  it("only keeps a group open for its own open details or an explicit expansion", () => {
+    const show = (...keys: string[]) => foldTurns(items, "compact", true, new Set(keys), new Map());
+    const thought = thoughtKey(2000, 0);
+    const tool = toolKey(2000, "t");
+    expect(show(thought, tool)[1]).toMatchObject({ expanded: true, openDetails: [thought, tool] });
+    expect(show(tool)[1]).toMatchObject({ expanded: true, openDetails: [tool] });
+    expect(show()[1]).toMatchObject({ expanded: false });
+    expect(show("fold-m1")[1]).toMatchObject({ expanded: true, openDetails: [] });
+    expect(show(thoughtKey(4000, 0), toolKey(4000, "other"))[1]).toMatchObject({ expanded: false });
+  });
+  it("only opens the selected turn if the provider reuses a tool-call ID", () => {
+    const both = [...history, ...history.map((e, i) => entry(i + 5, e.message!))];
+    const all = buildRenderItems(buildIndex(both), both);
+    const folded = foldTurns(all, "standard", false, new Set([toolKey(2000, "t")]), new Map());
+    expect(folded.filter((r) => r.kind === "fold").map((r) => r.expanded)).toEqual([true, false]);
+  });
+  it("keeps an interrupted tool call visible when its result is missing", () => {
+    const partial = history.slice(0, 2);
+    const missing = buildRenderItems(buildIndex(partial), partial);
+    expect(foldTurns(missing, "compact", false, new Set(), new Map()).map((r) => r.key)).toEqual(["m1", "m2"]);
+  });
+  it.each(["compaction", "branch_summary"])("folds a continuation after a %s even without the original prompt", (type) => {
+    const marker = { ...entry(5, { role: "system" }), type, summary: "Previous work" };
+    const path = [marker, ...history.slice(1).map((e, i) => entry(i + 6, e.message!))];
+    for (const before of [[], history.slice(0, 3), history]) {
+      const whole = [...before, ...path];
+      const all = buildRenderItems(buildIndex(whole), whole);
+      expect(turnStartKey(all, "m6")).toBe("m5");
+      expect(turnStartKey(all, "fold-m5")).toBe("m5");
+      expect(turnStartKey(all, "missing")).toBeUndefined();
+      const folded = (busy: boolean, mode: "standard" | "compact") => foldTurns(all, mode, busy, new Set(), new Map()).map((r) => r.key);
+      expect(folded(false, "standard").slice(-3)).toEqual(["m5", "fold-m5", "m8"]);
+      expect(folded(true, "compact").slice(-3)).toEqual(["m5", "fold-m5", "m8"]);
+      expect(folded(true, "standard").slice(-3)).toEqual(["m5", "m6", "m8"]);
+      const open = foldTurns(all, "standard", false, new Set(["fold-m5"]), new Map());
+      expect(open.slice(-4).map((r) => r.key)).toEqual(["m5", "fold-m5", "m6", "m8"]);
+      if (before.length) expect(open[1]).toMatchObject({ key: "fold-m1", expanded: false });
+    }
+  });
+  it("keeps answers and edits with their own turn when another agent starts a follow-up", () => {
+    const before = structuredClone(history);
+    before[1] = entry(2, { role: "assistant", content: [{ type: "toolCall", id: "t", name: "edit", arguments: { path: "one.ts" } }] });
+    const custom = { type: "custom_message", id: "m5", parentId: "m4", timestamp: before[3]!.timestamp, customType: "pico · Reviewer", content: "Try it" };
+    const next = [custom, ...history.slice(1).map((e, i) => entry(i + 6, e.message!))];
+    const complete = [...before, ...next];
+    const all = buildRenderItems(buildIndex(complete), complete);
+    expect(turnStartKey(all, "m2")).toBe("m1");
+    expect(turnStartKey(all, "m6")).toBe("m5");
+    expect(reportedEdits(all)).toEqual(new Map([["m4", new Set(["one.ts"])]]));
+    for (const mode of ["standard", "compact"] as const) {
+      expect(foldTurns(all, mode, false, new Set(), new Map()).map((r) => r.key)).toEqual(["m1", "fold-m1", "m4", "m5", "fold-m5", "m8"]);
+      expect(foldTurns(all.slice(3), mode, false, new Set(), new Map()).map((r) => r.key)).toEqual(["m5", "fold-m5", "m8"]);
+    }
+    expect(promptIndex(complete).prompts.map((p) => p.key)).toEqual(["m1"]);
+  });
+  it("keeps agent steering and extension notices inside a live turn", () => {
+    for (const message of [{ customType: "pico · Reviewer", details: { picoSteer: "delivery" } }, { customType: "extension status" }]) {
+      const custom = { ...entry(4, { role: "system" }), type: "custom_message", ...message, content: "Note" };
+      const path = [...history.slice(0, 3), custom, entry(5, history[3]!.message!)];
+      const all = buildRenderItems(buildIndex(path), path);
+      expect(foldTurns(all, "standard", true, new Set(), new Map())).toEqual(all);
+      expect(foldTurns(all, "compact", true, new Set(), new Map()).map((r) => r.key)).toEqual(["m1", "fold-m1", "m4", "m5"]);
+    }
   });
   it("indexes all prompts but starts after compaction or at the last page", () => {
     const path = Array.from({ length: PAGE_TURNS + 5 }, (_, i) => entry(i, { role: "user", content: "Question " + i }));

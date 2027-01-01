@@ -5,6 +5,7 @@ import type { Grant, SessionSummary } from "@shared/types";
 import { call, invoke } from "../../lib/api";
 import { Segmented, Spinner } from "../../components/primitives";
 import { confirmDialog } from "../../components/dialogs";
+import { SharedAccess } from "../sidebar/SharedWorkspace";
 import "./access.css";
 
 /** Grants editor. sessionId = null edits the profile defaults. */
@@ -115,13 +116,12 @@ export function GrantsEditor({ sessionId, session }: { sessionId: string | null;
             { value: "rw", label: "Read & write" },
           ]}
           onChange={async (mode) => {
-            const t = sessionId
-              ? await call("policy:setOverride", { sessionId, override: { ...(tree.override ?? {}), workspaceMode: mode } })
-              : await call("policy:setDefault", { patch: { workspaceMode: mode } });
+            const t = await call("policy:edit", { sessionId, edit: { key: "workspaceMode", value: mode } });
             apply(t);
           }}
         />
       </div>
+      {session && <SharedAccess session={session} />}
       {eff.grants.map((g) => row(g, !!sessionId && defaultIds.has(g.id) && !(tree.override?.grantsAdded ?? []).some((x) => x.id === g.id)))}
       {inheritedRemoved.map((g) => (
         <div key={g.id} className="grant removed">
@@ -133,10 +133,7 @@ export function GrantsEditor({ sessionId, session }: { sessionId: string | null;
           <button
             className="btn sm"
             onClick={async () => {
-              const t = await call("policy:setOverride", {
-                sessionId: sessionId as string,
-                override: { ...(tree.override ?? {}), grantsRemoved: (tree.override?.grantsRemoved ?? []).filter((x) => x !== g.id) },
-              });
+              const t = await call("policy:edit", { sessionId, edit: { key: "restoreGrant", name: g.id } });
               apply(t);
             }}
           >

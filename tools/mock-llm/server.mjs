@@ -12,6 +12,7 @@
 //   contains "slow"        -> slow stream (for interrupt tests)
 //   otherwise              -> a markdown answer (heading, list, table, code block)
 import http from "node:http";
+import { replay, summary } from "./replay.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -54,6 +55,27 @@ export function greet(name: string): string {
 
 function plan(messages, tools = []) {
   const question = lastUserText(messages);
+  if (/^MCP probe \w+$/.test(question)) {
+    const target = question.split(" ").at(-1);
+    const response = messages.at(-1);
+    if (target === "loop") {
+      const attempts = messages.slice(messages.findLastIndex((m) => m.role === "user")).filter((m) => m.role === "tool").length;
+      if (attempts === 5) return { kind: "text", text: "Guard missed the loop." };
+      return { kind: "tool", name: "mcp__missing__ping", args: {} };
+    }
+    if (response.role === "tool")
+      return {
+        kind: "text",
+        text: JSON.stringify(response.content).includes("pong-local-test") ? "Probe completed for " + target + "." : "Probe failed for " + target + ".",
+      };
+    return { kind: "tool", name: "mcp__" + target + "__ping", args: {} };
+  }
+  if ((question.startsWith("<conversation>") || question.startsWith("# Conversation\n")) && question.includes("Compaction fixture"))
+    return { kind: "text", text: summary };
+  const scripted = replay(question, messages);
+  if (scripted) return scripted;
+  if (question === "Compaction fixture threshold") return { kind: "text", text: "Threshold answer", promptTokens: 100000 };
+  if (question === "Compaction fixture seed") return { kind: "text", text: "Earlier messages to summarize in this conversation." };
   if (question.startsWith("[Pico task ") && question.endsWith("Slow task to interrupt")) return plan([{ role: "user", content: "Count slowly and stop" }]);
   if (question === "Verify instruction projection" || question.startsWith("[Pico task ")) {
     const system = JSON.stringify(messages[0]);
@@ -107,6 +129,13 @@ function plan(messages, tools = []) {
         (JSON.stringify(messages[0]).includes("/pico/policy/info/README.md") ? "Guide linked." : "No guide."),
     };
   if (messages.at(-1)?.role === "user") {
+    if (question === "Group folder reminder")
+      return {
+        kind: "text",
+        text: JSON.stringify(messages[0]).includes("/shared is a persistent group folder") ? "Shared folder announced" : "No group reminder",
+      };
+    if (question === "Group write fixture") return { kind: "tool", name: "write", args: { path: "/shared/team/handoff.md", content: "Group handoff" } };
+    if (question === "Group read fixture") return { kind: "tool", name: "read", args: { path: "/shared/team/handoff.md" } };
     if (question === "Stream a Python file" || question === "Stream a Python edit") {
       const path = "preview.py";
       const content = Array.from({ length: 100 }, (_, i) => `print("sample ${i}")\n`).join("");
@@ -158,6 +187,23 @@ function plan(messages, tools = []) {
 }
 
 export const server = http.createServer(async (req, res) => {
+  if (req.url === "/mcp") {
+    if (req.method !== "POST") return res.writeHead(405).end();
+    if (!["Bearer synthetic-test", "Bearer literal$PICO_TEST_VALUE"].includes(req.headers.authorization)) return res.writeHead(403).end();
+    let data = "";
+    for await (const part of req) data += part;
+    const { id, method, params } = JSON.parse(data);
+    if (id == null) return res.writeHead(202).end();
+    const result =
+      method === "initialize"
+        ? { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "remote", version: "1" } }
+        : method === "tools/list"
+          ? { tools: [{ name: "ping", description: "Remote health check", inputSchema: { type: "object", properties: {} } }] }
+          : method === "tools/call"
+            ? { content: [{ type: "text", text: "pong-local-test" }] }
+            : {};
+    return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id, result }));
+  }
   if (req.method === "GET" && req.url?.endsWith("/models")) {
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ object: "list", data: [{ id: "mock-coder", object: "model" }] }));
@@ -171,8 +217,13 @@ export const server = http.createServer(async (req, res) => {
   for await (const chunk of req) body += chunk;
   const payload = JSON.parse(body);
   const messages = payload.messages ?? [];
-  const promptTokens = approxTokens(JSON.stringify(messages));
   const p = plan(messages, payload.tools);
+  if (p.kind === "error") {
+    res.writeHead(p.status, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: { message: p.message + " PRIVATE_PROVIDER_DETAILS", type: "invalid_request_error" } }));
+    return;
+  }
+  const promptTokens = p.promptTokens ?? approxTokens(JSON.stringify(messages));
   const id = `chatcmpl-${Date.now()}`;
   const model = payload.model ?? "mock-coder";
   const send = (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
@@ -191,7 +242,7 @@ export const server = http.createServer(async (req, res) => {
   });
 
   // Prefill latency proportional to prompt size (~8k tok/s) + base latency.
-  await sleep(250 + promptTokens / 8);
+  await sleep(250 + (p.promptTokens ? 0 : promptTokens / 8));
   let completionTokens = 0;
   if (p.thinking) {
     for (const word of p.thinking.length > 1000 ? p.thinking.match(/.{1,60}/gs) : p.thinking.split(/(?<= )/)) {

@@ -65,11 +65,15 @@ export class PiRuntime {
     for (const file of [
       "pico-bridge.js",
       "session.mjs",
+      "mcp.mjs",
+      "mcp-client.mjs",
+      "mcp-service.mjs",
       "session-ui.mjs",
       "queue.mjs",
       "app-tools.mjs",
       "side-agent.mjs",
       "model-provider.js",
+      "model-errors.mjs",
       "model-service.mjs",
       "child-provider.js",
     ]) {

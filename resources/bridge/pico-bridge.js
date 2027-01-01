@@ -12,8 +12,17 @@ const isDecision = (v) => v === "allow" || v === "ask" || v === "deny";
 function isBridgePolicy(value) {
 	return isObj(value) && value.version === 1 && typeof value.updatedAt === "string" && isObj(value.tools) && isDecision(value.tools["*"]) && Object.values(value.tools).every(isDecision) && Array.isArray(value.paths) && value.paths.every((rule) => isObj(rule) && typeof rule.path === "string" && isMode(rule.mode)) && Array.isArray(value.denyPaths) && value.denyPaths.every((path) => typeof path === "string") && Array.isArray(value.disabledSkills) && value.disabledSkills.every((name) => typeof name === "string");
 }
+const MCP_RESOURCES = [
+	"list_mcp_resources",
+	"list_mcp_resource_templates",
+	"read_mcp_resource"
+];
+function isMcpTool(name) {
+	return name.startsWith("mcp__") || MCP_RESOURCES.includes(name);
+}
 function toolDecision(policy, toolName) {
 	const decision = policy.tools[toolName];
+	if (isMcpTool(toolName) && !isDecision(decision)) return policy.tools["mcp__*"] ?? (policy.tools["*"] === "deny" ? "deny" : "ask");
 	return isDecision(decision) ? decision : policy.tools["*"] ?? "allow";
 }
 /** Normalize a POSIX path: collapse //, resolve . and .., strip trailing slash. */
@@ -261,18 +270,22 @@ function picoBridge(pi) {
 	};
 	const publishInventory = () => {
 		try {
+			const tools = pi.getAllTools().filter((t) => !APP_TOOLS.has(t.name)).map((t) => ({
+				name: t.name,
+				description: t.description,
+				sourceInfo: t.sourceInfo,
+				mcpNamespace: t.sourceInfo?.path === "builtin:mcp" ? t.namespace?.name : void 0
+			}));
+			const commands = pi.getCommands().filter((c) => !c.name.startsWith("pico-")).map((c) => ({
+				name: c.name,
+				description: c.description,
+				source: c.source,
+				sourceInfo: c.sourceInfo
+			}));
 			writeJsonAtomic("inventory.json", {
-				tools: pi.getAllTools().filter((t) => !APP_TOOLS.has(t.name)).map((t) => ({
-					name: t.name,
-					description: t.description,
-					sourceInfo: t.sourceInfo
-				})),
-				commands: pi.getCommands().filter((c) => !c.name.startsWith("pico-")).map((c) => ({
-					name: c.name,
-					description: c.description,
-					source: c.source,
-					sourceInfo: c.sourceInfo
-				})),
+				driverId: process.env.PICO_DRIVER_ID,
+				tools,
+				commands,
 				updatedAt: Date.now()
 			});
 		} catch {}

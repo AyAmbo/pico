@@ -1,0 +1,34 @@
+{
+  "Check the conversation views": {
+    "steps": [
+      {
+        "kind": "tool",
+        "name": "read",
+        "args": { "path": "notes.txt" },
+        "thinking": "Reviewing the file. ",
+        "repeat": 220,
+        "expectResult": "A short note"
+      },
+      {
+        "kind": "tool",
+        "name": "bash",
+        "args": { "command": "for i in {1..300}; do if test -e release-view; then echo 'view released'; exit 0; fi; sleep 0.1; done; exit 1" },
+        "expectResult": "view released"
+      },
+      { "kind": "text", "text": "Finished the view check." }
+    ]
+  },
+  "Compaction fixture overflow": {
+    "beforeSummary": { "kind": "error", "status": 400, "message": "Your input exceeds the context window of this model." },
+    "steps": [
+      { "kind": "tool", "name": "bash", "args": { "command": "echo resumed" }, "expectResult": "resumed" },
+      { "kind": "text", "text": "Recovered after compaction" }
+    ]
+  },
+  "Compaction fixture persistent": {
+    "steps": [{ "kind": "error", "status": 400, "message": "the request exceeds the available context size, try increasing it" }]
+  },
+  "Compaction fixture throttle": {
+    "steps": [{ "kind": "error", "status": 429, "message": "Rate limit reached, too many tokens." }]
+  }
+}

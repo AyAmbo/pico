@@ -74,8 +74,8 @@ export class ContainerRuntime {
   }
 
   /** Inspect by name, then act on the checked ID. A helper must belong to this particular session. */
-  private async owned(name: string, opts: { expectedId?: string; networkFor?: string; forLaunch?: boolean } = {}): Promise<Owned | null> {
-    const st = await this.podman.state(name);
+  private async owned(name: string, opts: { expectedId?: string; networkFor?: string; forLaunch?: boolean; limits?: boolean } = {}): Promise<Owned | null> {
+    const st = await this.podman.state(name, opts.limits ? "limits" : undefined);
     if (opts.expectedId && (st.id !== opts.expectedId || st.owner !== this.ownerTag))
       throw new Error("This container has changed. Refresh the list and try again.");
     if (st.state === "missing") return null;
@@ -173,12 +173,9 @@ export class ContainerRuntime {
 
   /** Podman can update positive resource limits even on a stopped worker.
    * Removing a limit needs a new worker on Podman versions that ignore zero. */
-  private async resourceChanges(id: string, limits: NonNullable<LaunchPlan["limits"]>): Promise<string[] | null> {
-    const fmt = "{{.HostConfig.CpuPeriod}} {{.HostConfig.CpuQuota}} {{.HostConfig.Memory}} {{.HostConfig.PidsLimit}}";
-    const r = await this.podman.exec(["inspect", "--type", "container", "--format", fmt, id]);
-    const values = r.stdout.trim().split(/\s+/).map(Number);
-    if (r.code !== 0 || values.length !== 4 || values.some((v) => !Number.isFinite(v))) throw new Error("Cannot verify current resource limits.");
-    const [period, quota, memory, pids] = values as [number, number, number, number];
+  private resourceChanges(state: PodmanState, limits: NonNullable<LaunchPlan["limits"]>): string[] | null {
+    if (!state.limits) throw new Error("Cannot verify current resource limits.");
+    const [period, quota, memory, pids] = state.limits;
     const args: string[] = [];
     if ((limits.cpus === null && quota > 0) || (limits.memoryMb === null && memory > 0)) return null;
     if (limits.cpus && (period <= 0 || Math.abs(quota / period - limits.cpus) > 0.00001)) args.push("--cpus", String(limits.cpus));
@@ -193,9 +190,9 @@ export class ContainerRuntime {
       if (!current()) throw Error("Session start cancelled.");
     };
     const { containerName: name, network, configHash } = plan;
-    let session = await this.owned(name, { forLaunch: true });
+    let session = await this.owned(name, { forLaunch: true, limits: !!plan.limits });
     if (session?.networkFor) throw new Error("A network helper cannot be used as a session.");
-    const changes = session && session.hash === configHash && plan.limits ? await this.resourceChanges(session.id, plan.limits) : [];
+    const changes = session && session.hash === configHash && plan.limits ? this.resourceChanges(session, plan.limits) : [];
     let incompleteRules = false;
     // Older builds could create a helper even when an allowlisted address was missing.
     // Compare names only, so regular DNS rotation keeps the existing worker.
@@ -234,7 +231,7 @@ export class ContainerRuntime {
     check();
     // A stopped container's inspect data reflects old limits until it starts again.
     const verifyLimits = async (id: string) => {
-      if (changes?.length && plan.limits && (await this.resourceChanges(id, plan.limits))?.length !== 0) {
+      if (changes?.length && plan.limits && this.resourceChanges(await this.podman.state(id, "limits"), plan.limits)?.length !== 0) {
         await this.stop(name, id);
         throw new Error("Podman did not apply the requested resource limits. The container was stopped.");
       }
@@ -369,7 +366,7 @@ export class ContainerRuntime {
   /** Automatic cleanup never stops a process. Recheck both IDs and ages, then let
    * Podman refuse a concurrent start by removing without --force. */
   async removeStopped(name: string, id: string, helperId: string | undefined, cutoff: number, eligible: () => boolean): Promise<boolean> {
-    const [worker, helper] = await Promise.all([this.podman.state(name, true), this.podman.state(networkName(name), true)]);
+    const [worker, helper] = await Promise.all([this.podman.state(name, "stoppedAt"), this.podman.state(networkName(name), "stoppedAt")]);
     const old = (st: PodmanState, expected: string) =>
       st.owner === this.ownerTag &&
       st.id === expected &&

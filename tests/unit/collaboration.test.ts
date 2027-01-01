@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { enabledTools, moveImpacts, offRule, peerDecision, PICO_DEFAULTS, sessionRef, type PicoSettings } from "@shared/collaboration";
+import { enabledTools, moveImpacts, offRule, peerDecision, PICO_DEFAULTS, sessionRef, sharedWorkspace, type PicoSettings } from "@shared/collaboration";
 import { defaultPolicy, evaluateToolCall } from "@shared/policy";
 import type { BridgePolicyFile, SessionMeta, SessionSummary, ContainerConfig } from "@shared/types";
 import { signCollaboration } from "../../src/main/policy/grant-approval";
@@ -10,7 +10,7 @@ import { CollaborationStore } from "../../src/main/sessions/collaboration-store"
 import { AgentAccess } from "../../src/main/sessions/agent-access";
 import type { SessionService, SessionServiceDeps } from "../../src/main/sessions/session-service";
 import type { SessionController } from "../../src/main/sessions/controller";
-import { ensureSessionDirs, sessionPaths } from "../../src/main/sessions/layout";
+import { ensureSessionDirs, groupRoot, sessionPaths } from "../../src/main/sessions/layout";
 import { guidePrompt, updateGuide } from "../../src/main/sessions/guide";
 
 let dir: string;
@@ -24,6 +24,64 @@ afterEach(() => {
 });
 
 describe("Pico permissions and groups", () => {
+  it("applies group workspace defaults once on joining, and drops access when leaving or importing", () => {
+    const store = new CollaborationStore(dir, "p");
+    const group = store.edit({ kind: "create", name: "Team", sessionId: "a" }).groups[0]!;
+    const member = (id: string) => ({ id, runtime: "container", title: id }) as SessionSummary;
+    expect(sharedWorkspace(store.data, member("a"))).toBeUndefined();
+    const workspace = { enabled: true, notify: true, defaultMode: "ro", access: { a: "rw" } } as const;
+    store.edit({ kind: "group", id: group.id, patch: { workspace } });
+    const move = { kind: "moveMany" as const, id: group.id, sessionIds: ["a", "b"] };
+    expect(moveImpacts(store.data, move, ["a", "b"].map(member))).toHaveLength(1);
+    store.edit(move);
+    store.edit({ kind: "move", id: group.id, sessionId: "a", before: "b" });
+    const reloaded = new CollaborationStore(dir, "p");
+    expect(sharedWorkspace(reloaded.data, member("a"))).toMatchObject({ id: group.id, mode: "rw" });
+    expect(sharedWorkspace(reloaded.data, member("b"))?.mode).toBe("ro");
+    expect(sharedWorkspace(reloaded.data, { id: "a", runtime: "host" })).toBeUndefined();
+    expect(sharedWorkspace(new CollaborationStore(dir, "other").data, member("a"))).toBeUndefined();
+    store.edit({ kind: "move", id: null, sessionId: "a" });
+    expect(sharedWorkspace(store.data, member("a"))).toBeUndefined();
+    store.edit({ kind: "move", id: group.id, sessionId: "a" });
+    expect(sharedWorkspace(store.data, member("a"))?.mode).toBe("ro");
+    store.forget("a");
+    expect(store.data.groups[0]?.workspace?.access).not.toHaveProperty("a");
+  });
+  it("isolates similarly named groups and never grants a nonmember or an invalid mode", () => {
+    const store = new CollaborationStore(dir, "p");
+    const workspace = { enabled: true, notify: true, defaultMode: "rw", access: {} } as const;
+    const one = store.edit({ kind: "create", name: "Team", workspace, sessionId: "a" }).groups[0]!;
+    const two = store.edit({ kind: "create", name: "Team", workspace: { ...workspace, defaultMode: "off" } }).groups[1]!;
+    const member = { id: "a", runtime: "container" } as const;
+    expect(sharedWorkspace(store.data, member)?.mode).toBe("rw");
+    expect(groupRoot(dir, one.id, "rw").hostPath).not.toBe(groupRoot(dir, two.id, "rw").hostPath);
+    expect(() => store.edit({ kind: "group", id: two.id, patch: { workspace: { ...workspace, access: { a: "ro" } } } })).toThrow(/membership/);
+    expect(() => store.edit({ kind: "group", id: one.id, patch: { workspace: { ...workspace, defaultMode: "write" as "rw" } } })).toThrow(/Invalid/);
+    store.edit({ kind: "move", id: two.id, sessionId: "a" });
+    expect(sharedWorkspace(store.data, member)).toBeUndefined();
+    expect(store.data.groups[0]!.workspace!.access).toEqual({});
+    store.edit({ kind: "group", id: two.id, patch: { workspace } });
+    expect(sharedWorkspace(store.data, member)).toBeUndefined();
+  });
+  it("checks both group directory components before creating or mounting anything", () => {
+    const other = join(dir, "sessions");
+    mkdirSync(other);
+    const path = join(dir, "shared");
+    symlinkSync(other, path);
+    expect(() => groupRoot(dir, "team", "rw")).toThrow(/real folder/);
+    expect(existsSync(join(other, "team"))).toBe(false);
+    rmSync(path);
+    mkdirSync(path);
+    symlinkSync(other, join(path, "team"));
+    expect(() => groupRoot(dir, "team", "ro")).toThrow(/real folder/);
+    expect(() => groupRoot(dir, "../sessions", "rw")).toThrow(/Invalid/);
+  });
+  it("announces only the granted folder and respects the global Pico switch", () => {
+    const cfg = {} as ContainerConfig;
+    expect(guidePrompt(PICO_DEFAULTS, cfg, "/guide", true, undefined, [], "ro")).toContain("/shared is a persistent group folder (read-only)");
+    expect(guidePrompt({ ...PICO_DEFAULTS, disabled: true }, cfg, "/guide", true, undefined, [], "ro")).toBe("");
+    expect(guidePrompt(PICO_DEFAULTS, cfg, "/guide", false, undefined, [], "rw")).toBe("");
+  });
   it("keeps all tools and instructions opt-in, with resettable overrides", () => {
     const store = new CollaborationStore(dir, "p");
     expect(enabledTools(store.settings("a"))).toEqual([]);
@@ -151,6 +209,7 @@ function broker() {
     saveIdle: vi.fn(),
   } as unknown as SessionService;
   const deps = {
+    resources: { get: () => ({ extensions: [{ id: "builtin:mcp", enabledInPi: true }] }) },
     policy: {
       effective: defaultPolicy,
       activeGrants: () => [],
@@ -170,8 +229,9 @@ function broker() {
   return { a, b, c, d, service, sessions, patch, send, flush };
 }
 describe("host broker", () => {
-  it("queues behind a live turn and uses the real sender identity", async () => {
+  it.each(["running", "compacting"])("queues while the recipient is %s and uses the real sender identity", async (status) => {
     const { a, b, patch, send, flush } = broker();
+    b.status = status;
     patch({ guide: true, sideModel: "diagnostics" }, "b");
     await send();
     expect(b.activeCall).not.toHaveBeenCalled();

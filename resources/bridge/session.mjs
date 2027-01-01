@@ -6,11 +6,12 @@ import { sideRequests } from "./side-agent.mjs";
 import { applicationTools } from "./app-tools.mjs";
 import { once } from "node:events";
 import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { SessionTerminal, SessionUi } from "./session-ui.mjs";
+import { failureGuard, serverStatus, configureMcp } from "./mcp.mjs";
 
 const [, , piDir, ...args] = process.argv;
 const write = process.stdout.write.bind(process.stdout);
@@ -35,6 +36,15 @@ if (!pi.createAgentSessionRuntime || !pi.InteractiveMode || !pi.parseArgs) {
   throw new Error("This pi version lacks the shared session API. Update pi under Settings → Runtime.");
 }
 const { builtInExtensions } = await load("extensions/index.js");
+// Keep private MCP headers out of process arguments, files and the transcript.
+// Buffer any RPC requests arriving in the same chunk as the startup record.
+const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+const backlog = [];
+const bufferLine = (line) => backlog.push(line);
+input.on("line", bufferLine);
+if (process.env.PICO_MCP_INPUT === "1") await once(input, "line");
+const selection = process.env.PICO_MCP_INPUT === "1" ? JSON.parse(backlog.shift()) : null;
+delete process.env.PICO_MCP_INPUT;
 const require = createRequire(join(piDir, "package.json"));
 const appTools = applicationTools(send);
 const steering = agentSteering(send);
@@ -46,6 +56,8 @@ if (!flags.session || !flags.sessionDir || !flags.noExtensions || !flags.noSkill
   throw new Error("Cannot verify pico's session and resource restrictions with this pi version.");
 }
 const agentDir = pi.getAgentDir();
+const mcpControl = {};
+const extensions = await configureMcp(builtInExtensions, load, agentDir, selection, process.env.PICO_MCP_DISABLED === "1", mcpControl);
 const cwd = process.cwd();
 const sessionManager = pi.SessionManager.open(flags.session, flags.sessionDir, cwd);
 if (flags.name) sessionManager.appendSessionInfo(flags.name);
@@ -172,14 +184,21 @@ async function createSession({ cwd, sessionManager, sessionStartEvent }) {
     hidden: true,
     factory(api) {
       providerBus = api.events;
+      const repeated = failureGuard();
       api.on("before_agent_start", (event) => {
         const text = instructions(event.systemPromptOptions, event.systemPrompt);
         if (text !== event.systemPrompt) return { systemPrompt: text };
       });
       api.on("agent_start", () => {
+        repeated();
         if (boundSession) prompts.set(boundSession, boundSession.systemPrompt);
       });
       api.on("turn_end", async (event, ctx) => {
+        if (repeated(event)) {
+          send({ type: "mcp_stopped" });
+          ctx.abort();
+          return;
+        }
         if (boundSession) await steering.boundary(boundSession, event, ctx.signal);
       });
       appTools.install(api);
@@ -202,11 +221,11 @@ async function createSession({ cwd, sessionManager, sessionStartEvent }) {
       noSkills: true,
       noPromptTemplates: true,
       noContextFiles: flags.noContextFiles,
-      additionalExtensionPaths: flags.extensions,
+      additionalExtensionPaths: flags.extensions.filter((path) => path !== "builtin:mcp" || extensions.some((e) => e.name === "mcp")),
       additionalSkillPaths: flags.skills,
       additionalPromptTemplatePaths: flags.promptTemplates,
       packageCommandOutput: "capture",
-      extensionFactories: [...builtInExtensions, observeModel],
+      extensionFactories: [...extensions, observeModel],
     },
   });
   const errors = [
@@ -357,6 +376,13 @@ async function handle(command) {
     }
     case "get_mcp":
       return s.getActiveToolNames().filter((name) => /^mcp__.+?__.+/.test(name));
+    case "mcp_reserve":
+      return mcpControl.reserve?.(command.inactive) ?? false;
+    case "mcp_unavailable":
+      mcpControl.hide?.(command.name);
+      return;
+    case "mcp_status":
+      return serverStatus(s, command.reconnect);
     case "get_commands":
       return { commands: commands(s) };
     case "get_session_stats":
@@ -397,6 +423,25 @@ async function handle(command) {
       return s.compact(command.customInstructions);
     case "set_auto_compaction":
       return s.setAutoCompactionEnabled(command.enabled);
+    case "set_compaction_settings": {
+      // Isolated workers have their own settings file. Update it under pi's
+      // lock so a later model change or /reload keeps the new defaults.
+      const manager = s.settingsManager;
+      await manager.flush();
+      if (!lstatSync(join(agentDir, "settings.json"), { throwIfNoEntry: false })?.isSymbolicLink()) {
+        const { FileSettingsStorage } = await load("core/settings-manager.js");
+        new FileSettingsStorage(cwd, agentDir).withLock("global", (text) => {
+          const current = JSON.parse(text ?? "{}");
+          current.compaction = { ...current.compaction, ...command.settings };
+          return JSON.stringify(current, null, 2) + "\n";
+        });
+      }
+      await manager.reload();
+      const applied = manager.getCompactionSettings();
+      if (Object.keys(command.settings).some((field) => applied[field] !== command.settings[field]))
+        throw Error("Compaction settings will apply at next start.");
+      return;
+    }
     case "set_session_name":
       return s.setSessionName(command.name);
     case "bash": {
@@ -453,7 +498,11 @@ async function receive(line) {
   const response = { type: "response", id: command.id, command: command.type };
   try {
     const data = await handle(command);
-    if (["set_model", "refresh_models", "cycle_model", "set_thinking_level", "cycle_thinking_level", "set_auto_compaction"].includes(command.type)) {
+    if (
+      ["set_model", "refresh_models", "cycle_model", "set_thinking_level", "cycle_thinking_level", "set_auto_compaction", "set_compaction_settings"].includes(
+        command.type,
+      )
+    ) {
       send({ type: "model_state", ...state(runtime.session) });
       mode.ui.requestRender();
     }
@@ -469,8 +518,11 @@ function scheduleDraftCheck() {
   draftTimer = setTimeout(() => send({ type: "terminal_draft", dirty: !!ui.editor?.getEditorText() }), 80);
 }
 
-const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
-input.on("line", (line) => void receive(line).catch((err) => console.error(err.message)));
+const dispatch = (line) => void receive(line).catch((err) => console.error(err.message));
+input.off("line", bufferLine);
+input.on("line", dispatch);
+for (const line of backlog) dispatch(line);
+backlog.length = 0;
 input.once("close", () => {
   ui.cancel();
   // EOF may remove the final referenced handle before pi's signal handler

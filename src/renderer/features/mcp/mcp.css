@@ -1,0 +1,136 @@
+.mcp-scope {
+  max-width: 100%;
+  margin-bottom: 14px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.mcp-scope select {
+  max-width: 100%;
+  flex-basis: 14em;
+}
+.mcp-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.mcp-form p,
+.mcp-help,
+.mcp-empty {
+  margin: 0;
+  line-height: 1.55;
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+.mcp-form label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-weight: 550;
+}
+.mcp-form :is(input, textarea, select) {
+  width: 100%;
+  font-weight: 400;
+}
+.mcp-grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+}
+.mcp-secret {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+.mcp-panel .perm-head,
+.mcp-panel .perm-row {
+  flex-wrap: wrap;
+}
+.mcp-panel .perm-label {
+  flex: 1 1 11em;
+  overflow-wrap: anywhere;
+}
+.mcp-help {
+  padding: 5px 8px;
+}
+.mcp-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+  padding: 30px 12px;
+  border-top: 1px solid var(--border);
+  margin-top: 10px;
+}
+.mcp-empty svg {
+  color: var(--accent-text);
+}
+.mcp-empty strong {
+  color: var(--text);
+  font-size: 14px;
+}
+.mcp-empty span {
+  max-width: 44ch;
+}
+.mcp-entry {
+  border-top: 1px solid var(--border);
+  padding: 10px 0 6px;
+  margin-top: 8px;
+}
+.mcp-entry .perm-label {
+  gap: 4px;
+}
+.mcp-state {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  font-weight: 550;
+  background: var(--bg-hover);
+  padding: 4px 9px;
+  border-radius: var(--r-pill);
+  color: var(--text-2);
+}
+.mcp-state::first-letter {
+  text-transform: uppercase;
+}
+.mcp-state[data-state="connected"],
+.mcp-state[data-state="Default on"] {
+  color: var(--ok);
+  background: var(--bg-input);
+}
+.mcp-state[data-state="failed"],
+.mcp-state[data-state="disconnected"] {
+  color: var(--danger);
+}
+.mcp-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 12px;
+  padding: 2px 6px 0;
+}
+.mcp-actions:empty {
+  display: none;
+}
+.mcp-tools summary {
+  cursor: pointer;
+  color: var(--accent-text);
+  padding: 6px 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.perm-toolbar .segmented {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+@container (max-width:410px) {
+  .perm-toolbar .segmented button {
+    padding-inline: 7px;
+  }
+  .mcp-panel .perm-label {
+    flex-basis: 75%;
+  }
+}

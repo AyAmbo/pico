@@ -17,7 +17,7 @@ function Setup({ source }: { source: SessionSummary }) {
     [checked, choose] = useState<string[]>([]),
     [busy, wait] = useState(false);
   useEffect(() => {
-    void call("files:roots", { sessionId: source.id }).then((r) => load(r?.filter((f) => f.id !== "workspace") ?? []));
+    void call("files:roots", { sessionId: source.id }).then((r) => load(r?.filter((f) => f.id !== "workspace" && !f.id.startsWith("shared-")) ?? []));
   }, [source.id]);
   async function create() {
     wait(true);

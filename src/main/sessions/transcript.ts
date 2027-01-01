@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { activePath, buildIndex, mergeEntries } from "@shared/chat-model";
-import { read, closeSync, fstatSync, lstatSync, readdirSync, readSync, watch, type FSWatcher } from "node:fs";
+import { closeSync, fstatSync, lstatSync, readdirSync, readSync, watch, type FSWatcher } from "node:fs";
 import { join } from "node:path";
 import type { ImageContent, SessionEntry, SessionMeta } from "@shared/types";
 import { JsonlDecoder, parseJsonl } from "../core/jsonl";
-import { openNoFollow, readCompleteFile, readTextNoFollow } from "../core/safe-fs";
+import { openNoFollow, readChunksNoFollow, readCompleteFile, readTextNoFollow } from "../core/safe-fs";
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const optStr = (v: unknown) => v == null || typeof v === "string";
@@ -382,27 +382,16 @@ export async function searchTranscript(file: string, query: string, current = ()
       for (const block of content) if (block.type === "text") match(block.text);
     } else match(content);
   });
-  const fd = openNoFollow(file);
-  if (fd === null) return null;
   try {
-    const size = fstatSync(fd).size;
-    if (!size) return null;
-    const buf = Buffer.allocUnsafe(256 * 1024);
-    for (let offset = 0; offset < size && current();) {
-      const n = await new Promise<number>((resolve, reject) =>
-        read(fd, buf, 0, Math.min(buf.length, size - offset), offset, (err, n) => (err ? reject(err) : resolve(n))),
-      );
-      if (!n) break;
-      decoder.push(buf.subarray(0, n));
-      offset += n;
-      if (hit) return hit;
-    }
-    decoder.end();
+    await readChunksNoFollow(
+      file,
+      (chunk) => decoder.push(chunk),
+      () => !hit && current(),
+    );
+    if (!hit && current()) decoder.end();
     return hit;
   } catch {
     return null;
-  } finally {
-    closeSync(fd);
   }
 }
 

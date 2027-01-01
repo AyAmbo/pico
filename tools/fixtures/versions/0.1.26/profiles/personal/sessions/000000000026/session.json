@@ -1,0 +1,35 @@
+{
+  "id": "000000000026",
+  "title": "Archive review",
+  "titleIsAuto": false,
+  "createdAt": "2026-01-02T03:04:05.000Z",
+  "updatedAt": "2026-01-02T03:04:05.000Z",
+  "archived": false,
+  "pinned": true,
+  "runtime": "container",
+  "unread": false,
+  "policyOverride": {
+    "tools": {
+      "bash": "ask",
+      "write": "deny"
+    },
+    "extensions": {
+      "auto|extensions/example.js": false
+    },
+    "skills": {
+      "auto|release-notes": false
+    },
+    "workspaceMode": "ro"
+  },
+  "containerOverride": {},
+  "portForwards": [],
+  "template": {
+    "id": "standard",
+    "base": "standard",
+    "name": "Standard",
+    "version": 1,
+    "apt": [],
+    "pip": [],
+    "npm": []
+  }
+}

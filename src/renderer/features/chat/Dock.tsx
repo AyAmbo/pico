@@ -4,8 +4,9 @@ import type { ExtensionUiRequest, ExtensionUiResponse, SessionSummary } from "@s
 import { estimateTtft, fitReadTps, ttftModel } from "@shared/metrics";
 import { formatCost, formatDuration, formatRate, formatTokens } from "@shared/format";
 import { Modal } from "../../components/primitives";
-import { invoke } from "../../lib/api";
-import { call } from "../../lib/api";
+import { call, invoke } from "../../lib/api";
+import { useApp } from "../../stores/app";
+import { AutomaticCompaction } from "../settings/AutomaticCompaction";
 import type { ChatSession } from "../../stores/chat";
 import { useChat } from "../../stores/chat";
 import { useCollaboration, refreshCollaboration } from "../../stores/collaboration";
@@ -327,21 +328,44 @@ export function Widgets({ chat, placement }: { chat: ChatSession; placement: "ab
 }
 
 export function StatusBar({ chat, session, fit }: { chat: ChatSession; session: SessionSummary; fit: ReturnType<typeof ttftModel> }) {
+  const [contextOpen, setContextOpen] = useState(false);
+  const profile = useApp((s) => s.state?.activeProfile);
   // metrics = all answers of the profile, so the estimate also works in a fresh session.
   const live = chat.live;
   const ctx = live.contextUsage;
   const pct = ctx?.percent ?? null;
+  const usage = ctx && `${ctx.tokens == null ? "–" : ctx.tokens.toLocaleString()} of ${ctx.contextWindow.toLocaleString()} context tokens`;
   const est = ctx?.tokens != null ? estimateTtft(fit, ctx.tokens) : null;
   const status = Object.entries(live.statusEntries);
   return (
     <div className="status-bar">
       {ctx && (
-        <span className="ctx" title={`Context: ${formatTokens(ctx.tokens ?? 0)} of ${formatTokens(ctx.contextWindow)} tokens`}>
+        <button
+          className="ctx"
+          title={`${usage} · Open compaction settings`}
+          aria-label={`Context usage and compaction settings, ${usage}`}
+          onClick={() => setContextOpen(true)}
+        >
           <span className="ctx-bar">
             <span style={{ width: `${Math.min(100, pct ?? 0)}%` }} className={pct != null && pct > 80 ? "hot" : undefined} />
           </span>
           {pct != null ? `${Math.round(pct)}%` : "–"} ctx
-        </span>
+        </button>
+      )}
+      {contextOpen && profile && ctx && (
+        <Modal title="Context usage" onClose={() => setContextOpen(false)}>
+          <p>
+            {usage}
+            {live.autoCompactionEnabled != null && ` · Currently ${live.autoCompactionEnabled ? "on" : "off"} in this session`}
+          </p>
+          <AutomaticCompaction
+            key={profile.id}
+            profileId={profile.id}
+            name={profile.name}
+            contextWindow={ctx.contextWindow}
+            onSaved={() => setContextOpen(false)}
+          />
+        </Modal>
       )}
       {live.tokens && (
         <span title="Session tokens (in / out)">

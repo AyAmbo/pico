@@ -9,7 +9,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Box, Monitor, SquareTerminal } from "lucide-react";
 import type { AssistantMetric, ImageContent, PiMessage, SessionEntry, SessionSummary } from "@shared/types";
 import { buildIndex, imagesOf, lastAssistantText, latestLeafUnder, textOf } from "@shared/chat-model";
-import { estimateTtft, ttftModel } from "@shared/metrics";
+import { estimateTtft } from "@shared/metrics";
+import { isBusyStatus } from "@shared/turns";
 import { BUILTIN_COMMANDS, matchingModels, parseBang, parseSlash, TERMINAL_ONLY_EXTENSION_COMMANDS } from "@shared/slash";
 import { confirmDialog } from "../../components/dialogs";
 import { ErrorBoundary } from "../../components/ErrorBoundary";
@@ -38,7 +39,7 @@ import { Notices, QueueChips, StatusBar, Widgets } from "./Dock";
 import { Composer } from "./Composer";
 import { setComposerDraft } from "./composer-draft";
 import { ChangelogModal, ForkModal, HotkeysModal, ModelModal, SessionInfoModal, TreeModal, type ChatModal } from "./ChatModals";
-import { useAllMetrics } from "./useAllMetrics";
+import { useChatEstimates } from "./useChatEstimates";
 import "./chat.css";
 
 let bashSeq = 0;
@@ -55,7 +56,9 @@ function ChatConversation({ session }: { session: SessionSummary }) {
   const [commandsVersion, setCommandsVersion] = useState(0);
   const stick = useRef(true);
 
-  const busy = session.status === "running" || session.status === "waiting";
+  const busy = isBusyStatus(session.status);
+  // Only an active turn accepts steering. Manual compaction can run on its own.
+  const inTurn = busy && (session.status !== "compacting" || !!chat?.live.isStreaming);
 
   // ---------------------------------------------------------------- render model
   // Rebuilt only when the transcript or branch changes — not on every streamed token.
@@ -78,13 +81,7 @@ function ChatConversation({ session }: { session: SessionSummary }) {
   }, [chat?.metrics]);
 
   // "Estimated TTFT by tokens in": per provider/model linear fit over this profile's answers.
-  const allMetrics = useAllMetrics();
-  const fits = useMemo(() => {
-    const out = new Map<string, ReturnType<typeof ttftModel>>();
-    for (const r of allMetrics)
-      if (r.type === "assistant" && !out.has(`${r.provider}/${r.model}`)) out.set(`${r.provider}/${r.model}`, ttftModel(allMetrics, r.provider, r.model));
-    return out;
-  }, [allMetrics]);
+  const fits = useChatEstimates();
   const estFor = useCallback(
     (m: AssistantMetric | undefined) =>
       m ? estimateTtft(fits.get(`${m.provider}/${m.model}`) ?? null, (m.usage.input ?? 0) + (m.usage.cacheWrite ?? 0)) : null,
@@ -357,7 +354,7 @@ function ChatConversation({ session }: { session: SessionSummary }) {
           if (!commands.some((c) => c.name === slash.name)) return runBuiltin(slash.name, slash.args);
         }
       }
-      const preview = !slash && !busy;
+      const preview = !slash && !inTurn;
       if (preview) setSending({ text, images, since: Date.now() });
       try {
         await invoke("session:prompt", { sessionId: id, text, images, delivery });
@@ -370,7 +367,7 @@ function ChatConversation({ session }: { session: SessionSummary }) {
         if (preview) setSending(null);
       }
     },
-    [id, busy, session.driver, runBash, runBuiltin, openTerminalWith],
+    [id, inTurn, session.driver, runBash, runBuiltin, openTerminalWith],
   );
 
   /** Every Stop path (button, Esc anywhere) returns queued messages to the composer. */
@@ -397,7 +394,7 @@ function ChatConversation({ session }: { session: SessionSummary }) {
   return (
     <div className="chat">
       <SelectionQuote id={id} />
-      <OpenDetails.Provider value={history.view.details}>
+      <OpenDetails.Provider value={history.disclosures}>
         <Timing.Provider value={timing}>
           <Timeline
             key={viewId}
@@ -521,7 +518,7 @@ function ChatConversation({ session }: { session: SessionSummary }) {
               (stream.content.length || !stream.runningTools.length || unplaced?.length ? (
                 <StreamingMessage stream={{ ...stream, runningTools: unplaced ?? [] }} />
               ) : null)}
-            {busy && !chat.stream && !pendingItems.some((p) => p.kind === "assistant") && (
+            {inTurn && !chat.stream && !pendingItems.some((p) => p.kind === "assistant") && (
               <div className="msg assistant streaming">
                 <div className="typing" aria-label="Working">
                   <span />
@@ -614,7 +611,7 @@ function ChatConversation({ session }: { session: SessionSummary }) {
           <Composer
             sessionId={id}
             initialDraft={chat.draft}
-            busy={busy}
+            busy={inTurn}
             interruptible={busy || !!session.shellActive || !!chat.live.isCompacting || chat.bash.some((b) => !b.done)}
             disabled={noRuntime || session.archived || session.status === "unknown" || session.status === "paused" || !!session.branchRecoveryAvailable}
             disabledReason={
@@ -653,8 +650,9 @@ function ChatConversation({ session }: { session: SessionSummary }) {
 }
 
 export function ChatView({ session }: { session: SessionSummary }) {
+  const profile = useApp((s) => s.state?.activeProfile?.id);
   return (
-    <ChatImageScope sessionId={session.id}>
+    <ChatImageScope key={profile} sessionId={session.id}>
       <ChatConversation session={session} />
     </ChatImageScope>
   );

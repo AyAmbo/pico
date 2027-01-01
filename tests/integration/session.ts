@@ -57,7 +57,7 @@ export async function testSession() {
   // Exercise the real isolated service with a tiny SDK stand-in. No dependency
   // on a seed, a paid account, public DNS or a remote inference server.
   const checkService = async (launch: ReturnType<typeof plan>, urls: string[] = []) => {
-    copyFileSync(resolve("resources/bridge/model-service.mjs"), join(bridgeDirHost, "model-service.mjs"));
+    for (const file of ["model-service.mjs", "model-errors.mjs"]) copyFileSync(resolve("resources/bridge", file), join(bridgeDirHost, file));
     mkdirSync(join(piRoot, "dist"), { recursive: true });
     writeFileSync(
       join(piRoot, "dist/index.js"),

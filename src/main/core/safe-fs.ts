@@ -1,6 +1,6 @@
 // File access for paths that a container (i.e. the agent) can write to.
 // Never follow symlinks and never leave the expected root.
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, read, readSync, realpathSync } from "node:fs";
 import { chmod, writeFile, copyFile, mkdtemp, rename, rm, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
@@ -22,6 +22,28 @@ export function openNoFollow(path: string): number | null {
     return fd;
   } catch {
     return null;
+  }
+}
+
+/** Read up to the initial file length, yielding to IPC between chunks.
+ * The buffer is reused. Consume each chunk before the next read. */
+export async function readChunksNoFollow(file: string, consume: (chunk: Buffer) => void, current: () => boolean): Promise<void> {
+  const fd = openNoFollow(file);
+  if (fd === null) return;
+  try {
+    const size = fstatSync(fd).size;
+    if (!size) return;
+    const buf = Buffer.allocUnsafe(Math.min(size, 256 * 1024));
+    for (let offset = 0; offset < size && current();) {
+      const n = await new Promise<number>((resolve, reject) =>
+        read(fd, buf, 0, Math.min(buf.length, size - offset), offset, (err, n) => (err ? reject(err) : resolve(n))),
+      );
+      if (!n) break;
+      consume(buf.subarray(0, n));
+      offset += n;
+    }
+  } finally {
+    closeSync(fd);
   }
 }
 

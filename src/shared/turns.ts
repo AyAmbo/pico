@@ -1,5 +1,9 @@
 import type { RenderItem } from "./chat-model";
-import type { AssistantMetric, SessionEntry } from "./types";
+import type { AssistantMetric, SessionEntry, SessionStatus } from "./types";
+
+export function isBusyStatus(status: SessionStatus | undefined) {
+  return status === "running" || status === "compacting" || status === "waiting";
+}
 
 export type ChatDisplay = "compact" | "standard" | "detailed";
 
@@ -65,11 +69,52 @@ export function promptIndex(path: SessionEntry[]) {
   return { prompts, start };
 }
 
-export type Fold = { kind: "fold"; key: string; count: number; tools: number; files: number; ms?: number; delay?: TurnBreaks[string]; expanded: boolean };
+export type Fold = {
+  kind: "fold";
+  key: string;
+  count: number;
+  tools: number;
+  files: number;
+  ms?: number;
+  delay?: TurnBreaks[string];
+  expanded: boolean;
+  openDetails: string[];
+};
 export type TimelineRow = RenderItem | Fold;
+
+// Streaming messages don't have transcript entry IDs yet. Keep the same keys
+// when their contents move into the history.
+export const thoughtKey = (messageId: string | number, index: number) => "thinking:" + messageId + ":" + index;
+export const toolKey = (messageId: string | number | undefined, id: string) => "tool:" + (messageId ?? "live") + ":" + id;
 
 function timestamp(entry: SessionEntry) {
   return entry.message?.timestamp ?? Date.parse(entry.timestamp);
+}
+
+// A summary can be followed by more work without another prompt. Give that
+// continuation its own stable group, even after loading the preceding page.
+export function startsTurn(item: RenderItem): boolean {
+  if (item.kind === "custom" && item.customType.startsWith("pico · ")) {
+    // A follow-up starts a turn. A steer arrives between steps of the same turn.
+    const details = item.entry.message?.details ?? item.entry.details;
+    return !(details && typeof details === "object" && "picoSteer" in details && typeof details.picoSteer === "string");
+  }
+  return item.kind === "user" || item.kind === "compaction" || item.kind === "branchSummary";
+}
+
+const foldKey = (start: string) => "fold-" + start;
+
+/** When a display change removes a step or its summary, the turn's first
+ * entry is still present in every mode. Look it up only for a lost anchor. */
+export function turnStartKey(items: RenderItem[], key: string): string | undefined {
+  let start: string | undefined;
+  for (const item of items) {
+    if (startsTurn(item)) {
+      start = item.key;
+      if (foldKey(start) === key) return start;
+    }
+    if (item.key === key) return start;
+  }
 }
 
 /** Only fold settled work. Keep the actual answer, user turns, errors, branch
@@ -87,9 +132,9 @@ export function foldTurns(
   for (let i = 0; i < items.length;) {
     const first = items[i++]!;
     out.push(first);
-    if (first.kind !== "user") continue;
+    if (!startsTurn(first)) continue;
     const from = i;
-    while (i < items.length && items[i]!.kind !== "user" && items[i]!.kind !== "compaction" && items[i]!.kind !== "branchSummary") i++;
+    while (i < items.length && !startsTurn(items[i]!)) i++;
     const rows = items.slice(from, i);
     const live = busy && i === items.length;
     if (live && mode === "standard") {
@@ -100,16 +145,28 @@ export function foldTurns(
     let tools = 0;
     const files = new Set<string>();
     const hidden = new Set<string>();
+    const openDetails: string[] = [];
     for (const row of rows) {
       if (row.kind !== "assistant") continue;
       const m = row.message;
       const blocks = Array.isArray(m.content) ? m.content : [];
       const calls = blocks.filter((b) => b.type === "toolCall");
-      if (m.stopReason === "error" || m.stopReason === "aborted" || row.siblings || Object.values(row.toolResults).some((r) => r.isError)) continue;
+      if (m.stopReason === "error" || m.stopReason === "aborted" || row.siblings) continue;
       if (row === last && (live || !calls.length || m.stopReason === "stop")) continue;
-      if (live && calls.some((b) => !row.toolResults[b.id])) continue;
+      if (calls.some((b) => !row.toolResults[b.id] || row.toolResults[b.id]?.isError)) continue;
       hidden.add(row.key);
       tools += calls.length;
+      // Only a detail inside the fold can hold it open. Reading the final
+      // answer's thinking should never expand the work above it.
+      if (expanded.size) {
+        const messageId = m.timestamp ?? row.key;
+        let thought = 0;
+        for (const block of blocks) {
+          if (block.type !== "thinking" && block.type !== "toolCall") continue;
+          const key = block.type === "thinking" ? thoughtKey(messageId, thought++) : toolKey(messageId, block.id);
+          if (expanded.has(key)) openDetails.push(key);
+        }
+      }
       for (const call of calls) {
         const path = call.arguments?.path;
         if (typeof path === "string" && path) files.add(path);
@@ -119,11 +176,11 @@ export function foldTurns(
       out.push(...rows);
       continue;
     }
-    const key = "fold-" + first.key;
+    const key = foldKey(first.key);
     const end = last?.kind === "assistant" ? (metrics.get(last.message.timestamp ?? 0)?.endAt ?? Date.parse(last.entry.timestamp)) : NaN;
     const delay = !live && last?.kind === "assistant" ? breaks?.[last.message.timestamp ?? 0] : undefined;
     const ms = end - timestamp(first.entry) - (delay?.waitingMs ?? 0) - (delay?.pausedMs ?? 0);
-    const open = expanded.has(key);
+    const open = expanded.has(key) || openDetails.length > 0;
     const fold: Fold = {
       kind: "fold",
       key,
@@ -132,6 +189,7 @@ export function foldTurns(
       files: files.size,
       ms: !live && Number.isFinite(ms) && ms > 0 ? ms : undefined,
       expanded: open,
+      openDetails,
       delay,
     };
     let inserted = false;

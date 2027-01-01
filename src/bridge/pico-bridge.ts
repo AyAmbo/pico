@@ -46,7 +46,7 @@ interface Ctx {
 interface Api {
   on(event: string, handler: (event: any, ctx: Ctx) => unknown): void;
   registerCommand(name: string, options: { description?: string; handler: (args: string, ctx: Ctx) => Promise<void> | void }): void;
-  getAllTools(): { name: string; description?: string; sourceInfo?: SourceInfo }[];
+  getAllTools(): { name: string; description?: string; sourceInfo?: SourceInfo; namespace?: { name: string } }[];
   getCommands(): { name: string; description?: string; source?: string; sourceInfo?: SourceInfo }[];
 }
 
@@ -191,12 +191,17 @@ export default function picoBridge(pi: Api): void {
       const tools = pi
         .getAllTools()
         .filter((t) => !APP_TOOLS.has(t.name))
-        .map((t) => ({ name: t.name, description: t.description, sourceInfo: t.sourceInfo }));
+        .map((t) => ({
+          name: t.name,
+          description: t.description,
+          sourceInfo: t.sourceInfo,
+          mcpNamespace: t.sourceInfo?.path === "builtin:mcp" ? t.namespace?.name : undefined,
+        }));
       const commands = pi
         .getCommands()
         .filter((c) => !c.name.startsWith("pico-"))
         .map((c) => ({ name: c.name, description: c.description, source: c.source, sourceInfo: c.sourceInfo }));
-      writeJsonAtomic("inventory.json", { tools, commands, updatedAt: Date.now() });
+      writeJsonAtomic("inventory.json", { driverId: process.env.PICO_DRIVER_ID, tools, commands, updatedAt: Date.now() });
     } catch {
       /* inventory is best effort */
     }

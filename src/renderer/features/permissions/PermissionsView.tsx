@@ -1,10 +1,12 @@
 import { Instructions } from "../session/Instructions";
 import { ModelAccess } from "./ModelAccess";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, FileText, Info, Puzzle, RefreshCw, RotateCcw, Sparkles, Terminal, Wrench } from "lucide-react";
 import type { PermissionTree } from "@shared/ipc";
-import type { Decision, InventoryExtension, PolicyOverride } from "@shared/types";
-import { toolDecision } from "@shared/policy";
+import type { Decision, InventoryExtension } from "@shared/types";
+import { isMcpTool, toolDecision, mergePolicy, permissionPatch, type PermissionEdit } from "@shared/policy";
+import { McpPanel } from "../mcp/McpPanel";
+import type { McpStatus } from "@shared/mcp";
 import { call, invoke } from "../../lib/api";
 import { useApp } from "../../stores/app";
 import { Segmented, Spinner, Toggle } from "../../components/primitives";
@@ -21,12 +23,12 @@ const DECISIONS = [
   { value: "deny" as Decision, label: "Off", className: "deny", title: "Tool is disabled / blocked" },
 ];
 
-type MapKey = "tools" | "extensions" | "skills" | "prompts";
+type MapKey = "tools" | "extensions" | "skills" | "prompts" | "mcp";
 
-export function PermissionTreeEditor({ sessionId }: { sessionId: string | null }) {
+export function PermissionTreeEditor({ sessionId, mcpOnly = false }: { sessionId: string | null; mcpOnly?: boolean }) {
   const session = useApp((s) => (sessionId ? s.sessions.find((x) => x.id === sessionId) : undefined));
   const [instructions, setInstructions] = useState(false);
-  const [category, setCategory] = useState<"Pi" | "Extensions" | "Pico">("Pi");
+  const [category, setCategory] = useState<"Pi" | "Extensions" | "MCP" | "Pico">(mcpOnly ? "MCP" : "Pi");
   const [library, setLibrary] = useState(false);
   const [query, search] = useState("");
   const filter = query.trim().toLowerCase();
@@ -37,14 +39,18 @@ export function PermissionTreeEditor({ sessionId }: { sessionId: string | null }
   const [scanning, setScanning] = useState(false);
   const anyRunning = useApp((st) => st.sessions.some((x) => x.status !== "stopped" && x.status !== "error"));
 
+  const revision = useRef(0);
   const load = useCallback(() => {
-    void invoke("policy:get", { sessionId }).then(setTree);
+    const seq = ++revision.current;
+    void invoke("policy:get", { sessionId }).then((next) => {
+      if (seq === revision.current) setTree(next);
+    });
   }, [sessionId]);
   useEffect(load, [load]);
 
   const toolsByExt = useMemo(() => {
     const m = new Map<string, PermissionTree["inventory"]["tools"]>();
-    for (const t of tree?.inventory.tools ?? []) m.set(t.extensionId, [...(m.get(t.extensionId) ?? []), t]);
+    for (const t of tree?.inventory.tools ?? []) if (!isMcpTool(t.name)) m.set(t.extensionId, [...(m.get(t.extensionId) ?? []), t]);
     return m;
   }, [tree]);
   const commandsByExt = useMemo(() => {
@@ -59,22 +65,21 @@ export function PermissionTreeEditor({ sessionId }: { sessionId: string | null }
   // Launch-time settings need a restart of running pi processes (this session, or all for defaults).
   const live = sessionId ? !!session && session.status !== "stopped" : anyRunning;
 
-  const set = async (key: MapKey, k: string, v: Decision | boolean | null, launchTime: boolean) => {
-    let next: PermissionTree | undefined;
-    if (sessionId) {
-      const cur = { ...((o[key] as Record<string, unknown>) ?? {}) };
-      if (v === null) delete cur[k];
-      else cur[k] = v;
-      const override: PolicyOverride = { ...o, [key]: cur };
-      next = await call("policy:setOverride", { sessionId, override }, "Could not update permissions");
-    } else {
-      const cur = { ...(tree.defaults[key] as Record<string, unknown>) };
-      if (v === null) delete cur[k];
-      else cur[k] = v;
-      next = await call("policy:setDefault", { patch: { [key]: cur } }, "Could not update permissions");
-    }
+  const edit = async (change: PermissionEdit) => {
+    const seq = ++revision.current;
+    setTree((current) => {
+      if (!current || ("name" in change && (!change.name || Object.hasOwn(Object.prototype, change.name)))) return current;
+      const defaults = sessionId ? current.defaults : { ...current.defaults, ...permissionPatch(current.defaults, change) };
+      const override = sessionId ? { ...current.override, ...permissionPatch(current.override ?? {}, change) } : null;
+      return { ...current, defaults, override, effective: mergePolicy(defaults, override) };
+    });
+    const next = await call("policy:edit", { sessionId, edit: change }, "Could not update permissions");
+    if (seq !== revision.current) return;
     if (next) setTree(next);
     else load();
+  };
+  const set = async (key: MapKey, name: string, value: Decision | boolean | null, launchTime: boolean) => {
+    await edit({ key, name, value });
     if (launchTime && live && (key === "tools" || session?.runtime !== "container")) setNeedsRestart(true);
   };
 
@@ -95,7 +100,7 @@ export function PermissionTreeEditor({ sessionId }: { sessionId: string | null }
       <div key={name} className={`perm-row${indent ? " indent" : ""}${overridden("tools", name) ? " over" : ""}`}>
         <Wrench size={14} className="perm-icon" />
         <div className="perm-label">
-          <span className="mono">{name}</span>
+          <span className="mono">{name === "mcp__*" ? "Other MCP tools" : name}</span>
           {description && <span className="perm-desc ellipsis">{description}</span>}
         </div>
         {resetBtn("tools", name, builtinLaunch)}
@@ -145,26 +150,28 @@ export function PermissionTreeEditor({ sessionId }: { sessionId: string | null }
   const extEnabled = (e: InventoryExtension) => eff.extensions[e.id] ?? e.enabledInPi;
   const match = (k: MapKey, id: string, label: string) => (!only || overridden(k, id)) && (!filter || label.toLowerCase().includes(filter));
   const core = (toolsByExt.get("core") ?? []).filter((t) => match("tools", t.name, t.name + " " + t.description));
-  const exts = tree.inventory.extensions;
+  const exts = tree.inventory.extensions.filter((e) => e.id !== "builtin:mcp");
 
   return (
     <div className={"perm" + (only || filter ? " filtered" : "")}>
-      {session && <Scope session={session} policy={eff} />}
+      {session && !mcpOnly && <Scope session={session} policy={eff} />}
       <div className="perm-toolbar">
-        <Segmented
-          label="Permission category"
-          value={category}
-          options={["Pi", "Extensions", "Pico"].map((value) => ({ value: value as typeof category, label: value }))}
-          onChange={(v) => {
-            setCategory(v);
-            search("");
-          }}
-        />
+        {!mcpOnly && (
+          <Segmented
+            label="Permission category"
+            value={category}
+            options={["Pi", "Extensions", "MCP", "Pico"].map((value) => ({ value: value as typeof category, label: value }))}
+            onChange={(v) => {
+              setCategory(v);
+              search("");
+            }}
+          />
+        )}
         <input
           className="input sm grow"
           type="search"
-          aria-label="Search permissions"
-          placeholder="Search permissions"
+          aria-label={mcpOnly ? "Search servers and tools" : "Search permissions"}
+          placeholder={mcpOnly ? "Search servers and tools" : "Search permissions"}
           value={query}
           onChange={(e) => search(e.target.value)}
         />
@@ -198,6 +205,18 @@ export function PermissionTreeEditor({ sessionId }: { sessionId: string | null }
         (!only || session.modelAccess?.mode === "selected" || session.modelAccess?.mode === "all") &&
         "model access providers subagents".includes(filter) && <ModelAccess session={session} />}
       {category === "Pico" && <PicoPermissions sessionId={sessionId} filter={filter} only={only} />}
+      {category === "MCP" && (
+        <McpPanel
+          session={session}
+          tree={tree}
+          reloadPermissions={load}
+          filter={filter}
+          only={only}
+          toggle={(key, id, on) => set(key, id, on, true)}
+          reset={(key, id) => resetBtn(key, id, true)}
+          tool={toolRow}
+        />
+      )}
       {session?.pendingMountChange && session.driver !== "none" && (
         <div className="banner warn">Changes apply when pi restarts after the current work. Previously enabled files may still be visible until then.</div>
       )}
@@ -233,7 +252,7 @@ export function PermissionTreeEditor({ sessionId }: { sessionId: string | null }
               <Wrench size={14} className="perm-icon" />
               <div className="perm-label">
                 <span>Any other tool</span>
-                <span className="perm-desc">Fallback for tools pico has not seen yet (new or MCP tools)</span>
+                <span className="perm-desc">Fallback for new tools. MCP has a separate default.</span>
               </div>
               {resetBtn("tools", "*", false)}
               <Segmented
@@ -385,16 +404,7 @@ export function PermissionTreeEditor({ sessionId }: { sessionId: string | null }
                   <span className="perm-desc">Load AGENTS.md / CLAUDE.md from the workspace</span>
                 </div>
                 {sessionId && o.contextFiles !== undefined ? (
-                  <button
-                    className="icon-btn sm"
-                    aria-label="Reset to profile default"
-                    onClick={async () => {
-                      const { contextFiles: _c, ...rest } = o;
-                      const t = await call("policy:setOverride", { sessionId, override: rest });
-                      if (t) setTree(t);
-                      else load();
-                    }}
-                  >
+                  <button className="icon-btn sm" aria-label="Reset to profile default" onClick={() => void edit({ key: "contextFiles", value: null })}>
                     <RotateCcw size={13} />
                   </button>
                 ) : (
@@ -404,11 +414,7 @@ export function PermissionTreeEditor({ sessionId }: { sessionId: string | null }
                   label="Load context files"
                   on={eff.contextFiles}
                   onChange={async (v) => {
-                    const t = sessionId
-                      ? await call("policy:setOverride", { sessionId, override: { ...o, contextFiles: v } })
-                      : await call("policy:setDefault", { patch: { contextFiles: v } });
-                    if (t) setTree(t);
-                    else load();
+                    await edit({ key: "contextFiles", value: v });
                     if (live) setNeedsRestart(true);
                   }}
                 />
@@ -423,9 +429,10 @@ export function PermissionTreeEditor({ sessionId }: { sessionId: string | null }
 
 function Scope({ session, policy }: { session: SessionSummary; policy: Policy }) {
   const sessionId = session.id;
+  const profileId = useApp((s) => s.state?.activeProfile?.id)!;
   const [roots, setRoots] = useState<FileRoot[]>(),
     [network, setNetwork] = useState<string>(),
-    [mcp, setMcp] = useState<string[]>();
+    [mcp, setMcp] = useState<McpStatus>();
   const collaboration = useCollaboration((x) => x.data),
     prefs = collaboration && effectivePico(collaboration, sessionId);
   const [revision, refresh] = useState(0);
@@ -447,9 +454,9 @@ function Scope({ session, policy }: { session: SessionSummary; policy: Policy })
           if (current) setNetwork(undefined);
         });
     if (session.driver !== "none")
-      void invoke("session:mcp", { sessionId })
+      void invoke("mcp:status", { sessionId, profileId })
         .then((r) => {
-          if (current) setMcp(r);
+          if (current) setMcp(r ?? undefined);
         })
         .catch(() => {
           if (current) setMcp(undefined);
@@ -457,19 +464,15 @@ function Scope({ session, policy }: { session: SessionSummary; policy: Policy })
     return () => {
       current = false;
     };
-  }, [sessionId, session.driver, session.runtime, policy, revision]);
+  }, [profileId, sessionId, session.driver, session.runtime, policy, revision]);
   const paths = roots?.filter((r) => r.mode === "rw").map((r) => r.agentPath);
   const ask = Object.keys(policy.tools)
     .filter((key) => policy.tools[key] === "ask")
-    .map((key) => (key === "*" ? "other tools" : key));
+    .map((key) => (key === "*" ? "other tools" : key === "mcp__*" ? "other MCP tools" : key));
+  if (policy.extensions["builtin:mcp"] !== false && !policy.tools["mcp__*"] && toolDecision(policy, "mcp__*") === "ask") ask.push("other MCP tools");
   if (prefs && !prefs.disabled) {
     for (const key of Object.keys(localActions) as LocalAction[]) if (prefs[key] === "ask") ask.push(localActions[key]);
     if (prefs.rules.some((rule) => Object.values(rule).includes("ask"))) ask.push("session coordination");
-  }
-  const hosts = new Map<string, string[]>();
-  for (const name of mcp ?? []) {
-    const [, host, tool] = /^mcp__(.+?)__(.+)$/.exec(name) ?? [];
-    if (host && tool) hosts.set(host, [...(hosts.get(host) ?? []), tool]);
   }
   return (
     <details className="card" style={{ padding: 12, marginBottom: 10, overflowWrap: "anywhere", fontSize: 13 }}>
@@ -482,12 +485,13 @@ function Scope({ session, policy }: { session: SessionSummary; policy: Policy })
       <p>
         <b>Ask first</b> · {ask.join(", ") || "No explicit ask rules"}. Additional checks may apply.
       </p>
-      <b>Active MCP tools</b> · {session.driver === "none" ? "Available while pi runs" : !mcp ? "Unavailable" : hosts.size + " servers"}
-      {Array.from(hosts, ([name, tools]) => (
-        <p key={name}>
-          {name} · {tools.join(", ")}
-        </p>
-      ))}
+      <b>MCP connections</b> · {session.driver === "none" ? "Available while pi runs" : !mcp?.available ? "Unavailable" : mcp.servers.length + " servers"}
+      {session.driver !== "none" &&
+        mcp?.servers.map(({ name, state, count, exposure }) => (
+          <p key={name}>
+            {name} · {state} · {count} tools · {exposure}
+          </p>
+        ))}
       <div>
         <button className="btn xs" onClick={() => refresh((n) => n + 1)}>
           Refresh summary

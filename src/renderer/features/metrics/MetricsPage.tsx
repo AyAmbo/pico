@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { BarChart3, RefreshCw } from "lucide-react";
-import type { MetricsBundle } from "@shared/ipc";
-import type { AssistantMetric, MetricRecord, ToolMetric } from "@shared/types";
-import { aggregate, byDay, cacheHitRate, deriveMetric, estimateTtft, fitReadTps, linearFit, ttftPoints } from "@shared/metrics";
+import { summarizeMetrics, type MetricsReport } from "@shared/metrics-report";
+import type { MetricRecord } from "@shared/types";
+import { type Aggregate, cacheHitRate, estimateTtft, fitReadTps } from "@shared/metrics";
 import { formatCost, formatDuration, formatRate, formatTokens } from "@shared/format";
 import { invoke } from "../../lib/api";
 import { useChat } from "../../stores/chat";
@@ -12,7 +12,6 @@ import { SidebarToggle } from "../sidebar/Sidebar";
 import { LineSeries, OTHER, Scatter, SERIES, StackedColumns, type ScatterSeries } from "./charts";
 
 type Range = "7" | "30" | "all";
-type Rec = MetricsBundle["records"][number];
 
 const modelColumns = [
   ["Answers"],
@@ -32,94 +31,33 @@ const tokenSeries = [
   { label: "Output", color: SERIES[1] },
 ];
 const percent = (ratio: number | null) => (ratio == null ? "–" : `${(ratio * 100).toFixed(1)}%`);
-function costLabel(a: ReturnType<typeof aggregate>) {
+function costLabel(a: Aggregate) {
   return a.unpriced === a.turns ? "Unavailable" : formatCost(a.cost) + (a.unpriced ? " (partial)" : "");
 }
 const emptyMetrics: MetricRecord[] = [];
 
-function MetricsBody({ records: allRecords, showSessions }: { records: Rec[]; showSessions: boolean }) {
-  const [provider, setProvider] = useState("");
+function MetricsBody({ report, showSessions, setProvider }: { report: MetricsReport; showSessions: boolean; setProvider: (name: string) => void }) {
+  const { providerStats, selectedProvider, agg, days, models, toolStats, sessions } = report;
+  const providers = [...providerStats.keys()].sort();
   const [chartKind, setChartKind] = useState<"tokens" | "cost">("tokens");
-  const providers = useMemo(() => [...new Set(allRecords.flatMap((r) => (r.type === "assistant" ? [r.provider] : [])))].filter(Boolean).sort(), [allRecords]);
-  const selectedProvider = providers.includes(provider) ? provider : "";
-  const records = useMemo(
-    () => (selectedProvider ? allRecords.filter((r) => r.type === "assistant" && r.provider === selectedProvider) : allRecords),
-    [allRecords, selectedProvider],
-  );
   const navigate = useUi((u) => u.navigate);
-  const agg = aggregate(records);
-  const assistants = records
-    .filter((r): r is AssistantMetric & { sessionId: string; sessionTitle: string } => r.type === "assistant")
-    .sort((a, b) => a.endAt - b.endAt);
-  const tools = records.filter((r): r is ToolMetric & { sessionId: string; sessionTitle: string } => r.type === "tool");
   const [speedKind, setSpeedKind] = useState<"output" | "read">("output");
-
-  const days = useMemo(() => {
-    const m = byDay(records);
-    return [...m.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([label, recs]) => {
-        const a = aggregate(recs);
-        return { label, values: chartKind === "tokens" ? [a.inputTokens, a.cacheRead, a.cacheWrite, a.outputTokens] : [...a.costByType, a.otherCost] };
-      });
-  }, [records, chartKind]);
-
-  const models = useMemo(() => {
-    const m = new Map<string, AssistantMetric[]>();
-    for (const r of assistants) {
-      const k = `${r.provider}/${r.model}`;
-      const group = m.get(k) ?? [];
-      group.push(r);
-      m.set(k, group);
+  const scatter = useMemo(() => {
+    const series: ScatterSeries[] = [];
+    for (const [index, { label, coordinates, fit }] of models.entries()) {
+      if (index < 3) series.push({ label, points: [], fit, color: SERIES[index]! });
+      else if (index === 3) series.push({ label: "Other models", color: OTHER, points: [], fit: null });
+      const { points } = series[Math.min(index, 3)]!;
+      for (let i = 0; i < coordinates.length; i += 2) points.push({ x: coordinates[i]!, y: coordinates[i + 1]! });
     }
-    return [...m.entries()].sort((a, b) => b[1].length - a[1].length);
-  }, [assistants]);
-
-  const scatter: ScatterSeries[] = useMemo(() => {
-    const top = models.slice(0, 3);
-    const rest = models.slice(3).flatMap(([, rs]) => rs);
-    const series: ScatterSeries[] = top.map(([k, rs], i) => {
-      const pts = ttftPoints(rs);
-      return { label: k, color: SERIES[i] as string, points: pts, fit: linearFit(pts) };
-    });
-    if (rest.length) series.push({ label: "Other models", color: OTHER, points: ttftPoints(rest), fit: null });
     return series;
   }, [models]);
+  const speed = useMemo(
+    () => report.speed[speedKind].map(({ y, at, model }) => ({ y, label: new Date(at).toLocaleString() + " · " + model })),
+    [report.speed, speedKind],
+  );
 
-  const speedSeries = (pick: (d: ReturnType<typeof deriveMetric>) => number | null) =>
-    assistants
-      .map((r) => ({ v: pick(deriveMetric(r)), r }))
-      .filter((x) => x.v != null)
-      .slice(-120)
-      .map((x) => ({ y: x.v as number, label: `${new Date(x.r.endAt).toLocaleString()} · ${x.r.model}` }));
-  const tps = speedSeries((d) => d.outputTps);
-  const reads = speedSeries((d) => d.readTps);
-
-  const toolStats = useMemo(() => {
-    const m = new Map<string, { n: number; err: number; ms: number }>();
-    for (const t of tools) {
-      const s = m.get(t.toolName) ?? { n: 0, err: 0, ms: 0 };
-      s.n++;
-      if (t.isError) s.err++;
-      s.ms += t.durationMs;
-      m.set(t.toolName, s);
-    }
-    return [...m.entries()].sort((a, b) => b[1].n - a[1].n);
-  }, [tools]);
-
-  const sessions = useMemo(() => {
-    const m = new Map<string, { title: string; recs: MetricRecord[] }>();
-    for (const r of records) {
-      const s = m.get(r.sessionId) ?? { title: r.sessionTitle, recs: [] };
-      s.recs.push(r);
-      m.set(r.sessionId, s);
-    }
-    return [...m.entries()]
-      .map(([id, s]) => ({ id, title: s.title, agg: aggregate(s.recs) }))
-      .sort((a, b) => b.agg.cost - a.agg.cost || b.agg.turns - a.agg.turns);
-  }, [records]);
-
-  if (!records.length) {
+  if (!report.count) {
     return (
       <Empty icon={<BarChart3 size={32} />} title="No metrics yet">
         <span>Every answer records time to first token, token counts and output speed. Start a conversation to see them here.</span>
@@ -172,7 +110,10 @@ function MetricsBody({ records: allRecords, showSessions }: { records: Rec[]; sh
         </div>
         <StackedColumns
           label={chartKind === "tokens" ? "Daily token usage" : "Daily estimated API cost"}
-          data={days}
+          data={days.map(({ label, stats: a }) => ({
+            label,
+            values: chartKind === "tokens" ? [a.inputTokens, a.cacheRead, a.cacheWrite, a.outputTokens] : [...a.costByType, a.otherCost],
+          }))}
           format={chartKind === "cost" ? formatCost : undefined}
           series={chartKind === "tokens" ? tokenSeries : [...tokenSeries, { label: "Unattributed", color: OTHER }]}
         />
@@ -206,13 +147,13 @@ function MetricsBody({ records: allRecords, showSessions }: { records: Rec[]; sh
           </div>
           <p className="sub">
             {speedKind === "read"
-              ? `Input tokens read before the first token ÷ TTFT (tokens per second), latest ${reads.length} answers.`
-              : `Observed stream throughput (tokens per second), latest ${tps.length} answers.`}
+              ? `Input tokens read before the first token ÷ TTFT (tokens per second), latest ${speed.length} answers.`
+              : `Observed stream throughput (tokens per second), latest ${speed.length} answers.`}
           </p>
-          {(speedKind === "read" ? reads : tps).length ? (
+          {speed.length ? (
             <LineSeries
               key={speedKind}
-              points={speedKind === "read" ? reads : tps}
+              points={speed}
               fmtY={(n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${Math.round(n)}`)}
               label={speedKind === "read" ? "Read tokens per second" : "Output tokens per second"}
             />
@@ -227,7 +168,7 @@ function MetricsBody({ records: allRecords, showSessions }: { records: Rec[]; sh
           <p className="sub">All providers for this period. Select a provider to filter. Partial costs include only known prices.</p>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,210px),1fr))", gap: 10 }}>
             {providers.map((name) => {
-              const a = aggregate(allRecords.filter((r) => r.type === "assistant" && r.provider === name));
+              const a = providerStats.get(name)!;
               return (
                 <button
                   key={name}
@@ -266,9 +207,7 @@ function MetricsBody({ records: allRecords, showSessions }: { records: Rec[]; sh
               </tr>
             </thead>
             <tbody>
-              {models.map(([k, rs]) => {
-                const a = aggregate(rs);
-                const fit = linearFit(ttftPoints(rs));
+              {models.map(({ label: k, agg: a, fit }) => {
                 const values = [
                   a.turns,
                   formatDuration(a.medianTtftMs),
@@ -361,29 +300,29 @@ function MetricsBody({ records: allRecords, showSessions }: { records: Rec[]; sh
   );
 }
 
-function useMetrics(sessionId: string | undefined, range: Range) {
-  const [data, setData] = useState<Rec[] | null>(null);
+export function MetricsPage() {
+  const [range, setRange] = useState<Range>("30");
+  const [provider, setProvider] = useState("");
+  const [data, setData] = useState<MetricsReport>();
+  const [failed, setFailed] = useState(false);
   const [tick, setTick] = useState(0);
   useEffect(() => {
-    const sinceMs = range === "all" ? undefined : Date.now() - Number(range) * 86_400_000;
     let active = true;
-    void invoke("metrics:query", { sessionId, sinceMs })
-      .then((b) => {
-        if (active) setData(b.records);
+    const sinceMs = range === "all" ? undefined : Date.now() - Number(range) * 86_400_000;
+    void invoke("metrics:query", { sinceMs, provider })
+      .then((report) => {
+        if (!active) return;
+        setFailed(false);
+        setData(report);
+        if (report.selectedProvider !== provider) setProvider(report.selectedProvider);
       })
       .catch(() => {
-        if (active) setData([]);
+        if (active) setFailed(true);
       });
     return () => {
       active = false;
     };
-  }, [sessionId, range, tick]);
-  return { data, refresh: () => setTick((t) => t + 1) };
-}
-
-export function MetricsPage() {
-  const [range, setRange] = useState<Range>("30");
-  const { data, refresh } = useMetrics(undefined, range);
+  }, [provider, range, tick]);
   return (
     <>
       <div className="page-head">
@@ -401,12 +340,20 @@ export function MetricsPage() {
             { value: "all", label: "All" },
           ]}
         />
-        <button className="icon-btn" aria-label="Refresh" onClick={refresh}>
+        <button className="icon-btn" aria-label="Refresh" onClick={() => setTick((t) => t + 1)}>
           <RefreshCw size={16} />
         </button>
       </div>
       <div className="page">
-        <div className="page-inner">{data ? <MetricsBody records={data} showSessions /> : <Spinner />}</div>
+        <div className="page-inner">
+          {failed ? (
+            <p role="alert">Could not load metrics. Try Refresh.</p>
+          ) : data ? (
+            <MetricsBody report={data} setProvider={setProvider} showSessions />
+          ) : (
+            <Spinner />
+          )}
+        </div>
       </div>
     </>
   );
@@ -414,14 +361,15 @@ export function MetricsPage() {
 
 export function SessionMetrics({ sessionId }: { sessionId: string }) {
   const metrics = useChat((chat) => chat.sessions[sessionId]?.metrics ?? emptyMetrics);
-  const data = useMemo(() => metrics.map((record) => ({ ...record, sessionId, sessionTitle: "" })), [metrics, sessionId]);
+  const [provider, setProvider] = useState("");
+  const data = useMemo(() => summarizeMetrics([{ id: sessionId, title: "", records: metrics }], provider, undefined, false), [metrics, provider, sessionId]);
   return (
     <div className="view-scroll">
       <div className="view-inner">
         <div className="row">
           <h2 className="view-title grow">Session metrics</h2>
         </div>
-        <MetricsBody records={data} showSessions={false} />
+        <MetricsBody report={data} setProvider={setProvider} showSessions={false} />
       </div>
     </div>
   );

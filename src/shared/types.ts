@@ -55,7 +55,8 @@ export interface Profile {
   folder: string;
 }
 
-export type SessionStatus = "unknown" | "stopped" | "starting" | "idle" | "running" | "waiting" | "paused" | "finished" | "interrupted" | "error";
+export type SessionStatus =
+  "unknown" | "stopped" | "starting" | "idle" | "running" | "compacting" | "waiting" | "paused" | "finished" | "interrupted" | "error";
 
 export type RuntimeKind = "container" | "host";
 export type Driver = "shared" | "none";
@@ -84,6 +85,8 @@ export interface Grant {
 }
 
 export interface Policy {
+  /** MCP server switches keyed by the immutable library entry ID. */
+  mcp?: Record<string, boolean>;
   /** Tool decisions keyed by tool name ("*" = fallback for unknown tools) */
   tools: Record<string, Decision>;
   /** Extension enablement keyed by extension id */
@@ -100,6 +103,7 @@ export interface Policy {
 
 /** Sparse per-session override. `null` values are never stored (removing a key = inherit). */
 export interface PolicyOverride {
+  mcp?: Record<string, boolean>;
   tools?: Record<string, Decision>;
   extensions?: Record<string, boolean>;
   skills?: Record<string, boolean>;
@@ -488,6 +492,7 @@ export type ExtensionUiResponse = { value: string } | { confirmed: boolean } | {
 
 export interface InventoryTool {
   name: string;
+  mcpNamespace?: string;
   description?: string;
   extensionId: string; // "builtin" for core tools
 }
@@ -603,7 +608,7 @@ export interface FileNode {
 }
 
 export interface FileRoot {
-  id: string; // "workspace" | grant id
+  id: string; // "workspace" | "shared-<groupId>" | grant id
   label: string;
   hostPath: string;
   agentPath: string;

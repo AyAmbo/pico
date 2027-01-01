@@ -1,7 +1,7 @@
 // Editing a draft or an incomplete limit must never dispatch it.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { launch, prepareDataDir, sleep, testInstallation } from "./harness.mjs";
+import { checkBehavior, launch, prepareDataDir, sleep, testInstallation } from "./harness.mjs";
 
 const installation = testInstallation();
 prepareDataDir(installation.data, { mockUrl: process.env.MOCK_URL });
@@ -19,7 +19,11 @@ try {
   assert.ok(await page.locator('.s-tabs [aria-current="page"]').evaluate((el) => document.activeElement === el));
   await input.focus();
   await page.getByTitle("Commands", { exact: true }).click();
+  // An old blur callback used to dismiss the new list after 120 ms.
+  await sleep(250);
+  checkBehavior("commands-focus", await page.locator(".popup-item.active").isVisible(), true);
   await input.press("Escape");
+  assert.equal(await page.locator(".popup-item.active").count(), 0);
   assert.equal(await input.inputValue(), "Keep these notes");
   await input.evaluate((el) => el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, isComposing: true })));
   assert.equal(await input.inputValue(), "Keep these notes");
@@ -32,6 +36,27 @@ try {
   await page.locator(".popup-item.active").waitFor();
   await input.press("Tab");
   assert.match(await input.inputValue(), /^\/model keep my arguments/);
+  await page.waitForFunction(() => document.querySelector(".composer textarea").selectionStart === "/model ".length);
+  // Select all immediately after accepting a completion, before the next
+  // paint. No deferred cursor callback should undo the newer selection.
+  await input.fill("/mode");
+  await page.locator(".popup-item.active").waitFor();
+  const selected = await input.evaluate(async (el) => {
+    document.querySelector(".popup-item.active").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    await Promise.resolve();
+    if (el.value !== "/model ") throw new Error("Command completion did not commit");
+    el.select();
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return [el.selectionStart, el.selectionEnd];
+  });
+  checkBehavior("completion-selection", selected, [0, "/model ".length]);
+  await input.fill("/mode");
+  await page.locator(".popup-item.active").click();
+  assert.equal(await input.inputValue(), "/model ");
+  await input.fill("/mode");
+  await page.locator(".popup-item.active").waitFor();
+  await input.blur();
+  assert.equal(await page.locator(".popup-item.active").count(), 0);
 
   await page.evaluate(() => {
     const read = FileReader.prototype.readAsDataURL;

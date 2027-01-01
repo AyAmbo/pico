@@ -37,6 +37,8 @@ The build embeds dependency metadata with `cargo-auditable`. Verify that `cargo 
 
 Run the [desktop suite](TESTING.md#run-the-suite) on both the development build and the exact AppImage. Complete the [visual and platform checks](TESTING.md#what-to-verify). Record any skipped environments.
 
+In the maintainer checkout, [verify the staged release and collect two independent reviews](MAINTAINERS.md#independent-reviews). Verification runs the automated builds and desktop tests above, including the [historical profiles and release comparison](TESTING.md#compare-two-builds). The audit, privacy, platform and documentation checks remain separate. Use the verified download for publication. Rebuilding it invalidates the package check if the bytes change.
+
 ## Candidate
 
 - Write [release notes](../CHANGELOG.md) covering changes, migration steps and known limitations. Update versioned examples in the [setup guide](GETTING_STARTED.md) and [FAQ](FAQ.md).

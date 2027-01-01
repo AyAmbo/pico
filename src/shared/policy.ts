@@ -94,6 +94,7 @@ export function sanitizePolicy(v: unknown): Policy {
   return {
     tools: { ...d.tools, ...mapOf(v.tools, isDecision) },
     extensions: mapOf(v.extensions, isBool),
+    mcp: mapOf(v.mcp, isBool),
     skills: mapOf(v.skills, isBool),
     prompts: mapOf(v.prompts, isBool),
     grants: sanitizeGrants(v.grants),
@@ -107,6 +108,7 @@ export function sanitizeOverride(v: unknown): PolicyOverride {
   const o: PolicyOverride = {};
   if (isObj(v.tools)) o.tools = mapOf(v.tools, isDecision);
   if (isObj(v.extensions)) o.extensions = mapOf(v.extensions, isBool);
+  if (isObj(v.mcp)) o.mcp = mapOf(v.mcp, isBool);
   if (isObj(v.skills)) o.skills = mapOf(v.skills, isBool);
   if (isObj(v.prompts)) o.prompts = mapOf(v.prompts, isBool);
   if (Array.isArray(v.grantsAdded)) o.grantsAdded = sanitizeGrants(v.grantsAdded);
@@ -122,8 +124,13 @@ export function sanitizeOverride(v: unknown): PolicyOverride {
   return o;
 }
 
+export const MCP_RESOURCES = ["list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"];
+export function isMcpTool(name: string) {
+  return name.startsWith("mcp__") || MCP_RESOURCES.includes(name);
+}
 export function toolDecision(policy: Pick<Policy, "tools">, toolName: string): Decision {
   const decision = policy.tools[toolName];
+  if (isMcpTool(toolName) && !isDecision(decision)) return policy.tools["mcp__*"] ?? (policy.tools["*"] === "deny" ? "deny" : "ask");
   return isDecision(decision) ? decision : (policy.tools["*"] ?? "allow");
 }
 
@@ -156,6 +163,7 @@ export function mergePolicy(defaults: Policy, override: PolicyOverride | null | 
     grants: uniqueGrantNames(grants),
     tools: mergeRecord(defaults.tools, override.tools),
     extensions: mergeRecord(defaults.extensions, override.extensions),
+    mcp: mergeRecord(defaults.mcp ?? {}, override.mcp),
     skills: mergeRecord(defaults.skills, override.skills),
     prompts: mergeRecord(defaults.prompts, override.prompts),
     workspaceMode: override.workspaceMode ?? defaults.workspaceMode,
@@ -178,12 +186,38 @@ export function clonePolicy(p: Policy): Policy {
   return {
     tools: { ...p.tools },
     extensions: { ...p.extensions },
+    mcp: { ...p.mcp },
     skills: { ...p.skills },
     prompts: { ...p.prompts },
     grants: p.grants.map((g) => ({ ...g })),
     workspaceMode: p.workspaceMode,
     contextFiles: p.contextFiles,
   };
+}
+
+export type PermissionEdit =
+  | { key: "tools" | "mcp" | "skills" | "extensions" | "prompts"; name: string; value: Decision | boolean | null }
+  | { key: "contextFiles"; value: boolean | null }
+  | { key: "workspaceMode"; value: AccessMode }
+  | { key: "restoreGrant"; name: string };
+
+// Each edit targets a single control. Merge it with the latest saved policy,
+// including any changes whose worker is still restarting.
+export function permissionPatch(current: PolicyOverride, edit: PermissionEdit): PolicyOverride {
+  if (edit.key === "contextFiles" && (edit.value === null || isBool(edit.value))) return { contextFiles: edit.value ?? undefined };
+  if (edit.key === "workspaceMode" && isMode(edit.value)) return { workspaceMode: edit.value };
+  if ("name" in edit && typeof edit.name === "string" && edit.name && !Object.hasOwn(Object.prototype, edit.name)) {
+    const { key, name } = edit;
+    if (key === "restoreGrant") return { grantsRemoved: current.grantsRemoved?.filter((id) => id !== name) };
+    const value = edit.value;
+    if (["tools", "mcp", "extensions", "skills", "prompts"].includes(key) && (value === null || (key === "tools" ? isDecision(value) : isBool(value)))) {
+      const map: Record<string, Decision | boolean> = { ...current[key] };
+      if (value === null) delete map[name];
+      else map[name] = value;
+      return { [key]: map };
+    }
+  }
+  throw Error("Invalid permission change.");
 }
 
 /** Remove override keys that equal the default (keeps overrides sparse). */
@@ -201,12 +235,14 @@ export function normalizeOverride(defaults: Policy, o: PolicyOverride): PolicyOv
   // A tool's baseline is the profile value for that tool, else the fallback in effect for the
   // session (the session's own "*" override when present).
   const fallback = o.tools?.["*"] ?? toolDecision(defaults, "*");
-  const toolsBase: Record<string, Decision> = { ...defaults.tools };
+  const toolsBase: Record<string, Decision> = { ...defaults.tools, "*": fallback };
+  const mcpBaseline = toolDecision({ tools: toolsBase }, "mcp__*");
+  if (o.tools?.["mcp__*"]) toolsBase["mcp__*"] = o.tools["mcp__*"];
   const tools = (() => {
     if (!o.tools) return undefined;
     const r: Record<string, Decision> = {};
     for (const [k, v] of Object.entries(o.tools)) {
-      const base = k === "*" ? toolDecision(defaults, "*") : (toolsBase[k] ?? fallback);
+      const base = k === "*" ? toolDecision(defaults, k) : k === "mcp__*" ? mcpBaseline : toolDecision({ tools: toolsBase }, k);
       if (base !== v) r[k] = v;
     }
     return Object.keys(r).length ? r : undefined;
@@ -215,6 +251,8 @@ export function normalizeOverride(defaults: Policy, o: PolicyOverride): PolicyOv
   // Resources disabled inside pi itself have an unknown default here, so explicit values are kept.
   const ext = sparse(defaults.extensions, o.extensions);
   if (ext) out.extensions = ext;
+  const mcp = sparse(defaults.mcp ?? {}, o.mcp);
+  if (mcp) out.mcp = mcp;
   const skills = sparse(defaults.skills, o.skills);
   if (skills) out.skills = skills;
   const prompts = sparse(defaults.prompts, o.prompts);

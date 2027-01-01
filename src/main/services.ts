@@ -5,7 +5,7 @@ import { closeSync, existsSync, mkdirSync, realpathSync, writeFileSync } from "n
 import { basename, isAbsolute, join } from "node:path";
 import { isInside } from "./core/safe-fs";
 import type { IPty } from "node-pty";
-import type { AppState, CommandResult, ContainerInfo, IpcEventChannel, IpcEvents } from "@shared/ipc";
+import type { AppState, CommandResult, ContainerInfo, GroupFileScope, IpcEventChannel, IpcEvents } from "@shared/ipc";
 import type { AppSettings, ContainerConfig, FileRoot, ManagedContainer, PodmanStatus, Profile, SessionMeta, TaskProgress } from "@shared/types";
 import { type AppDirs, type DataRoot } from "./app/paths";
 import { SettingsStore } from "./app/settings";
@@ -33,7 +33,7 @@ import { PolicyService } from "./policy/policy-service";
 import { ProfileService } from "./profiles/profile-service";
 import { containerName, networkName } from "./sessions/launch";
 import { Stashes } from "./sessions/stashes";
-import { sessionPaths } from "./sessions/layout";
+import { groupRoot, sessionPaths } from "./sessions/layout";
 import { SessionStore } from "./sessions/session-store";
 import { SideChats } from "./sessions/side-chat";
 import { SessionService } from "./sessions/session-service";
@@ -609,12 +609,23 @@ export class Services {
 
   // ------------------------------------------------------------------ files
 
-  fileRoots(sessionId: string, meta: SessionMeta = this.sessions.controller(sessionId).meta): FileRoot[] {
+  fileRoots(sessionId: string | GroupFileScope, meta?: SessionMeta): FileRoot[] {
+    if (typeof sessionId !== "string") {
+      // The user can browse the group's own folder even with no active members.
+      const data = this.sessions.access?.store.data;
+      if (!data || data.profileId !== sessionId.profileId || !data.groups.find((g) => g.id === sessionId.groupId)?.workspace)
+        throw Error("Shared workspace no longer available.");
+      return [groupRoot(this.sessions.activeProfileDir, sessionId.groupId, "rw")];
+    }
+    meta ??= this.sessions.controller(sessionId).meta;
     const policy = this.policy.effective(this.sessions.activeProfileDir, meta);
     const pid = this.activeProfile()?.id ?? "";
     const ws = sessionPaths(this.sessions.activeProfileDir, sessionId).workspace;
     if (existsSync(ws)) assertContainedDir(ws, this.sessions.activeProfileDir);
-    return this.files.roots(policy, sessionPaths(this.sessions.activeProfileDir, sessionId).workspace, meta.runtime === "container", scopesFor(pid, sessionId));
+    const roots = this.files.roots(policy, ws, meta.runtime === "container", scopesFor(pid, sessionId));
+    const shared = this.sessions.access?.sharedRoot(meta);
+    if (shared) roots.splice(1, 0, shared);
+    return roots;
   }
 
   dataDirReal(): string {
@@ -647,7 +658,7 @@ export class Services {
     }
   }
 
-  async fileRoot(sessionId: string, rootId: string): Promise<FileRoot> {
+  async fileRoot(sessionId: string | GroupFileScope, rootId: string): Promise<FileRoot> {
     const root = this.fileRoots(sessionId).find((r) => r.id === rootId);
     if (!root) throw new Error("Unknown or inactive file root");
     if (!existsSync(root.hostPath)) mkdirSync(root.hostPath, { recursive: true });

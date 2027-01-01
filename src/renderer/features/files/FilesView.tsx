@@ -1,6 +1,9 @@
 import { Reader, Checkout, takeTarget, clearTarget, openInFiles } from "./Review";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Download, ExternalLink, File, FileText, Folder, FolderPlus, HardDrive, Lock, RefreshCw, Trash2, Upload } from "lucide-react";
+import type { FileScope, GroupFileScope } from "@shared/ipc";
+import { sharedWorkspace } from "@shared/collaboration";
+import { useCollaboration } from "../../stores/collaboration";
 import type { FileTarget } from "@shared/review";
 import type { FileNode, FileRoot, SessionSummary } from "@shared/types";
 import { formatBytes, relativeTime } from "@shared/format";
@@ -8,7 +11,7 @@ import { call, invoke, pathForFile } from "../../lib/api";
 import { confirmDialog, promptDialog } from "../../components/dialogs";
 import { Empty, Spinner } from "../../components/primitives";
 import { toast } from "../../stores/ui";
-import { discardDrafts, fileKey, useDraftSession, useFileDrafts } from "./file-drafts";
+import { discardDrafts, fileKey, fileScopeKey, useDraftSession, useFileDrafts } from "./file-drafts";
 import "./files.css";
 
 function folderOf(target: FileTarget) {
@@ -44,12 +47,15 @@ function UnsavedFiles({ id, roots }: { id: string; roots: FileRoot[] }) {
   );
 }
 
-export function FilesView({ session }: { session: SessionSummary }) {
-  const sid = session.id;
+export function FilesView({ session, group }: { session: SessionSummary; group?: never } | { session?: never; group: GroupFileScope }) {
+  const source = useMemo<FileScope>(() => group ?? { sessionId: session!.id }, [group?.profileId, group?.groupId, session?.id]);
+  const sid = fileScopeKey(source);
+  const primary = group ? "shared-" + group.groupId : "workspace";
+  const shared = useCollaboration((s) => (session && s.data ? JSON.stringify(sharedWorkspace(s.data, session)) : undefined));
   const scope = useDraftSession(sid);
   const [roots, setRoots] = useState<FileRoot[]>([]);
   const [target] = useState(() => takeTarget(sid));
-  const [root, setRoot] = useState(target?.root.id ?? "workspace");
+  const [root, setRoot] = useState(target?.root.id ?? primary);
   const [rel, setRel] = useState(target ? folderOf(target) : "");
   const [nodes, setNodes] = useState<FileNode[] | null>(null);
   const [preview, setPreview] = useState<{ rel: string; name: string; line?: number }>();
@@ -73,35 +79,42 @@ export function FilesView({ session }: { session: SessionSummary }) {
   const rootRef = useRef(root);
   rootRef.current = root;
   useEffect(() => {
+    let active = true;
     const refresh = () =>
-      void invoke("files:roots", { sessionId: sid })
+      void invoke("files:roots", source)
         .then((r) => {
+          if (!active) return;
           setRoots((prev) => (JSON.stringify(prev) === JSON.stringify(r) ? prev : r));
           // The selected grant may have been removed — fall back to the workspace.
           if (!r.some((x) => x.id === rootRef.current)) {
-            setRoot("workspace");
+            setRoot(primary);
             setRel("");
             setPreview(undefined);
           }
         })
-        .catch(() => setRoots([]));
+        .catch(() => {
+          if (active) setRoots([]);
+        });
     refresh();
     const t = setInterval(refresh, 5000);
-    return () => clearInterval(t);
-  }, [sid, session.policyOverride]);
+    return () => {
+      active = false;
+      clearInterval(t);
+    };
+  }, [source, primary, session?.policyOverride, shared]);
 
   const listing = useRef(0);
   const load = useCallback(async () => {
     const request = ++listing.current;
     try {
-      const rows = await invoke("files:list", { sessionId: sid, rootId: root, rel });
+      const rows = await invoke("files:list", { ...source, rootId: root, rel });
       if (request === listing.current) setNodes(rows);
     } catch {
       if (request !== listing.current) return;
       toast("error", "Cannot list folder", "The folder moved, was deleted or is no longer shared.");
       setNodes([]);
     }
-  }, [sid, root, rel]);
+  }, [source, root, rel]);
 
   useEffect(() => {
     setNodes(null);
@@ -119,10 +132,10 @@ export function FilesView({ session }: { session: SessionSummary }) {
 
   // Refresh periodically while the agent works.
   useEffect(() => {
-    if (session.status !== "running") return;
+    if (session?.status !== "running" && !root.startsWith("shared-")) return;
     const t = setInterval(() => void load(), 4000);
     return () => clearInterval(t);
-  }, [session.status, load]);
+  }, [session?.status, root, load]);
 
   const current = roots.find((r) => r.id === root);
   const buffer = useFileDrafts((m) => (current?.mode === "rw" && preview ? m.get(fileKey(scope, current, preview.rel)) : undefined));
@@ -155,7 +168,7 @@ export function FilesView({ session }: { session: SessionSummary }) {
 
   const upload = async (sources: string[]) => {
     if (!sources.length) return;
-    const r = await call("files:upload", { sessionId: sid, rootId: root, rel, sources }, "Upload failed");
+    const r = await call("files:upload", { ...source, rootId: root, rel, sources }, "Upload failed");
     if (r?.ok) {
       toast("success", `Copied ${sources.length} item(s)`);
       void load();
@@ -204,7 +217,7 @@ export function FilesView({ session }: { session: SessionSummary }) {
           onClick={async () => {
             const name = await promptDialog({ title: "New folder", placeholder: "folder name", confirmLabel: "Create" });
             if (name?.trim()) {
-              await call("files:mkdir", { sessionId: sid, rootId: root, rel: rel ? `${rel}/${name.trim()}` : name.trim() }, "Could not create folder");
+              await call("files:mkdir", { ...source, rootId: root, rel: rel ? `${rel}/${name.trim()}` : name.trim() }, "Could not create folder");
               void load();
             }
           }}
@@ -215,13 +228,13 @@ export function FilesView({ session }: { session: SessionSummary }) {
           className="btn sm"
           disabled={!writable}
           onClick={async () => {
-            const files = await invoke("app:pickFiles", { title: "Add files to the workspace" });
+            const files = await invoke("app:pickFiles", { title: "Add files to the current folder" });
             void upload(files);
           }}
         >
           <Upload size={14} /> Add files
         </button>
-        <button className="btn sm" onClick={() => void invoke("files:reveal", { sessionId: sid, rootId: root, rel })}>
+        <button className="btn sm" onClick={() => void invoke("files:reveal", { ...source, rootId: root, rel })}>
           <ExternalLink size={14} /> Open folder
         </button>
       </div>
@@ -234,7 +247,7 @@ export function FilesView({ session }: { session: SessionSummary }) {
           </span>
         ))}
       </div>
-      {current && <Checkout key={root} id={sid} rootId={root} tick={revision} />}
+      {current && <Checkout key={root} source={source} rootId={root} tick={revision} />}
       <div className="files-main">
         <div className="files-list">
           {!nodes ? (
@@ -243,7 +256,7 @@ export function FilesView({ session }: { session: SessionSummary }) {
             </div>
           ) : !nodes.length ? (
             <Empty icon={<Folder size={28} />} title="Empty folder">
-              {writable && <span>Drop files here to copy them into the workspace.</span>}
+              {writable && <span>Drop files here to copy them into this folder.</span>}
             </Empty>
           ) : (
             nodes.map((n) => (
@@ -278,9 +291,10 @@ export function FilesView({ session }: { session: SessionSummary }) {
                           d.root.hostPath === current?.hostPath &&
                           (d.rel === n.rel || d.rel.startsWith(n.rel + "/")),
                       );
-                      const message = dirty.length ? "This will permanently delete the item and discard its unsaved edits." : "It will be deleted permanently.";
+                      const loss = dirty.length ? "This will permanently delete the item and discard its unsaved edits." : "It will be deleted permanently.";
+                      const message = root.startsWith("shared-") ? "This affects everyone using the group workspace. " + loss : loss;
                       if (!(await confirmDialog({ title: `Delete ${n.name}?`, message, confirmLabel: "Delete", danger: true }))) return;
-                      const deleted = await call("files:delete", { sessionId: sid, rootId: root, rel: n.rel }, "Delete failed");
+                      const deleted = await call("files:delete", { ...source, rootId: root, rel: n.rel }, "Delete failed");
                       if (deleted?.ok) {
                         discardDrafts(dirty);
                         setPreview((p) => (p?.rel === n.rel ? undefined : p));
@@ -297,8 +311,10 @@ export function FilesView({ session }: { session: SessionSummary }) {
         </div>
         {preview && current && (
           <div className="files-preview">
-            <div className="row">
-              <b className="ellipsis grow">{preview.name}</b>
+            <div className="row wrap">
+              <b className="ellipsis grow" title={preview.name}>
+                {preview.name}
+              </b>
               <button className="icon-btn sm preview-refresh" aria-label="Refresh file" title="Refresh file" onClick={refresh}>
                 <RefreshCw size={15} />
               </button>
@@ -308,18 +324,18 @@ export function FilesView({ session }: { session: SessionSummary }) {
               {buffer && (
                 <button
                   className="btn xs"
-                  onClick={() => void call("files:saveAs", { sessionId: sid, rootId: root, rel: preview.rel, draft: buffer.text }, "Save failed")}
+                  onClick={() => void call("files:saveAs", { ...source, rootId: root, rel: preview.rel, draft: buffer.text }, "Save failed")}
                 >
                   Save draft as…
                 </button>
               )}
-              <button className="btn xs" onClick={() => void call("files:saveAs", { sessionId: sid, rootId: root, rel: preview.rel }, "Save failed")}>
+              <button className="btn xs" onClick={() => void call("files:saveAs", { ...source, rootId: root, rel: preview.rel }, "Save failed")}>
                 <Download size={13} /> {buffer ? "Download disk copy…" : "Save as…"}
               </button>
             </div>
             <Reader
               key={root + ":" + preview.rel + ":" + linkTick}
-              id={sid}
+              source={source}
               root={current}
               rel={preview.rel}
               line={preview.line}

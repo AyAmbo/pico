@@ -18,7 +18,7 @@
   flex-shrink: 0;
 }
 .s-head-title {
-  flex: 1 1 220px;
+  flex: 1 1 150px;
   min-width: 0;
 }
 .s-head-title h1 {
@@ -57,6 +57,7 @@
   font-weight: 600;
 }
 .st-running,
+.st-compacting,
 .st-starting {
   color: var(--accent-text);
 }
@@ -74,7 +75,8 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 19px;
+  min-height: 19px;
+  max-width: 100%;
   padding: 0 8px;
   border-radius: var(--r-pill);
   background: var(--bg-elev-2);
@@ -101,7 +103,6 @@
   gap: 6px;
   min-width: 0;
   max-width: 100%;
-  flex-wrap: wrap;
   margin-left: auto;
 }
 .model-pill {
@@ -109,7 +110,8 @@
   align-items: center;
   gap: 6px;
   height: 32px;
-  max-width: 260px;
+  /* Budget for the whole picker, including the thinking level and arrow. */
+  max-width: clamp(288px, 32cqi, 440px);
   padding: 0 10px 0 14px;
   border-radius: var(--r-pill);
   border: 1px solid var(--border);
@@ -117,6 +119,9 @@
   font-size: 13px;
   font-weight: 500;
   min-width: 0;
+}
+.model-pill > svg {
+  flex-shrink: 0;
 }
 .model-pill:hover:not(:disabled) {
   border-color: var(--border-strong);
@@ -213,23 +218,23 @@
   gap: 16px;
 }
 
-@media (max-width: 1100px) {
+/* Compact by the width actually available to the session (sidebar + zoom included). */
+@container session (max-width: 900px) {
+  .s-head {
+    column-gap: 6px;
+  }
+  .s-head-actions {
+    gap: 4px;
+  }
   .hide-narrow {
     display: none;
   }
-  .model-pill {
-    max-width: 180px;
-  }
 }
-/* Compact by the width actually available to the session (sidebar + zoom included). */
 @container session (max-width: 720px) {
   .s-tabs .tab:not(.on) .tab-label {
     display: none;
   }
   .model-think {
-    display: none;
-  }
-  .hide-narrow {
     display: none;
   }
 }
@@ -239,8 +244,5 @@
 @media (max-width: 860px) {
   .s-head-sub .s-head-badge:not(.container-status) {
     display: none;
-  }
-  .model-pill {
-    max-width: 130px;
   }
 }

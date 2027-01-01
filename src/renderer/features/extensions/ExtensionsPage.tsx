@@ -84,6 +84,9 @@ export function ExtensionsPage() {
               Have a skill ZIP or SKILL.md?{" "}
               <button className="btn sm" onClick={() => navigate({ kind: "page", page: "settings", section: "skills" })}>
                 Open Skills
+              </button>{" "}
+              <button className="btn sm" onClick={() => navigate({ kind: "page", page: "settings", section: "mcp" })}>
+                Open MCP servers
               </button>
             </p>
             <div className="row wrap">

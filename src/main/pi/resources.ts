@@ -1,8 +1,11 @@
 import { importedLibrary } from "./skill-library";
-import { mkdirSync } from "node:fs";
+import { mcpNamespace, toolNamespace } from "@shared/mcp";
+import { McpLibrary } from "./mcp";
+import { mkdirSync, lstatSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 import type { Inventory, InventoryCommand, InventoryExtension, InventoryPrompt, InventorySkill, InventoryTool } from "@shared/types";
-import { BUILTIN_TOOLS, OPTIONAL_BUILTIN_TOOLS } from "@shared/policy";
+import { readTextNoFollow } from "../core/safe-fs";
+import { BUILTIN_TOOLS, OPTIONAL_BUILTIN_TOOLS, isMcpTool } from "@shared/policy";
 import { readJson, writeJson } from "../core/json-store";
 import { logger } from "../core/log";
 import type { PathMap } from "../sessions/layout";
@@ -54,6 +57,7 @@ export interface ProfileResources {
 interface InventoryFile {
   tools: InventoryTool[];
   commands: InventoryCommand[];
+  mcp?: { id: string; revision: number; namespace: string; tools: string[] }[];
   updatedAt: string | null;
 }
 
@@ -233,17 +237,19 @@ export class ResourceService {
   recordReport(
     profileDir: string,
     report: {
-      tools?: { name: string; description?: string; sourceInfo?: { path?: string; source?: string } }[];
+      tools?: { name: string; description?: string; mcpNamespace?: string; sourceInfo?: { path?: string; source?: string } }[];
       commands?: { name: string; description?: string; source?: string; sourceInfo?: { path?: string; source?: string } }[];
     },
     loadedExtensionIds: string[],
     map: PathMap,
+    profileServers: { id: string; name: string; revision: number }[] = [],
   ): void {
     const file = this.file(profileDir, "inventory.json");
     const inv = readJson<InventoryFile>(file, { tools: [], commands: [], updatedAt: null });
     const loaded = new Set([...loadedExtensionIds, CORE_EXTENSION_ID]);
     const tools: InventoryTool[] = [];
     for (const t of report.tools ?? []) {
+      if (typeof t.name !== "string" || isMcpTool(t.name)) continue;
       const ext = this.attribute(profileDir, t.sourceInfo, t.name, map);
       if (!ext) continue;
       loaded.add(ext);
@@ -256,17 +262,53 @@ export class ResourceService {
       if (!ext) continue;
       commands.push({ name: c.name, description: c.description?.slice(0, 300), extensionId: ext });
     }
+    // Only a server selected from the library can contribute names to its
+    // profile defaults. Never retain descriptions, local servers or credentials.
+    const shared = this.sharedReports(profileDir, inv);
+    const discovered = profileServers.length ? mcpTools(report) : [];
+    for (const { id, name, revision } of profileServers) {
+      const previous = shared.get(id);
+      if (previous && previous.revision !== revision) continue;
+      const namespace = mcpNamespace(name);
+      const names = discovered.filter((t) => t.mcpNamespace === namespace).map((t) => t.name);
+      if (names.length) shared.set(id, { id, revision, namespace, tools: names });
+      else shared.delete(id);
+    }
     const next: InventoryFile = {
-      tools: [...inv.tools.filter((t) => !loaded.has(t.extensionId)), ...tools],
+      mcp: [...shared.values()],
+      tools: [...inv.tools.filter((t) => !isMcpTool(t.name) && !loaded.has(t.extensionId)), ...tools],
       commands: [...inv.commands.filter((c) => !loaded.has(c.extensionId)), ...commands],
       updatedAt: new Date().toISOString(),
     };
     writeJson(file, next);
   }
 
-  inventory(profileDir: string): Inventory {
+  private sharedReports(profileDir: string, inv: InventoryFile) {
+    const valid = new Map<string, NonNullable<InventoryFile["mcp"]>[number]>();
+    if (!Array.isArray(inv.mcp) || !inv.mcp.length) return valid;
+    try {
+      const library = new McpLibrary(profileDir).list();
+      for (const row of inv.mcp) {
+        const server = library.find((s) => s.id === row?.id && s.revision === row.revision);
+        // Discard older profile caches that guessed ownership from a prefix.
+        if (!server || row.namespace !== mcpNamespace(server.name) || !Array.isArray(row.tools)) continue;
+        const tools = row.tools.filter((n) => typeof n === "string" && n.length <= 300 && /^\w+$/.test(n) && toolNamespace(n, row.namespace));
+        valid.set(row.id, { id: row.id, revision: row.revision, namespace: row.namespace, tools });
+      }
+    } catch {
+      /* Ignore unavailable MCP definitions, leaving other tools intact. */
+    }
+    return valid;
+  }
+
+  inventory(profileDir: string, sessionState?: string): Inventory {
     const res = this.get(profileDir);
     const inv = readJson<InventoryFile>(this.file(profileDir, "inventory.json"), { tools: [], commands: [], updatedAt: null });
+    const mcp = sessionState
+      ? sessionMcpTools(sessionState)
+      : [...this.sharedReports(profileDir, inv).values()].flatMap((r) =>
+          r.tools.map((name) => ({ name, mcpNamespace: r.namespace, extensionId: "builtin:mcp" })),
+        );
     const coreTools: InventoryTool[] = [...BUILTIN_TOOLS, ...OPTIONAL_BUILTIN_TOOLS].map((name) => {
       const known = inv.tools.find((t) => t.name === name);
       return {
@@ -303,12 +345,33 @@ export class ResourceService {
     }));
     return {
       extensions,
-      tools: [...coreTools, ...inv.tools.filter((t) => !toolNames.has(t.name))],
+      tools: [...coreTools, ...inv.tools.filter((t) => !toolNames.has(t.name) && !isMcpTool(t.name)), ...mcp],
       commands: inv.commands,
       skillGroups: this.imported.get(profileDir)?.groups ?? [],
       skills,
       prompts,
       scannedAt: res.scannedAt ?? undefined,
     };
+  }
+}
+
+function mcpTools(report: { tools?: { name: string; mcpNamespace?: string }[] }) {
+  const tools = new Map<string, InventoryTool>();
+  for (const t of report.tools ?? []) {
+    if (typeof t?.name !== "string" || t.name.length > 300 || !isMcpTool(t.name) || !/^\w+$/.test(t.name)) continue;
+    tools.set(t.name, { name: t.name, extensionId: "builtin:mcp", mcpNamespace: toolNamespace(t.name, t.mcpNamespace) });
+    if (tools.size >= 2000) break;
+  }
+  return [...tools.values()];
+}
+
+// Keep offline permissions and launch-time tool exclusions local. Older
+// versions also cached session tools in the profile, so ignore those on read.
+function sessionMcpTools(state: string) {
+  try {
+    if (!lstatSync(state).isDirectory()) return [];
+    return mcpTools(JSON.parse(readTextNoFollow(join(state, "inventory.json"), 4 * 1024 * 1024) ?? "{}"));
+  } catch {
+    return [];
   }
 }

@@ -1,4 +1,5 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync } from "node:fs";
+import { lstat, readdir } from "node:fs/promises";
 import { signCollaboration } from "../policy/grant-approval";
 import { basename, join } from "node:path";
 import type { RuntimeKind, SessionMeta } from "@shared/types";
@@ -132,6 +133,17 @@ export class SessionStore {
     const p = sessionPaths(this.profileDir, id);
     if (!lstatSync(p.dir, { throwIfNoEntry: false })?.isDirectory()) return null;
     return sanitize(readJsonRaw<unknown>(p.meta), id, this.profileDir);
+  }
+
+  /** Yield between sessions so a background estimate never synchronously lists the whole profile. */
+  async *metricFiles() {
+    const sessions = await readdir(join(this.profileDir, "sessions"), { withFileTypes: true });
+    for (const entry of sessions) {
+      if (!entry.isDirectory()) continue;
+      const { state } = sessionPaths(this.profileDir, entry.name);
+      const dir = await lstat(state).catch(() => undefined);
+      if (dir?.isDirectory() && this.get(entry.name)) yield join(state, "metrics.jsonl");
+    }
   }
 
   /** Cleanup requires intact metadata. Never act on the fallback dates or

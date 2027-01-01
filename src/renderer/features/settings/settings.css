@@ -47,6 +47,25 @@ input[type="range"] {
 .provider-row > .grow {
   flex: 1 1 200px;
 }
+.compaction-settings {
+  overflow-wrap: anywhere;
+}
+.compaction-settings > .setting-row {
+  padding-top: 0;
+}
+.compaction-settings summary {
+  cursor: pointer;
+  color: var(--accent-text);
+  margin-top: 12px;
+  font-size: 13px;
+}
+.compaction-settings .input {
+  width: min(100%, 140px);
+  font-variant-numeric: tabular-nums;
+}
+.compaction-settings details .sub {
+  margin-top: 12px;
+}
 .cleanup-description {
   margin: 6px 0;
   overflow-wrap: anywhere;
@@ -62,10 +81,11 @@ input[type="range"] {
   padding: 0 8px;
   font-variant-numeric: tabular-nums;
 }
+.compaction-settings .input[aria-invalid="true"],
 .cleanup-rule .input[aria-invalid="true"] {
   border-color: var(--danger);
 }
-.cleanup-actions {
+.settings-actions {
   justify-content: flex-end;
   margin-top: 12px;
 }

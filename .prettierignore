@@ -6,3 +6,4 @@ resources/bridge/pico-bridge.js
 pico-data
 *.md
 **/package-lock.json
+tools/fixtures/versions/

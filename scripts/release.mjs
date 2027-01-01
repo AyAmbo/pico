@@ -1,5 +1,6 @@
 // Finalize a reviewed release. Each Forgejo push is atomic and independently retryable.
 import { execFileSync } from "node:child_process";
+import { requireReviews } from "./release-evidence.mjs";
 
 function git(...args) {
   return execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }).trim();
@@ -79,6 +80,7 @@ function release() {
   const staged = tree !== treeOf(head);
   const localTag = git("tag", "--list", name);
   if (localTag) check(!staged && git("rev-parse", tag + "^{}") === head, name + " already exists. Use a new version.");
+  requireReviews({ tree, version });
   const dev = remoteState("origin", tag);
   const preview = remoteState("preview", tag);
   git("merge-base", "--is-ancestor", dev.tip, head);

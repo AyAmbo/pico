@@ -13,7 +13,7 @@ If startup mentions `libfuse.so.2`, install the FUSE 2 compatibility library. On
 If you cannot install packages or use FUSE, [verify the download](GETTING_STARTED.md#run-the-appimage), then run the following in the AppImage folder.
 
 ```bash
-./pico-0.1.34-x86_64.AppImage --appimage-extract-and-run
+./pico-0.1.35-x86_64.AppImage --appimage-extract-and-run
 ```
 
 This extracts the app into temporary storage on every launch. Allow extra startup time and free space. Run pico as your regular user.
@@ -24,7 +24,7 @@ Two identical AppImages using this fallback can share the same extracted files. 
 (
   export TMPDIR
   TMPDIR="$(mktemp -d)" || exit 1
-  ./pico-0.1.34-x86_64.AppImage --appimage-extract-and-run
+  ./pico-0.1.35-x86_64.AppImage --appimage-extract-and-run
   rmdir "$TMPDIR" 2>/dev/null || true
 )
 ```
@@ -81,6 +81,12 @@ Pico waits for agent turns, side questions, active shell commands and temporary 
 
 Changing mounts, networking or the base image can replace a container. [Keep tools in the session](CONTAINERS.md#keep-tools-across-container-changes), remember APT packages or add them to a template. Check the session network if a restore fails.
 
+### How do I recover a missing MCP tool?
+
+Open the session’s **Permissions → MCP**. Check that the server is enabled and the session has its required template. Choose **Start & check** if stopped, or **Test & reconnect** when pi is idle. Check the executable and its dependencies for local servers, or the URL, network and sign-in for remote ones.
+
+If an older version already lost the configuration, add it once under **Settings → MCP** or import a saved copy. See [MCP setup and recovery](MCP.md).
+
 ### Can I remove a bad turn without forking?
 
 Use **Delete from here** on the first message you want to remove. This removes all descendants, including tool calls, results and alternate answers. For example, deleting a prompt with two answers removes both answers and everything below them. Deleting just one answer leaves the other branch intact. It cannot undo edits to your files. [Read about images and history](SESSIONS.md#images-and-history).
@@ -122,7 +128,7 @@ pico automatically reopens a crashed window and reconnects to the active session
 If the window stays black, press **Ctrl+Shift+R** in pico. If the shortcut doesn't respond, run the same AppImage again from its folder while pico is still running.
 
 ```bash
-./pico-0.1.34-x86_64.AppImage --recover-window
+./pico-0.1.35-x86_64.AppImage --recover-window
 ```
 
 Both actions replace the window while agents and containers continue running. Pico restores saved chat history and keeps a copy of draft text in memory. You may need to reattach unsent images or reenter unsaved settings. Closing pico normally ends the app and can interrupt running work.

@@ -6,6 +6,7 @@ import type { ModelAccess, PiModel } from "@shared/types";
 import type { Podman } from "../container/podman";
 import type { LaunchInput, LaunchPlan } from "./launch";
 import { modelChannel } from "./session-files";
+import { McpServices } from "./mcp-services";
 
 type Reply = { id: number; primary?: string; models: PiModel[]; error?: string };
 export function providerConfig(root: string, env: Record<string, string>) {
@@ -68,6 +69,7 @@ export function serviceArgs(plan: LaunchPlan, input: LaunchInput, networkFiles: 
   ];
 }
 export class ModelService {
+  private readonly companions = new McpServices();
   catalog: PiModel[] = [];
   primary?: string;
   private next = 0;
@@ -75,9 +77,18 @@ export class ModelService {
   private pending = new Map<number, (reply?: Reply) => void>();
   private stopped?: Promise<void>;
   constructor(private readonly podman: Podman) {}
-  async start(bin: string, plan: LaunchPlan, input: LaunchInput, current?: string, access?: ModelAccess) {
+  async start(
+    bin: string,
+    plan: LaunchPlan,
+    input: LaunchInput,
+    current?: string,
+    access?: ModelAccess,
+    valid = () => true,
+    onExit: (name: string) => void = () => {},
+  ) {
     const net = plan.network;
     const files = net ? await this.podman.networkFiles(net.name, net.dnsDisabled, net.resolverPath) : [];
+    if (!valid()) return;
     const data = providerConfig(input.agentDirHost, input.container.env);
     for (const name of Object.keys(data.variables)) delete plan.env[name];
     const child = (this.child = spawn(bin, serviceArgs(plan, input, files), { stdio: ["pipe", "pipe", "pipe"] }));
@@ -101,6 +112,10 @@ export class ModelService {
       }
     });
     await this.request({ type: "start", ...data, current, access });
+    if (this.child === child && valid()) await this.companions.start(bin, plan, input, files, onExit);
+  }
+  ensureMcp(name: string) {
+    return this.companions.ensure(name);
   }
   select(current: string | undefined, access?: ModelAccess) {
     return this.request({ type: "select", current, access });
@@ -126,6 +141,7 @@ export class ModelService {
     this.primary = reply.primary;
   }
   async close() {
+    await this.companions.close();
     const child = this.child;
     if (!child) return this.stopped;
     this.child = undefined;

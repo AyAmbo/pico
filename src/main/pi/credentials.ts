@@ -12,6 +12,7 @@ import {
   mkdirSync,
   openSync,
   readdirSync,
+  readlinkSync,
   renameSync,
   rmdirSync,
   rmSync,
@@ -22,6 +23,7 @@ import {
 import { join } from "node:path";
 import { readJsonRaw, writeText } from "../core/json-store";
 import { assertContainedDir, readTextNoFollow } from "../core/safe-fs";
+import { syncHostCompaction } from "./agent-settings";
 
 export const CREDENTIALS_DIR = "credentials";
 
@@ -101,15 +103,37 @@ export function writeInPlace(file: string, text: string): void {
  * that is older than pi's own stale window (30 s for its async lock).
  */
 export function withCredentialsLock<T>(profileDir: string, fn: () => T | Promise<T>): Promise<T> {
-  return withAuthFileLock(credentialsFile(profileDir), fn);
+  return withPiFileLock(credentialsFile(profileDir), fn);
 }
 
-/** pi's lock (proper-lockfile `<file>.lock` dir) for any auth.json. */
-async function withAuthFileLock<T>(file: string, fn: () => T | Promise<T>): Promise<T> {
+// Earlier host views could mirror a temporary lock alongside settings.json.
+// Remove only pico's own relative link, never a lock held by another writer.
+function clearMirroredSettingsLock(host: string) {
+  const lock = join(host, "settings.json.lock");
+  if (lstatSync(lock, { throwIfNoEntry: false })?.isSymbolicLink() && readlinkSync(lock) === "../agent/settings.json.lock") unlinkSync(lock);
+}
+
+// Pi locks settings by the path it opened (realpath: false). A host session
+// using the profile symlink therefore holds a different lock on the same file.
+export async function withProfileSettingsLock<T>(profileDir: string, fn: () => T): Promise<T> {
+  const agent = join(profileDir, "agent");
+  assertContainedDir(agent, profileDir);
+  return withPiFileLock(join(agent, "settings.json"), () => {
+    const host = join(profileDir, ".host-agent");
+    if (!lstatSync(host, { throwIfNoEntry: false })) return fn();
+    assertContainedDir(host, profileDir);
+    clearMirroredSettingsLock(host);
+    const alias = join(host, "settings.json");
+    return lstatSync(alias, { throwIfNoEntry: false })?.isSymbolicLink() ? withPiFileLock(alias, fn) : fn();
+  });
+}
+
+/** pi uses a proper-lockfile `<file>.lock` directory for both settings and credentials. */
+async function withPiFileLock<T>(file: string, fn: () => T | Promise<T>): Promise<T> {
   const lock = `${file}.lock`;
   const deadline = Date.now() + 8000;
   for (;;) {
-    if (Date.now() > deadline) throw new Error("Credentials are locked by another pi process; try again.");
+    if (Date.now() > deadline) throw new Error("Another pi process holds the file lock. Try again.");
     try {
       mkdirSync(lock);
       break;
@@ -234,7 +258,7 @@ export async function syncHostAuth(profileDir: string, snapshot = false): Promis
   }
   if (!st && !snapshot) return;
   // Lock order: host file, then shared credentials (pi only ever holds one of them).
-  await withAuthFileLock(hostAuth, () =>
+  await withPiFileLock(hostAuth, () =>
     withCredentialsLock(profileDir, () => {
       const shared = readCredentials(profileDir);
       let changed = false;
@@ -268,7 +292,7 @@ export async function prepareHostToolingDir(profileDir: string): Promise<string>
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   assertContainedDir(dir, profileDir);
   for (const name of readdirSync(agent)) {
-    if (name === "auth.json" || name === CREDENTIALS_DIR || name === "settings.json" || name === "models.json") continue;
+    if (name.endsWith(".lock") || name === "auth.json" || name === CREDENTIALS_DIR || name === "settings.json" || name === "models.json") continue;
     symlinkSync(join("..", "agent", name), join(dir, name));
   }
   symlinkSync(join("..", ".host-agent", "auth.json"), join(dir, "auth.json"));
@@ -289,10 +313,12 @@ export async function prepareHostAgentDir(profileDir: string): Promise<string> {
   const host = join(profileDir, ".host-agent");
   mkdirSync(host, { recursive: true, mode: 0o700 });
   assertContainedDir(host, profileDir);
+  clearMirroredSettingsLock(host);
   for (const name of readdirSync(agent)) {
-    if (name === "auth.json" || name === CREDENTIALS_DIR) continue;
+    if (name.endsWith(".lock") || name === "auth.json" || name === CREDENTIALS_DIR) continue;
     const link = join(host, name);
     const st = lstatSync(link, { throwIfNoEntry: false });
+    if (name === "settings.json" && st?.isFile()) await withPiFileLock(link, () => syncHostCompaction(profileDir, link));
     if (st && !st.isSymbolicLink()) continue; // a host-side file pi created itself (e.g. caches)
     if (!st) symlinkSync(join("..", "agent", name), link);
   }

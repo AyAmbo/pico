@@ -46,7 +46,7 @@ try {
     await save.evaluate((el) => el.scrollIntoView({ block: "end" }));
     await sleep(100);
     const overflow = await page
-      .locator(".page,.card,.setting-row,.cleanup-rule,.cleanup-actions")
+      .locator(".page,.card,.setting-row,.cleanup-rule,.settings-actions")
       .evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className));
     assert.deepEqual(overflow, []);
     if (process.env.PICO_CLEANUP_SHOTS) {

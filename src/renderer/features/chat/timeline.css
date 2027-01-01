@@ -47,6 +47,50 @@
   padding: 4px;
   cursor: pointer;
   min-width: 0;
+  border-radius: var(--r-xs);
+}
+.chat-navigator select,
+.chat-navigator select::picker(select) {
+  appearance: base-select;
+}
+.chat-navigator select::picker(select) {
+  position-area: bottom span-left;
+  margin-top: 5px;
+  padding: 6px;
+  width: min(292px, calc(100vw - 20px));
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg-elev);
+  box-shadow: var(--shadow);
+}
+.chat-navigator option {
+  display: grid;
+  grid-template-columns: 16px 1fr;
+  gap: 2px 6px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.chat-navigator option::checkmark {
+  grid-column: 1;
+  color: var(--accent-text);
+}
+.chat-navigator option::after {
+  content: attr(aria-description);
+  grid-column: 2;
+  white-space: normal;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 400;
+}
+.chat-navigator option:checked {
+  background: var(--accent-soft);
+}
+.chat-navigator option:hover {
+  background: var(--bg-hover);
 }
 .prompt-jump,
 .turn-fold {

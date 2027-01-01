@@ -29,6 +29,8 @@ Pico tools start disabled and custom instructions start empty. Enabling a tool g
 
 Use separate profiles for separate trust boundaries. Treat agent messages and tool output as untrusted input. Read access shares visible user and assistant text on the current branch. Messages sent to another agent can trigger work and provider charges. Check group membership before enabling a group rule. Pico signs group membership and Pico permissions together. A profile copied to a different machine requires fresh authorization.
 
+An optional [group workspace](docs/COLLABORATION.md#shared-group-workspace) lets approved containers exchange files even when agent messaging is off. Writers can change files that other sessions read or run. Check the new member default before adding sessions. Revoking a mount leaves existing copies of shared data intact.
+
 **Allow agent steering** is off by default and requires **Communicate**. Enabling it lets a sender redirect work during a run. Keep it off for agents that only need to send reports. Messages stay attributed to the sender, including when you change their timing. Pico checks access again before handing a queued message to pi. Review both sessions’ current permissions before approving a held message.
 
 **Diagnostics** displays activity locally. In **Ask** or **Work**, the selected model receives recent visible parent messages, tool arguments, output, side history and activity. Permitted file and search results can also reach the provider. Keep secrets outside shared projects.
